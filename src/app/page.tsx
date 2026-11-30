@@ -141,6 +141,10 @@ function RequestList({ context }: { context: SessionContext }) {
         <span className="brand-mark" aria-hidden="true">QA</span>
         <span className="brand-text"><strong>Dashboard QA</strong><span>Permintaan pengujian internal</span></span>
       </div>
+      <nav className="topbar-nav" aria-label="Navigasi utama">
+        <Link className="nav-link" href="/" aria-current="page">Permintaan</Link>
+        <Link className="nav-link" href="/testing">Testing</Link>
+      </nav>
       <div className="topbar-account">
         <span>{user.email ?? "Akun aktif"}</span>
         <button type="button" className="link-button" onClick={onLogout}>Keluar</button>
@@ -158,6 +162,7 @@ function RequestList({ context }: { context: SessionContext }) {
         </p>
       </div>
       <div className="page-actions">
+        <Link className="button button-quiet" href="/testing">Menu Testing</Link>
         <Link className="button button-primary" href="/permintaan/baru">Buat permintaan</Link>
       </div>
     </section>

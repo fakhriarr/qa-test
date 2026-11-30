@@ -1,7 +1,13 @@
 import { API_ROOT, type ApiError } from "@/contracts";
 
 export class HttpError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly requestId?: string) { super(message); }
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly requestId?: string,
+    readonly details?: unknown,
+  ) { super(message); }
 }
 
 export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -13,8 +19,14 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
     throw new Error("Respons server tidak dapat dibaca. Periksa status terbaru sebelum mengulang aksi.");
   }
   if (!response.ok) {
-    const fault = (body as Partial<ApiError>)?.error;
-    throw new HttpError(response.status, fault?.code ?? "HTTP_ERROR", fault?.message ?? `Permintaan gagal (${response.status}).`, fault?.requestId);
+    const fault = (body as Partial<ApiError>)?.error as (ApiError["error"] & { details?: unknown }) | undefined;
+    throw new HttpError(
+      response.status,
+      fault?.code ?? "HTTP_ERROR",
+      fault?.message ?? `Permintaan gagal (${response.status}).`,
+      fault?.requestId,
+      fault?.details,
+    );
   }
   return body as T;
 }
