@@ -262,6 +262,10 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
         <span className="brand-mark" aria-hidden="true">QA</span>
         <span className="brand-text"><strong>Detail permintaan</strong><span className="mono">#{shortId(job.jobId)}</span></span>
       </div>
+      <nav className="topbar-nav" aria-label="Navigasi utama">
+        <Link className="nav-link" href="/">Permintaan</Link>
+        <Link className="nav-link" href="/testing">Testing</Link>
+      </nav>
       <div className="topbar-account"><Link className="link-button" href="/">Kembali ke daftar</Link></div>
     </header>
 
@@ -383,6 +387,14 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                     >
                       {issuingGrant === item.deliverableId ? "Menerbitkan…" : "Izin revisi agent"}
                     </button>
+                    {item.kind === "test_case" && activeVersion && (
+                      <Link
+                        className="button button-quiet"
+                        href={`/testing?source=job_version&jobId=${encodeURIComponent(job.jobId)}&deliverableId=${encodeURIComponent(item.deliverableId)}&versionId=${encodeURIComponent(activeVersion.versionId)}`}
+                      >
+                        Uji di Testing
+                      </Link>
+                    )}
                   </div>
                   : <span className="artifact-wait" aria-hidden="true">—</span>}
               </div>
@@ -505,14 +517,24 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                             </p>
                             {version.revisionNote && <p className="version-note">{version.revisionNote}</p>}
                           </div>
-                          <button
-                            className="button button-quiet"
-                            type="button"
-                            disabled={downloading !== null}
-                            onClick={() => void downloadVersion(item, version)}
-                          >
-                            {downloading === versionKey ? "Mengunduh…" : `Unduh v${version.versionNumber}`}
-                          </button>
+                          <div className="artifact-actions">
+                            {item.kind === "test_case" && (
+                              <Link
+                                className="button button-quiet"
+                                href={`/testing?source=job_version&jobId=${encodeURIComponent(job.jobId)}&deliverableId=${encodeURIComponent(item.deliverableId)}&versionId=${encodeURIComponent(version.versionId)}`}
+                              >
+                                Uji v{version.versionNumber}
+                              </Link>
+                            )}
+                            <button
+                              className="button button-quiet"
+                              type="button"
+                              disabled={downloading !== null}
+                              onClick={() => void downloadVersion(item, version)}
+                            >
+                              {downloading === versionKey ? "Mengunduh…" : `Unduh v${version.versionNumber}`}
+                            </button>
+                          </div>
                         </li>;
                       })}
                     </ol>
