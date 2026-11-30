@@ -529,11 +529,14 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
 
 const dummyConfig = {} as AppConfig;
 const fakeLoader: VersionBytesLoader = async () => ({
-  bytes: syntheticCsvBytes,
+  deliverableId: DELIV_ID,
+  versionId: VER_ID,
+  versionNumber: 1,
   kind: "test_case",
   fileName: "cases.csv",
-  versionNumber: 1,
+  sizeBytes: syntheticCsvBytes.byteLength,
   sha256: syntheticCsvSha,
+  bytes: syntheticCsvBytes,
 });
 
 function buildMultipartRequest(
