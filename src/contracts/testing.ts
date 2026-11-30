@@ -12,6 +12,60 @@ import {
 
 export const TESTING_CSV_MAX_BYTES = 512 * 1024;
 export const TESTING_MAX_CASES_PER_RUN = 200;
+export const STRUCTURED_SCENARIO_ID = "fixture_structured_steps";
+
+export const fixturePageIdSchema = z.enum(["home", "pricing", "docs", "download", "cart", "contact"]);
+export type FixturePageId = z.infer<typeof fixturePageIdSchema>;
+
+export const fixtureControlIdSchema = z.enum([
+  "cta_start",
+  "nav_pricing",
+  "nav_docs",
+  "nav_download",
+  "nav_cart",
+  "nav_contact",
+  "btn_select_free",
+  "btn_select_pro",
+  "btn_download_installer",
+  "form_contact_submit",
+]);
+export type FixtureControlId = z.infer<typeof fixtureControlIdSchema>;
+
+export const structuredFixtureActionSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("navigate_fixture_page"),
+    pageId: fixturePageIdSchema,
+  }),
+  z.strictObject({
+    action: z.literal("click_fixture_control"),
+    controlId: fixtureControlIdSchema,
+  }),
+  z.strictObject({
+    action: z.literal("assert_page_title"),
+    expectedText: z.string().trim().min(1).max(200),
+  }),
+  z.strictObject({
+    action: z.literal("assert_text_visible"),
+    expectedText: z.string().trim().min(1).max(200),
+  }),
+]);
+export type StructuredFixtureAction = z.infer<typeof structuredFixtureActionSchema>;
+
+export const structuredFixturePlanSchema = z.strictObject({
+  pageId: fixturePageIdSchema,
+  steps: z.array(structuredFixtureActionSchema).min(2).max(8),
+});
+export type StructuredFixturePlan = z.infer<typeof structuredFixturePlanSchema>;
+
+export type CaseTranslationStatus = "mapped_legacy" | "translated" | "blocked";
+
+export type TestingPreviewCase = CsvReferenceCase & {
+  steps: string;
+  translationStatus: CaseTranslationStatus;
+  actionSummary: string;
+  blockReason: string;
+  actionPlan: StructuredFixturePlan | null;
+};
 
 export const testingSourceKindSchema = z.enum(["uploaded_csv", "job_version"]);
 export type TestingSourceKind = z.infer<typeof testingSourceKindSchema>;
@@ -45,6 +99,7 @@ export type CsvValidationError = {
 
 export type TestingCsvPreviewResponse = {
   valid: boolean;
+  hasRunnableCases: boolean;
   sourceKind: TestingSourceKind;
   fileName: string;
   sizeBytes: number;
@@ -52,9 +107,10 @@ export type TestingCsvPreviewResponse = {
   headers: string[];
   totalCases: number;
   mappedCount: number;
+  translatedCount: number;
   blockedCount: number;
   errors: CsvValidationError[];
-  cases: CsvReferenceCase[];
+  cases: TestingPreviewCase[];
   scenarios: ApprovedScenario[];
   environments: RegisteredTestEnvironment[];
 };
@@ -111,6 +167,8 @@ export type BugReportDraft = {
 export type TestingRunCase = TestRunCase & {
   evidenceSummary: string;
   bugDraftId: string | null;
+  actionPlan?: StructuredFixturePlan | null;
+  translationReason?: string;
 };
 
 export type TestingRun = Omit<TestRun, "jobId" | "executionId" | "deliverableId" | "versionId" | "cases"> & {

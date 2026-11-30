@@ -1,19 +1,20 @@
 import "./only";
 import { createHash } from "node:crypto";
 import {
+  STRUCTURED_SCENARIO_ID,
   TESTING_MAX_CASES_PER_RUN,
   type AutomationQaStructuredResult,
   type CsvValidationError,
   type RegisteredTestEnvironment,
   type TestingCsvPreviewResponse,
+  type TestingPreviewCase,
   type TestingSourceKind,
 } from "../contracts/testing";
-import type { CsvReferenceCase } from "../contracts/test-runs";
 import {
   getApprovedScenario,
   listApprovedScenarios,
-  suggestScenarioForCaseKey,
 } from "./test-scenarios";
+import { translateCsvCaseToFixturePlan } from "./testing-translator";
 
 export const REGISTERED_TEST_ENVIRONMENTS: readonly RegisteredTestEnvironment[] = [
   {
@@ -186,12 +187,13 @@ export function validateAndPreviewCsv(
   const idIdx = findColumnIndex(headers, ["test_case_id", "tc_id", "case_id", "id", "kode"]);
   const effectiveIdIdx = idIdx >= 0 ? idIdx : 0;
   const titleIdx = findColumnIndex(headers, ["title", "test_case_title", "test_case", "scenario", "case_name", "name", "summary", "judul"]);
+  const stepsIdx = findColumnIndex(headers, ["steps", "test_steps", "step", "action", "actions", "langkah", "langkah_uji", "description", "deskripsi"]);
   const expectedIdx = findColumnIndex(headers, ["expected_result", "expected", "hasil_diharapkan", "expected_outcome"]);
   const moduleIdx = findColumnIndex(headers, ["module", "feature", "section", "area", "modul"]);
   const priorityIdx = findColumnIndex(headers, ["priority", "severity", "prioritas"]);
 
   const seenIds = new Map<string, number>();
-  const cases: CsvReferenceCase[] = [];
+  const cases: TestingPreviewCase[] = [];
 
   if (errors.length === 0) {
     for (let i = 1; i < parsed.rows.length; i++) {
@@ -245,29 +247,43 @@ export function validateAndPreviewCsv(
       }
 
       const rawTitle = (titleIdx >= 0 ? row.cells[titleIdx] : row.cells[1] ?? row.cells[0])?.trim() || caseKey;
+      const rawSteps = (stepsIdx >= 0 ? row.cells[stepsIdx] : "")?.trim() || "";
       const rawExpected = (expectedIdx >= 0 ? row.cells[expectedIdx] : "")?.trim() || "";
       const rawModule = (moduleIdx >= 0 ? row.cells[moduleIdx] : "")?.trim() || "";
       const rawPriority = (priorityIdx >= 0 ? row.cells[priorityIdx] : "")?.trim() || "";
-      const suggestedScenarioId = suggestScenarioForCaseKey(caseKey);
+      const translation = translateCsvCaseToFixturePlan({
+        caseKey,
+        module: rawModule,
+        title: rawTitle,
+        steps: rawSteps,
+        expected: rawExpected,
+      });
 
       cases.push({
         rowIndex: i,
         caseKey,
         title: clamp(rawTitle, 300),
+        steps: clamp(rawSteps, 1000),
         expected: clamp(rawExpected, 1000),
         module: clamp(rawModule, 120),
         priority: clamp(rawPriority, 60),
-        suggestedScenarioId,
-        runnableByDefault: suggestedScenarioId !== null,
+        suggestedScenarioId: translation.scenarioId,
+        runnableByDefault: translation.scenarioId !== null,
+        translationStatus: translation.translationStatus,
+        actionSummary: translation.actionSummary,
+        blockReason: translation.blockReason,
+        actionPlan: translation.actionPlan,
       });
     }
   }
 
   const mappedCount = cases.filter(c => c.suggestedScenarioId !== null).length;
+  const translatedCount = cases.filter(c => c.translationStatus === "translated").length;
   const blockedCount = cases.length - mappedCount;
 
   return {
     valid: errors.length === 0 && cases.length > 0,
+    hasRunnableCases: mappedCount > 0,
     sourceKind,
     fileName,
     sizeBytes: bytes.length,
@@ -275,6 +291,7 @@ export function validateAndPreviewCsv(
     headers,
     totalCases: cases.length,
     mappedCount,
+    translatedCount,
     blockedCount,
     errors,
     cases,
@@ -372,7 +389,10 @@ export function buildResultExportCsv(sourceCsv: string, results: ExportableCaseR
 // - Only confirmed 'failed' assertions carrying non-empty evidenceSummary are eligible for Bug Report drafts.
 export function normalizeAutomationQaResults(payload: AutomationQaStructuredResult) {
   return payload.results.map(item => {
-    const approved = item.scenarioId ? getApprovedScenario(item.scenarioId) : null;
+    const isStructured = item.scenarioId === STRUCTURED_SCENARIO_ID;
+    const approved = item.scenarioId
+      ? (isStructured ? { scenarioId: STRUCTURED_SCENARIO_ID } : getApprovedScenario(item.scenarioId))
+      : null;
     if (item.runnerError && item.runnerError.trim().length > 0) {
       return {
         caseKey: item.caseKey,

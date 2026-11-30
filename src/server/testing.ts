@@ -2,12 +2,14 @@ import "./only";
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  STRUCTURED_SCENARIO_ID,
   TESTING_CSV_MAX_BYTES,
   createTestingRunFromJobVersionSchema,
   previewJobVersionSchema,
   uploadedSelectedCasesSchema,
   type BugReportDraft,
   type ExistingTestCaseVersionOption,
+  type StructuredFixturePlan,
   type TestingCatalogResponse,
   type TestingCsvPreviewResponse,
   type TestingRun,
@@ -71,6 +73,8 @@ type TestingRunCaseRow = {
   evidence_summary?: string;
   block_reason: string;
   bug_draft_id?: string | null;
+  action_plan?: StructuredFixturePlan | null;
+  translation_reason?: string;
   duration_ms: number | null;
   started_at: string | null;
   finished_at: string | null;
@@ -105,8 +109,8 @@ const runColumns = [
 const caseColumns = [
   "run_case_id", "case_index", "case_key", "case_title", "reference_expected",
   "scenario_id", "scenario_title", "skip_requested", "status", "expected_text",
-  "actual_text", "evidence_summary", "block_reason", "duration_ms",
-  "started_at", "finished_at",
+  "actual_text", "evidence_summary", "block_reason", "action_plan", "translation_reason",
+  "duration_ms", "started_at", "finished_at",
 ].join(",");
 
 const bugDraftColumns = [
@@ -153,6 +157,8 @@ function runCaseDto(row: TestingRunCaseRow, bugDraftByCaseId?: Map<string, strin
     evidenceSummary: row.evidence_summary ?? "",
     blockReason: row.block_reason,
     bugDraftId: row.bug_draft_id ?? bugDraftByCaseId?.get(row.run_case_id) ?? null,
+    actionPlan: row.action_plan ?? null,
+    translationReason: row.translation_reason ?? "",
     durationMs: row.duration_ms,
     startedAt: row.started_at,
     finishedAt: row.finished_at,
@@ -307,10 +313,19 @@ function resolveCasesForRun(
     assert(ref, 400, "INVALID_REQUEST", `Case "${selection.caseKey}" tidak ditemukan pada CSV sumber.`);
     const scenarioId = selection.scenarioId ?? null;
     let scenarioTitle = "";
-    if (scenarioId !== null) {
+    let actionPlan: StructuredFixturePlan | null = null;
+    let translationReason = ref.blockReason;
+
+    if (scenarioId === STRUCTURED_SCENARIO_ID) {
+      assert(ref.actionPlan, 400, "INVALID_REQUEST", `Case "${selection.caseKey}" tidak memiliki rencana tindakan fixture tervalidasi.`);
+      scenarioTitle = "Eksekusi langkah fungsional terstruktur (fixture proyek)";
+      actionPlan = ref.actionPlan;
+      translationReason = "";
+    } else if (scenarioId !== null) {
       const scenario = getApprovedScenario(scenarioId);
       assert(scenario, 400, "INVALID_REQUEST", `Skenario "${scenarioId}" tidak terdaftar dalam katalog skenario yang disetujui.`);
       scenarioTitle = scenario.title;
+      translationReason = "";
     }
     return {
       caseKey: ref.caseKey,
@@ -318,6 +333,8 @@ function resolveCasesForRun(
       referenceExpected: ref.expected,
       scenarioId,
       scenarioTitle,
+      actionPlan,
+      translationReason,
       skipRequested: Boolean(selection.skip),
     };
   });
@@ -553,7 +570,7 @@ export async function exportTestingRunCsv(
   })));
   const bytes = Buffer.from(exported, "utf8");
   const base = fileName.replace(/\.csv$/i, "");
-  const outName = `${base}_results_${run.runId.slice(0, 8)}.csv`;
+  const outName = `${base}_tested_${run.runId.slice(0, 8)}.csv`;
   return new Response(new Uint8Array(bytes), {
     status: 200,
     headers: {
