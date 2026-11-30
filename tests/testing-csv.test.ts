@@ -241,3 +241,9 @@ test("migration 009 enforces owner-only RLS, server-side provenance, and zero se
   assert.match(sql, /REVOKE ALL ON FUNCTION public\.qa_run_approved_fixture_scenario\(text, boolean, text\),\s*public\.qa_link_failure_bug_draft/);
   assert.equal(/GRANT\s+EXECUTE\s+ON\s+FUNCTION[^;]*(?:qa_run_approved_fixture_scenario|qa_link_failure_bug_draft)/i.test(sql), false);
 });
+
+test("getTestingCatalog selects qa_jobs.input instead of nonexistent qa_jobs.target_url", () => {
+  const testingSrc = readFileSync(new URL("../src/server/testing.ts", import.meta.url), "utf8");
+  assert.equal(/from\("qa_jobs"\)\.select\([^)]*target_url/i.test(testingSrc), false, "qa_jobs does not have a target_url column");
+  assert.match(testingSrc, /from\("qa_jobs"\)\.select\("job_id,input"\)/);
+});

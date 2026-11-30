@@ -149,11 +149,23 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
     return `aaaaaaaa-aaaa-4aaa-8aaa-${n}`;
   };
 
+  const TABLE_COLUMNS: Record<string, ReadonlySet<string>> = {
+    qa_jobs: new Set(["job_id", "execution_id", "owner_id", "input", "result", "last_error", "delivery_status", "execution_status", "last_sequence", "version", "active_attempt_id", "lease_expires_at", "created_at", "updated_at"]),
+    qa_artifacts: new Set(["deliverable_id", "owner_id", "job_id", "execution_id", "kind", "file_name", "size_bytes", "sha256", "ready_at", "object_name", "active_version_id", "active_version_number", "document_status"]),
+    qa_artifact_versions: new Set(["version_id", "deliverable_id", "owner_id", "job_id", "execution_id", "version_number", "file_name", "size_bytes", "sha256", "document_status", "revision_note", "object_name", "ready_at", "created_at"]),
+    qa_test_runs: new Set(["run_id", "owner_id", "source_kind", "csv_source_id", "job_id", "execution_id", "deliverable_id", "version_id", "version_number", "file_name", "file_sha256", "mode", "environment", "status", "note", "total_cases", "passed_cases", "failed_cases", "blocked_cases", "skipped_cases", "started_at", "finished_at", "created_at", "updated_at"]),
+    qa_test_run_cases: new Set(["run_case_id", "run_id", "owner_id", "case_index", "case_key", "case_title", "reference_expected", "scenario_id", "scenario_title", "skip_requested", "status", "expected_text", "actual_text", "evidence_summary", "block_reason", "duration_ms", "started_at", "finished_at"]),
+    qa_testing_csv_sources: new Set(["source_id", "owner_id", "file_name", "size_bytes", "sha256", "row_count", "raw_csv", "document_status", "created_at"]),
+    qa_bug_report_drafts: new Set(["bug_draft_id", "owner_id", "fingerprint", "status", "environment", "case_key", "scenario_id", "title", "expected_text", "actual_text", "evidence_summary", "first_run_id", "latest_run_id", "occurrence_count", "created_at", "updated_at"]),
+    qa_bug_report_draft_links: new Set(["bug_draft_id", "run_id", "run_case_id", "owner_id", "linked_at"]),
+  };
+
   function queryTable(table: string) {
     const filters: Array<{ col: string; op: "eq" | "in" | "not_null"; val: unknown }> = [];
     let orderCol: string | null = null;
     let orderAsc = true;
     let limitCount: number | null = null;
+    let columnError: { code: string; message: string } | null = null;
 
     const execute = () => {
       let rows: Record<string, unknown>[] = [];
@@ -193,7 +205,7 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
           : [];
       } else if (table === "qa_jobs") {
         rows = ownerId === "owner-a"
-          ? [{ job_id: JOB_ID, target_url: "https://staging.example.invalid", created_at: "2026-11-30T05:00:00.000Z" }]
+          ? [{ job_id: JOB_ID, input: { targetUrl: "https://staging.example.invalid" }, created_at: "2026-11-30T05:00:00.000Z" }]
           : [];
       }
 
@@ -222,7 +234,16 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
     };
 
     const builder = {
-      select() {
+      select(cols?: string) {
+        const allowed = TABLE_COLUMNS[table];
+        if (cols && allowed) {
+          for (const rawCol of cols.split(",").map(c => c.trim()).filter(Boolean)) {
+            if (!allowed.has(rawCol)) {
+              columnError = { code: "42703", message: `column ${table}.${rawCol} does not exist` };
+              break;
+            }
+          }
+        }
         return builder;
       },
       eq(col: string, val: unknown) {
@@ -249,10 +270,15 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
         return builder;
       },
       async maybeSingle() {
+        if (columnError) return { data: null, error: columnError };
         const rows = execute();
         return { data: rows[0] ?? null, error: null };
       },
-      then(resolve: (value: { data: Record<string, unknown>[]; error: null }) => void) {
+      then(resolve: (value: { data: Record<string, unknown>[] | null; error: { code: string; message: string } | null }) => void) {
+        if (columnError) {
+          resolve({ data: null, error: columnError });
+          return;
+        }
         resolve({ data: execute(), error: null });
       },
     };
@@ -560,6 +586,7 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   const ownerA = makeFakeSupabase("owner-a");
   const ownerB = makeFakeSupabase("owner-b", ownerA.state);
 
+  // 1. Catalog lists registered environments, approved scenarios, and existing test_case versions.
   const catalog = await getTestingCatalog(ownerA.client);
   assert.equal(catalog.environments.length, 1);
   assert.equal(catalog.environments[0].environmentId, "synthetic_fixture");
@@ -567,7 +594,9 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   assert.equal(catalog.scenarios.length, 5);
   assert.equal(catalog.existingSources.length, 1);
   assert.equal(catalog.existingSources[0].versionId, VER_ID);
+  assert.equal(catalog.existingSources[0].targetUrl, "https://staging.example.invalid");
 
+  // 2. Preview multipart CSV (non-mutative).
   const previewReq = buildMultipartRequest("https://app.example.invalid/api/v1/testing/preview", "upload.csv", syntheticCsv);
   const preview = await previewTestingCsv(previewReq, ownerA.client, dummyConfig, "owner-a", fakeLoader);
   assert.equal(preview.valid, true);
@@ -575,6 +604,7 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   assert.equal(preview.blockedCount, 2);
   assert.equal(ownerA.state.runs.length, 0);
 
+  // 3. Single-click "Unggah & jalankan" (multipart) persists CSV, creates run, executes immediately, and auto-creates 1 bug draft.
   const selectedCases = JSON.stringify([
     { caseKey: "FX-REQ-001", scenarioId: "fixture_request_draft_validation" },
     { caseKey: "FX-FAIL-001", scenarioId: "fixture_empty_cart_assertion_sample" },
@@ -603,6 +633,7 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   assert.ok(failedCase?.bugDraftId);
   assert.ok(failedCase?.evidenceSummary.length);
 
+  // 4. Idempotent retry with same Idempotency-Key & payload returns replay: true without duplicating run or bug draft.
   const retryReq = buildMultipartRequest(
     "https://app.example.invalid/api/v1/testing/runs",
     "upload.csv",
@@ -617,6 +648,7 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   assert.equal(ownerA.state.bugDrafts.length, 1);
   assert.equal(ownerA.state.bugDrafts[0].occurrence_count, 1);
 
+  // 5. Same Idempotency-Key with different payload returns 409 IDEMPOTENCY_CONFLICT.
   const conflictReq = buildMultipartRequest(
     "https://app.example.invalid/api/v1/testing/runs",
     "upload.csv",
@@ -628,6 +660,7 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
     (err: unknown) => err instanceof Fault && err.status === 409 && err.code === "IDEMPOTENCY_CONFLICT",
   );
 
+  // 6. Invalid CSV upload returns 422 INVALID_CSV_STRUCTURE.
   const badCsvReq = buildMultipartRequest(
     "https://app.example.invalid/api/v1/testing/runs",
     "bad.csv",
@@ -638,6 +671,7 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
     (err: unknown) => err instanceof Fault && err.status === 422 && err.code === "INVALID_CSV_STRUCTURE",
   );
 
+  // 7. Second run from existing job_version with the same failing case links to existing Bug Report draft (deduplicated!).
   const jobVerReq = new Request("https://app.example.invalid/api/v1/testing/runs", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -670,6 +704,7 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   assert.equal(bugDraft.occurrenceCount, 2);
   assert.equal(bugDraft.linkedRunIds?.length, 2);
 
+  // 8. Export result CSV (formula-safe) and download immutable source CSV.
   const exportRes = await exportTestingRunCsv(ownerA.client, dummyConfig, "owner-a", firstResult.payload.run.runId, fakeLoader);
   assert.equal(exportRes.status, 200);
   assert.match(exportRes.headers.get("content-disposition") ?? "", /attachment; filename="upload_results_/);
@@ -681,11 +716,13 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   assert.equal(sourceRes.status, 200);
   assert.equal(await sourceRes.text(), syntheticCsv);
 
+  // 9. List runs & get run detail for owner A.
   const runsA = await listTestingRuns(ownerA.client);
   assert.equal(runsA.runs.length, 2);
   const { run: runDetail } = await getTestingRun(ownerA.client, firstResult.payload.run.runId);
   assert.equal(runDetail.cases?.length, 4);
 
+  // 10. Cross-account isolation: owner B gets empty lists and 404 on owner A's run and bug draft.
   assert.equal((await listTestingRuns(ownerB.client)).runs.length, 0);
   assert.equal((await listBugReportDrafts(ownerB.client)).bugDrafts.length, 0);
   await assert.rejects(

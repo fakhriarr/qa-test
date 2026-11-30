@@ -219,7 +219,7 @@ export async function getTestingCatalog(client: SupabaseClient): Promise<Testing
       .not("ready_at", "is", null)
       .order("ready_at", { ascending: false })
       .limit(100),
-    client.from("qa_jobs").select("job_id,target_url").order("created_at", { ascending: false }).limit(100),
+    client.from("qa_jobs").select("job_id,input").order("created_at", { ascending: false }).limit(100),
   ]);
   if (artError) throw databaseFault(artError);
   if (verError) throw databaseFault(verError);
@@ -230,7 +230,8 @@ export async function getTestingCatalog(client: SupabaseClient): Promise<Testing
       .map(a => [a.deliverable_id, a]),
   );
   const targetByJobId = new Map(
-    ((jobs ?? []) as Array<{ job_id: string; target_url: string }>).map(j => [j.job_id, j.target_url]),
+    ((jobs ?? []) as Array<{ job_id: string; input?: { targetUrl?: string } | null }>)
+      .map(j => [j.job_id, typeof j.input?.targetUrl === "string" ? j.input.targetUrl : ""]),
   );
 
   const existingSources: ExistingTestCaseVersionOption[] = [];
