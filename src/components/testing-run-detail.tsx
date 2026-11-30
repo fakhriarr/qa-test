@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TestRunCaseStatus, TestRunStatus } from "@/contracts/test-runs";
-import type { TestingRun } from "@/contracts/testing";
+import type { StructuredFixturePlan, TestingRun } from "@/contracts/testing";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import type { SessionContext } from "@/components/session-gate";
 import { StatusChip, formatDateTime, shortId, type Tone } from "@/components/ui";
@@ -47,6 +47,21 @@ function formatDuration(durationMs: number | null | undefined): string {
   if (durationMs === null || durationMs === undefined) return "—";
   if (durationMs < 1000) return `${durationMs} ms`;
   return `${(durationMs / 1000).toFixed(2)} dtk`;
+}
+
+function summarizeActionPlan(plan: StructuredFixturePlan | null | undefined): string | null {
+  if (!plan || !Array.isArray(plan.steps) || plan.steps.length === 0) return null;
+  return plan.steps.map(step => {
+    if (step.action === "navigate_fixture_page") return `buka /${step.pageId}`;
+    if (step.action === "click_fixture_control") return `klik ${step.controlId}`;
+    if (step.action === "assert_page_title") return `cek judul "${step.expectedText}"`;
+    return `cek teks "${step.expectedText}"`;
+  }).join(" → ");
+}
+
+function testedExportFileName(sourceFileName: string, runId: string): string {
+  const base = sourceFileName.replace(/\.csv$/iu, "").replace(/[^A-Za-z0-9._-]+/gu, "_") || "testing";
+  return `${base}_tested_${shortId(runId)}.csv`;
 }
 
 export default function TestingRunDetail({ runId, context }: { runId: string; context: SessionContext }) {
@@ -104,7 +119,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
         ? safeApiPath(run.exportCsvUrl, `/api/v1/testing/runs/${encodeURIComponent(run.runId)}/export.csv`)
         : safeApiPath(run.sourceCsvUrl, `/api/v1/testing/runs/${encodeURIComponent(run.runId)}/source.csv`);
       const fileName = kind === "export"
-        ? `hasil-testing-${shortId(run.runId)}.csv`
+        ? testedExportFileName(run.fileName, run.runId)
         : run.fileName;
       await downloadDeliverable(path, fileName, signal);
     } catch (caught) {
@@ -280,6 +295,12 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                 </p>
 
                 <dl className="run-case-dl">
+                  {summarizeActionPlan(item.actionPlan) && (
+                    <div>
+                      <dt>Aksi fixture</dt>
+                      <dd className="mono">{summarizeActionPlan(item.actionPlan)}</dd>
+                    </div>
+                  )}
                   <div>
                     <dt>Expected</dt>
                     <dd className="preserve-lines">{item.expected || item.referenceExpected || "—"}</dd>
@@ -294,10 +315,12 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                       <dd className="preserve-lines">{item.evidenceSummary}</dd>
                     </div>
                   )}
-                  {item.blockReason && (
+                  {(item.blockReason || item.translationReason) && (
                     <div>
-                      <dt>Alasan terblokir</dt>
-                      <dd className="preserve-lines run-case-block-reason">{item.blockReason}</dd>
+                      <dt>{item.blockReason ? "Alasan terblokir" : "Catatan translasi"}</dt>
+                      <dd className={`preserve-lines ${item.blockReason ? "run-case-block-reason" : ""}`}>
+                        {item.blockReason || item.translationReason}
+                      </dd>
                     </div>
                   )}
                 </dl>

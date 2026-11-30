@@ -14,6 +14,8 @@ import {
   previewTestingCsv,
 } from "../src/server/testing";
 import { executeApprovedScenario } from "../src/server/test-scenarios";
+import { executeStructuredFixturePlan } from "../src/server/testing-translator";
+import type { StructuredFixturePlan } from "../src/contracts/testing";
 import type { VersionBytesLoader } from "../src/server/test-runs";
 import type { AppConfig } from "../src/server/config";
 import { Fault } from "../src/server/errors";
@@ -94,6 +96,8 @@ type StoredCase = {
   actual_text: string;
   evidence_summary: string;
   block_reason: string;
+  action_plan: StructuredFixturePlan | null;
+  translation_reason: string;
   duration_ms: number | null;
   started_at: string | null;
   finished_at: string | null;
@@ -154,7 +158,7 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
     qa_artifacts: new Set(["deliverable_id", "owner_id", "job_id", "execution_id", "kind", "file_name", "size_bytes", "sha256", "ready_at", "object_name", "active_version_id", "active_version_number", "document_status"]),
     qa_artifact_versions: new Set(["version_id", "deliverable_id", "owner_id", "job_id", "execution_id", "version_number", "file_name", "size_bytes", "sha256", "document_status", "revision_note", "object_name", "ready_at", "created_at"]),
     qa_test_runs: new Set(["run_id", "owner_id", "source_kind", "csv_source_id", "job_id", "execution_id", "deliverable_id", "version_id", "version_number", "file_name", "file_sha256", "mode", "environment", "status", "note", "total_cases", "passed_cases", "failed_cases", "blocked_cases", "skipped_cases", "started_at", "finished_at", "created_at", "updated_at"]),
-    qa_test_run_cases: new Set(["run_case_id", "run_id", "owner_id", "case_index", "case_key", "case_title", "reference_expected", "scenario_id", "scenario_title", "skip_requested", "status", "expected_text", "actual_text", "evidence_summary", "block_reason", "duration_ms", "started_at", "finished_at"]),
+    qa_test_run_cases: new Set(["run_case_id", "run_id", "owner_id", "case_index", "case_key", "case_title", "reference_expected", "scenario_id", "scenario_title", "skip_requested", "status", "expected_text", "actual_text", "evidence_summary", "block_reason", "action_plan", "translation_reason", "duration_ms", "started_at", "finished_at"]),
     qa_testing_csv_sources: new Set(["source_id", "owner_id", "file_name", "size_bytes", "sha256", "row_count", "raw_csv", "document_status", "created_at"]),
     qa_bug_report_drafts: new Set(["bug_draft_id", "owner_id", "fingerprint", "status", "environment", "case_key", "scenario_id", "title", "expected_text", "actual_text", "evidence_summary", "first_run_id", "latest_run_id", "occurrence_count", "created_at", "updated_at"]),
     qa_bug_report_draft_links: new Set(["bug_draft_id", "run_id", "run_case_id", "owner_id", "linked_at"]),
@@ -369,6 +373,8 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
           actual_text: "",
           evidence_summary: "",
           block_reason: "",
+          action_plan: (item.actionPlan as StructuredFixturePlan | null | undefined) ?? null,
+          translation_reason: String(item.translationReason ?? ""),
           duration_ms: null,
           started_at: null,
           finished_at: null,
@@ -434,6 +440,8 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
           actual_text: "",
           evidence_summary: "",
           block_reason: "",
+          action_plan: (item.actionPlan as StructuredFixturePlan | null | undefined) ?? null,
+          translation_reason: String(item.translationReason ?? ""),
           duration_ms: null,
           started_at: null,
           finished_at: null,
@@ -474,9 +482,61 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
             skipped++;
           } else if (!c.scenario_id) {
             c.status = "blocked";
-            c.block_reason = "Belum dipetakan ke skenario fungsional pradefinisi.";
+            c.block_reason = c.translation_reason || "Belum dipetakan ke skenario fungsional pradefinisi.";
             c.duration_ms = 0;
             blocked++;
+          } else if (c.scenario_id === "fixture_structured_steps") {
+            const res = executeStructuredFixturePlan(c.action_plan, false, c.reference_expected, c.translation_reason);
+            c.status = res.status;
+            c.expected_text = res.expected;
+            c.actual_text = res.actual;
+            c.evidence_summary = res.evidenceSummary;
+            c.block_reason = res.blockReason;
+            c.duration_ms = res.durationMs;
+            if (res.status === "passed") passed++;
+            else if (res.status === "failed") {
+              failed++;
+              if (c.evidence_summary.trim()) {
+                const fp = createHash("sha256")
+                  .update(`${run.environment}|${c.scenario_id}|${c.case_key}|${c.expected_text}|${c.actual_text}`)
+                  .digest("hex");
+                let draft = state.bugDrafts.find(d => d.owner_id === ownerId && d.fingerprint === fp);
+                if (!draft) {
+                  draft = {
+                    bug_draft_id: nextUuid(),
+                    owner_id: ownerId,
+                    fingerprint: fp,
+                    status: "draft",
+                    environment: run.environment,
+                    case_key: c.case_key,
+                    scenario_id: c.scenario_id,
+                    title: `[Draft] Kegagalan ${c.case_key}: ${c.case_title}`,
+                    expected_text: c.expected_text,
+                    actual_text: c.actual_text,
+                    evidence_summary: c.evidence_summary,
+                    first_run_id: run.run_id,
+                    latest_run_id: run.run_id,
+                    occurrence_count: 1,
+                    created_at: now,
+                    updated_at: now,
+                  };
+                  state.bugDrafts.push(draft);
+                } else {
+                  draft.occurrence_count += 1;
+                  draft.latest_run_id = run.run_id;
+                  draft.updated_at = now;
+                }
+                state.bugLinks.push({
+                  bug_draft_id: draft.bug_draft_id,
+                  run_id: run.run_id,
+                  run_case_id: c.run_case_id,
+                  owner_id: ownerId,
+                  linked_at: now,
+                });
+              }
+            } else {
+              blocked++;
+            }
           } else {
             const res = executeApprovedScenario(c.scenario_id, false, c.reference_expected);
             c.status = res.status;
@@ -707,7 +767,7 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   // 8. Export result CSV (formula-safe) and download immutable source CSV.
   const exportRes = await exportTestingRunCsv(ownerA.client, dummyConfig, "owner-a", firstResult.payload.run.runId, fakeLoader);
   assert.equal(exportRes.status, 200);
-  assert.match(exportRes.headers.get("content-disposition") ?? "", /attachment; filename="upload_results_/);
+  assert.match(exportRes.headers.get("content-disposition") ?? "", /attachment; filename="upload_tested_/);
   const exportedText = await exportRes.text();
   assert.match(exportedText, /'=CMD\|/);
   assert.match(exportedText, /Execution Status,Scenario ID,Actual Result/);
@@ -733,4 +793,127 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
     () => getBugReportDraft(ownerB.client, bugDrafts[0].bugDraftId),
     (err: unknown) => err instanceof Fault && err.status === 404 && err.code === "BUG_DRAFT_NOT_FOUND",
   );
+});
+
+test("Testing menu structured CSV translator E2E: one-click uploaded_csv & job_version without legacy FX-* IDs", async () => {
+  const structuredCsv = [
+    "Test Case ID,Module,Title,Steps,Expected Result",
+    'WEB-NAV-001,Pricing,"Buka halaman harga dari beranda","Buka halaman beranda lalu klik menu Harga","Halaman harga terbuka dan menampilkan judul ""Harga & Paket Fixture"""',
+    'WEB-CART-002,Cart,Pesan keranjang kosong sesuai copy,"Buka halaman /cart","Menampilkan teks Keranjang belanja kosong"',
+    'UNITY-001,Unity WebGL,Login di build Unity WebGL,"Buka Unity WebGL build dan tekan tombol Play","Menampilkan scene Lobby"',
+    'AMB-001,General,Cek halaman utama,"Buka halaman /","Berfungsi dengan baik"',
+  ].join("\n") + "\n";
+  const structuredBytes = Buffer.from(structuredCsv, "utf8");
+  const structuredSha = createHash("sha256").update(structuredBytes).digest("hex");
+  const structuredLoader: VersionBytesLoader = async () => ({
+    deliverableId: DELIV_ID,
+    versionId: VER_ID,
+    versionNumber: 2,
+    kind: "test_case",
+    fileName: "structured-cases.csv",
+    sizeBytes: structuredBytes.byteLength,
+    sha256: structuredSha,
+    bytes: structuredBytes,
+  });
+
+  const owner = makeFakeSupabase("owner-structured");
+  const idempUpload = "33333333-3333-4333-8333-333333333301";
+  const idempJobVer = "33333333-3333-4333-8333-333333333302";
+
+  // 1. Preview exposes translatedCount, hasRunnableCases, and per-case translation metadata.
+  const previewReq = buildMultipartRequest("https://app.example.invalid/api/v1/testing/preview", "structured.csv", structuredCsv);
+  const preview = await previewTestingCsv(previewReq, owner.client, dummyConfig, "owner-structured", structuredLoader);
+  assert.equal(preview.valid, true);
+  assert.equal(preview.hasRunnableCases, true);
+  assert.equal(preview.mappedCount, 2);
+  assert.equal(preview.translatedCount, 2);
+  assert.equal(preview.blockedCount, 2);
+  assert.equal(preview.cases.find(c => c.caseKey === "WEB-NAV-001")?.translationStatus, "translated");
+  assert.equal(preview.cases.find(c => c.caseKey === "WEB-CART-002")?.translationStatus, "translated");
+  assert.equal(preview.cases.find(c => c.caseKey === "UNITY-001")?.translationStatus, "blocked");
+  assert.match(preview.cases.find(c => c.caseKey === "UNITY-001")?.blockReason ?? "", /Unity|WebGL/i);
+  assert.equal(preview.cases.find(c => c.caseKey === "AMB-001")?.translationStatus, "blocked");
+
+  // 2. One-click upload & run WITHOUT selectedCases runs translated steps and blocks unsupported rows.
+  const uploadReq = buildMultipartRequest(
+    "https://app.example.invalid/api/v1/testing/runs",
+    "structured.csv",
+    structuredCsv,
+    { note: "Satu klik tanpa legacy ID" },
+  );
+  const run1 = await createAndRunTestingSession(uploadReq, owner.client, dummyConfig, "owner-structured", idempUpload, structuredLoader);
+  assert.equal(run1.status, 201);
+  assert.equal(run1.payload.replay, false);
+  assert.equal(run1.payload.run.status, "completed");
+  assert.equal(run1.payload.run.counts.passed, 1);
+  assert.equal(run1.payload.run.counts.failed, 1);
+  assert.equal(run1.payload.run.counts.blocked, 2);
+  assert.equal(run1.payload.run.counts.skipped, 0);
+  assert.equal(run1.payload.run.bugDrafts?.length, 1);
+
+  const navCase = run1.payload.run.cases?.find(c => c.caseKey === "WEB-NAV-001");
+  const cartCase = run1.payload.run.cases?.find(c => c.caseKey === "WEB-CART-002");
+  const unityCase = run1.payload.run.cases?.find(c => c.caseKey === "UNITY-001");
+  assert.equal(navCase?.status, "passed");
+  assert.equal(navCase?.scenarioId, "fixture_structured_steps");
+  assert.equal(cartCase?.status, "failed");
+  assert.ok(cartCase?.bugDraftId);
+  assert.match(cartCase?.evidenceSummary ?? "", /Keranjang belanja kosong/);
+  assert.equal(unityCase?.status, "blocked");
+  assert.equal(unityCase?.bugDraftId, null);
+  assert.match(unityCase?.blockReason ?? "", /Unity|WebGL/i);
+
+  // 3. Idempotent retry does not duplicate session or bug draft.
+  const retryReq = buildMultipartRequest(
+    "https://app.example.invalid/api/v1/testing/runs",
+    "structured.csv",
+    structuredCsv,
+    { note: "Satu klik tanpa legacy ID" },
+  );
+  const replay = await createAndRunTestingSession(retryReq, owner.client, dummyConfig, "owner-structured", idempUpload, structuredLoader);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.payload.replay, true);
+  assert.equal(replay.payload.run.runId, run1.payload.run.runId);
+  assert.equal(owner.state.runs.length, 1);
+  assert.equal(owner.state.bugDrafts.length, 1);
+
+  // 4. Saved job_version run (without selectedCases) reuses translator and deduplicates the Bug Report draft.
+  const jobVerReq = new Request("https://app.example.invalid/api/v1/testing/runs", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      sourceKind: "job_version",
+      jobId: JOB_ID,
+      deliverableId: DELIV_ID,
+      versionId: VER_ID,
+      note: "Jalankan dari versi tersimpan",
+    }),
+  });
+  const run2 = await createAndRunTestingSession(jobVerReq, owner.client, dummyConfig, "owner-structured", idempJobVer, structuredLoader);
+  assert.equal(run2.status, 201);
+  assert.equal(run2.payload.run.sourceKind, "job_version");
+  assert.equal(run2.payload.run.counts.passed, 1);
+  assert.equal(run2.payload.run.counts.failed, 1);
+  assert.equal(run2.payload.run.counts.blocked, 2);
+  assert.equal(owner.state.bugDrafts.length, 1);
+
+  const { bugDrafts } = await listBugReportDrafts(owner.client);
+  assert.equal(bugDrafts.length, 1);
+  assert.equal(bugDrafts[0].occurrenceCount, 2);
+  const { bugDraft } = await getBugReportDraft(owner.client, bugDrafts[0].bugDraftId);
+  assert.equal(bugDraft.linkedRunIds?.length, 2);
+
+  // 5. Exported tested copy has actual results + evidence + Bug Draft ID, while source CSV remains untouched.
+  const exportRes = await exportTestingRunCsv(owner.client, dummyConfig, "owner-structured", run1.payload.run.runId, structuredLoader);
+  assert.equal(exportRes.status, 200);
+  assert.match(exportRes.headers.get("content-disposition") ?? "", /attachment; filename="structured_tested_/);
+  const exportedText = await exportRes.text();
+  assert.match(exportedText, /WEB-NAV-001/);
+  assert.match(exportedText, /fixture_structured_steps/);
+  assert.match(exportedText, /Keranjang belanja kosong/);
+  assert.ok(cartCase?.bugDraftId && exportedText.includes(cartCase.bugDraftId));
+
+  const sourceRes = await downloadTestingRunSourceCsv(owner.client, dummyConfig, "owner-structured", run1.payload.run.runId, structuredLoader);
+  assert.equal(sourceRes.status, 200);
+  assert.equal(await sourceRes.text(), structuredCsv);
 });

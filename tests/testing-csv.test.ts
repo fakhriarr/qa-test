@@ -11,6 +11,10 @@ import {
   sanitizeCsvCellForExport,
   validateAndPreviewCsv,
 } from "../src/server/testing-csv";
+import {
+  executeStructuredFixturePlan,
+  translateCsvCaseToFixturePlan,
+} from "../src/server/testing-translator";
 
 const JOB_ID = "11111111-1111-4111-8111-111111111111";
 const DELIV_ID = "33333333-3333-4333-8333-333333333333";
@@ -246,4 +250,103 @@ test("getTestingCatalog selects qa_jobs.input instead of nonexistent qa_jobs.tar
   const testingSrc = readFileSync(new URL("../src/server/testing.ts", import.meta.url), "utf8");
   assert.equal(/from\("qa_jobs"\)\.select\([^)]*target_url/i.test(testingSrc), false, "qa_jobs does not have a target_url column");
   assert.match(testingSrc, /from\("qa_jobs"\)\.select\("job_id,input"\)/);
+});
+
+test("bounded CSV translator maps functional steps/expected to validated fixture actions and blocks ambiguous/unsafe/real-Unity rows", () => {
+  const translatedPass = translateCsvCaseToFixturePlan({
+    caseKey: "WEB-NAV-001",
+    module: "Pricing",
+    title: "Buka halaman harga dari beranda",
+    steps: "Buka halaman beranda lalu klik menu Harga",
+    expected: 'Halaman harga terbuka dan menampilkan judul "Harga & Paket Fixture"',
+  });
+  assert.equal(translatedPass.translationStatus, "translated");
+  assert.equal(translatedPass.scenarioId, "fixture_structured_steps");
+  assert.ok(translatedPass.actionPlan);
+  const passExec = executeStructuredFixturePlan(translatedPass.actionPlan, false, "Halaman harga terbuka");
+  assert.equal(passExec.status, "passed");
+  assert.match(passExec.evidenceSummary, /fixture\[\/pricing\]/);
+
+  const translatedFail = translateCsvCaseToFixturePlan({
+    caseKey: "WEB-CART-002",
+    module: "Cart",
+    title: "Cek pesan keranjang kosong",
+    steps: "Buka halaman keranjang",
+    expected: 'Menampilkan teks "Keranjang belanja kosong"',
+  });
+  assert.equal(translatedFail.translationStatus, "translated");
+  assert.ok(translatedFail.actionPlan);
+  const failExec = executeStructuredFixturePlan(translatedFail.actionPlan, false, "Keranjang belanja kosong");
+  assert.equal(failExec.status, "failed");
+  assert.match(failExec.actual, /tidak ditemukan/i);
+  assert.match(failExec.evidenceSummary, /matched=false/);
+
+  const unityBlocked = translateCsvCaseToFixturePlan({
+    caseKey: "UNITY-001",
+    module: "WebGL",
+    title: "Render 3D WebGL di Unity Editor",
+    steps: "Buka https://unity.com/download dan jalankan WebGL 3D render",
+    expected: "Scene 3D tampil",
+  });
+  assert.equal(unityBlocked.translationStatus, "blocked");
+  assert.equal(unityBlocked.scenarioId, null);
+  assert.equal(unityBlocked.actionPlan, null);
+  assert.ok(unityBlocked.blockReason.length > 0);
+
+  const securityBlocked = translateCsvCaseToFixturePlan({
+    caseKey: "SEC-001",
+    module: "Auth",
+    title: "Uji SQL injection pada login",
+    steps: "Masukkan payload SQL injection ke form",
+    expected: "Ditolak",
+  });
+  assert.equal(securityBlocked.translationStatus, "blocked");
+  assert.match(securityBlocked.blockReason, /keamanan|eksploit/i);
+
+  const ambiguousBlocked = translateCsvCaseToFixturePlan({
+    caseKey: "AMB-001",
+    module: "Misc",
+    title: "Cek tampilan",
+    steps: "Periksa saja",
+    expected: "Sesuai ekspektasi",
+  });
+  assert.equal(ambiguousBlocked.translationStatus, "blocked");
+  assert.equal(ambiguousBlocked.actionPlan, null);
+
+  const csvWithSteps = [
+    "Test Case ID,Module,Title,Steps,Expected Result",
+    'WEB-NAV-001,Pricing,"Navigasi harga","Buka halaman beranda lalu klik menu Harga","Halaman harga terbuka dan menampilkan judul ""Harga & Paket Fixture"""',
+    'WEB-CART-002,Cart,"Pesan keranjang kosong","Buka halaman keranjang","Menampilkan teks ""Keranjang belanja kosong"""',
+    'UNITY-001,WebGL,"Cek Unity nyata","Buka https://unity.com/ dan uji WebGL","Tampil"',
+  ].join("\n") + "\n";
+
+  const preview = validateAndPreviewCsv(csvWithSteps, "website-cases.csv", "uploaded_csv");
+  assert.equal(preview.valid, true);
+  assert.equal(preview.hasRunnableCases, true);
+  assert.equal(preview.totalCases, 3);
+  assert.equal(preview.mappedCount, 2);
+  assert.equal(preview.translatedCount, 2);
+  assert.equal(preview.blockedCount, 1);
+  assert.equal(preview.cases[0].translationStatus, "translated");
+  assert.equal(preview.cases[2].translationStatus, "blocked");
+
+  const allBlockedCsv = [
+    "Test Case ID,Module,Title,Steps,Expected Result",
+    'UNITY-001,WebGL,"Cek Unity nyata","Buka https://unity.com/ dan uji WebGL","Tampil"',
+  ].join("\n") + "\n";
+  const blockedPreview = validateAndPreviewCsv(allBlockedCsv, "unity-only.csv", "uploaded_csv");
+  assert.equal(blockedPreview.valid, true);
+  assert.equal(blockedPreview.hasRunnableCases, false);
+  assert.equal(blockedPreview.mappedCount, 0);
+  assert.equal(blockedPreview.blockedCount, 1);
+});
+
+test("migration 010 enforces server-side structured fixture execution without client outcomes or service_role", () => {
+  const sql = readFileSync(new URL("../supabase/migrations/010_qa_testing_structured_actions.sql", import.meta.url), "utf8");
+  assert.equal(/service_role/i.test(sql), false, "must not reference service_role");
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.qa_execute_structured_fixture_plan\(/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.qa_execute_testing_run\(\s*p_run uuid\s*\)/);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.qa_execute_structured_fixture_plan\(jsonb, boolean, text, text\)/);
+  assert.equal(/GRANT\s+EXECUTE\s+ON\s+FUNCTION[^;]*qa_execute_structured_fixture_plan/i.test(sql), false);
+  assert.match(sql, /'fixture_structured_steps'/);
 });

@@ -7,11 +7,13 @@ import type { TestRunStatus } from "@/contracts/test-runs";
 import {
   TESTING_CSV_MAX_BYTES,
   type BugReportDraft,
+  type CaseTranslationStatus,
   type CsvValidationError,
   type ExistingTestCaseVersionOption,
   type TestingCatalogResponse,
   type TestingCsvPreviewResponse,
   type TestingEnvironmentId,
+  type TestingPreviewCase,
   type TestingRun,
   type TestingSourceKind,
 } from "@/contracts/testing";
@@ -32,6 +34,25 @@ const runStatusTone: Record<TestRunStatus, Tone> = {
   completed: "done",
   failed: "problem",
 };
+
+const translationLabel: Record<CaseTranslationStatus, string> = {
+  translated: "Diterjemahkan · Langkah fixture",
+  mapped_legacy: "Terpetakan · Skenario fixture",
+  blocked: "Terblokir",
+};
+
+const SYNTHETIC_SAMPLE_CSV = [
+  "Case ID,Module,Title,Steps,Expected Result,Priority",
+  "TC-FIX-01,Pricing,Buka halaman harga dan cek paket,\"Buka halaman /pricing lalu periksa daftar paket\",\"Tampil teks \"\"Bandingkan Paket\"\"\",High",
+  "TC-FIX-02,Home,Klik tombol Mulai Sekarang di beranda,\"Buka halaman /home lalu klik tombol Mulai Sekarang\",\"Tampil teks \"\"Panduan Memulai\"\"\",High",
+  "TC-FIX-03,Cart,Cek pesan keranjang kosong (sampel gagal),\"Buka halaman /cart dan periksa pesan kosong\",\"Tampil teks \"\"Keranjang belanja kosong\"\"\",Medium",
+  "TC-FIX-04,Payment,Uji pembayaran gateway eksternal (terblokir),\"Buka halaman pembayaran OAuth pihak ketiga dan bayar kartu kredit\",\"Transaksi pembayaran selesai\",Low",
+].join("\n");
+
+function testedExportFileName(sourceFileName: string, runId: string): string {
+  const base = sourceFileName.replace(/\.csv$/iu, "").replace(/[^A-Za-z0-9._-]+/gu, "_") || "testing";
+  return `${base}_tested_${shortId(runId)}.csv`;
+}
 
 type RunsResponse = { runs: TestingRun[] };
 type BugDraftsResponse = { bugDrafts: BugReportDraft[] };
@@ -247,6 +268,26 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     resetSubmissionKey();
   }
 
+  function loadSyntheticSample() {
+    const sample = new File([SYNTHETIC_SAMPLE_CSV], "contoh_fixture_sintetis.csv", { type: "text/csv" });
+    setSourceKind("uploaded_csv");
+    setSelectedFile(sample);
+    setShowCasesPreview(true);
+    resetSubmissionKey();
+  }
+
+  function downloadSyntheticSample() {
+    const blob = new Blob([SYNTHETIC_SAMPLE_CSV], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "contoh_fixture_sintetis.csv";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+
   function handleExistingChange(key: string) {
     setSelectedExistingKey(key);
     setShowCasesPreview(false);
@@ -313,6 +354,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
         setRetryReady(false);
         setSubmitError(errorText(caught));
       } else {
+        // Pertahankan Idempotency-Key agar retry aman tanpa sesi atau draf bug ganda.
         setRetryReady(true);
         setSubmitError(`Pengiriman belum terkonfirmasi. ${errorText(caught)} Klik coba ulang untuk mengirim dengan kunci idempoten yang sama tanpa membuat sesi atau draf bug ganda.`);
       }
@@ -327,7 +369,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     setDownloadingId(run.runId);
     setDownloadError("");
     try {
-      await downloadDeliverable(path, `hasil-testing-${shortId(run.runId)}.csv`, signal);
+      await downloadDeliverable(path, testedExportFileName(run.fileName, run.runId), signal);
     } catch (caught) {
       if (!signal.aborted && !onAuthFailure(caught)) setDownloadError(errorText(caught));
     } finally {
@@ -488,8 +530,29 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   disabled={submitting}
                   onChange={event => handleFileChange(event.target.files?.[0] ?? null)}
                 />
+                <div className="sample-csv-row">
+                  <button
+                    type="button"
+                    className="button button-quiet"
+                    disabled={submitting}
+                    onClick={loadSyntheticSample}
+                  >
+                    Muat contoh CSV fixture sintetis
+                  </button>
+                  <button
+                    type="button"
+                    className="link-button"
+                    disabled={submitting}
+                    onClick={downloadSyntheticSample}
+                  >
+                    Unduh contoh CSV
+                  </button>
+                  {selectedFile && (
+                    <span className="help sample-file-active">Dipilih: <strong className="mono">{selectedFile.name}</strong></span>
+                  )}
+                </div>
                 <p className="help">
-                  Format CSV UTF-8 RFC 4180, maksimal {formatBytes(TESTING_CSV_MAX_BYTES)} dan 200 case per sesi. File sumber disimpan utuh sebagai Draft.
+                  Format CSV UTF-8 RFC 4180, maksimal {formatBytes(TESTING_CSV_MAX_BYTES)} dan 200 case per sesi. Contoh di atas memakai data sintetis (2 lulus, 1 sampel gagal → draf Bug Report, 1 terblokir). File sumber disimpan utuh sebagai Draft.
                 </p>
               </div>
             ) : (
@@ -534,10 +597,14 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             )}
 
             {preview && preview.valid && (
-              <div className="preview-summary-box">
+              <div className="preview-summary-box" data-runnable={preview.hasRunnableCases ? "true" : "false"}>
                 <div className="preview-summary-head">
                   <div>
-                    <strong>CSV valid dan siap dijalankan</strong>
+                    <strong>
+                      {preview.hasRunnableCases
+                        ? "CSV valid · Siap dijalankan"
+                        : "CSV valid · Belum ada case yang bisa dijalankan"}
+                    </strong>
                     <p className="help">
                       {preview.fileName} · {formatBytes(preview.sizeBytes)} · SHA-256 <span className="mono">{preview.fileSha256.slice(0, 12)}…</span>
                     </p>
@@ -554,26 +621,45 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
                 <div className="run-counts">
                   <span className="count-pill count-total">Total: {preview.totalCases}</span>
-                  <span className="count-pill count-passed">Siap dijalankan (terpetakan): {preview.mappedCount}</span>
-                  <span className="count-pill count-blocked">Terblokir (tanpa skenario): {preview.blockedCount}</span>
+                  <span className="count-pill count-passed">Siap dijalankan: {preview.mappedCount}</span>
+                  {preview.translatedCount > 0 && (
+                    <span className="count-pill count-passed">Diterjemahkan: {preview.translatedCount}</span>
+                  )}
+                  <span className="count-pill count-blocked">Terblokir: {preview.blockedCount}</span>
                 </div>
 
-                {preview.blockedCount > 0 && (
-                  <p className="help">
-                    {preview.blockedCount} case belum memiliki padanan skenario fixture pradefinisi dan akan tercatat <strong>Terblokir</strong> beserta alasannya.
+                {!preview.hasRunnableCases ? (
+                  <p className="preview-warning-note">
+                    Struktur CSV sah dan {preview.totalCases} case terbaca, tetapi belum ada langkah fungsional yang dapat diterjemahkan ke 6 halaman fixture sintetis proyek (mis. skenario Unity, WebGL, atau URL target nyata). Jika tetap dijalankan, seluruh case akan tercatat <strong>Terblokir</strong> beserta alasannya tanpa membuat draf Bug Report palsu. Kamu bisa mencoba tombol <strong>Muat contoh CSV fixture sintetis</strong> untuk menguji alur penuh.
                   </p>
-                )}
+                ) : preview.blockedCount > 0 ? (
+                  <p className="help">
+                    {preview.mappedCount} case siap dijalankan ({preview.translatedCount} diterjemahkan dari langkah CSV), sedangkan {preview.blockedCount} case tidak dapat diterjemahkan dan akan tercatat <strong>Terblokir</strong> beserta alasannya.
+                  </p>
+                ) : null}
 
                 {showCasesPreview && (
                   <ul className="preview-cases-list">
-                    {preview.cases.map(item => (
-                      <li key={item.caseKey} className="preview-case-item">
-                        <div>
-                          <strong className="mono">{item.caseKey}</strong> — {item.title}
+                    {preview.cases.map((item: TestingPreviewCase) => (
+                      <li key={item.caseKey} className="preview-case-item" data-translation={item.translationStatus}>
+                        <div className="preview-case-top">
+                          <div>
+                            <strong className="mono">{item.caseKey}</strong> — {item.title}
+                          </div>
+                          <span className={`artifact-badge ${item.translationStatus === "blocked" ? "artifact-badge-draft" : "artifact-badge-version"}`}>
+                            {translationLabel[item.translationStatus]}
+                          </span>
                         </div>
-                        <span className={`artifact-badge ${item.suggestedScenarioId ? "artifact-badge-version" : "artifact-badge-draft"}`}>
-                          {item.suggestedScenarioId ? `Siap · ${item.suggestedScenarioId}` : "Tanpa skenario → Terblokir"}
-                        </span>
+                        {item.actionSummary && (
+                          <p className="preview-case-detail">
+                            Langkah terstruktur: <span className="mono">{item.actionSummary}</span>
+                          </p>
+                        )}
+                        {item.blockReason && (
+                          <p className="preview-case-reason">
+                            Alasan terblokir: {item.blockReason}
+                          </p>
+                        )}
                       </li>
                     ))}
                   </ul>
