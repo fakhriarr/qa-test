@@ -21,6 +21,11 @@ import { handleDrafts, REQUEST_SCOPE_MARKER, submittedRequest } from "./requests
 import {
   createJobTestRun, executeJobTestRun, getJobTestRun, listJobTestRuns, listVersionCsvCases,
 } from "./test-runs";
+import {
+  createAndRunTestingSession, downloadTestingRunSourceCsv, exportTestingRunCsv,
+  getBugReportDraft, getTestingCatalog, getTestingRun, listBugReportDrafts,
+  listTestingRuns, previewTestingCsv,
+} from "./testing";
 
 const empty = z.strictObject({});
 export async function handleRequest(request: Request): Promise<Response> {
@@ -113,6 +118,47 @@ export async function handleRequest(request: Request): Promise<Response> {
       assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
       const { targetUrl } = await body(request, z.strictObject({ targetUrl: requestUrl }));
       return send({ candidates: await discoverLinks(targetUrl) });
+    }
+    if (url.pathname === "/api/v1/testing/catalog") {
+      assert(request.method === "GET", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      return send(await getTestingCatalog(session.client));
+    }
+    if (url.pathname === "/api/v1/testing/preview") {
+      assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      return send(await previewTestingCsv(request, session.client, config, user.id));
+    }
+    const testingExportMatch = url.pathname.match(/^\/api\/v1\/testing\/runs\/([^/]+)\/(export|source)\.csv$/);
+    if (testingExportMatch) {
+      assert(request.method === "GET", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      const runId = parse(uuidSchema, testingExportMatch[1]);
+      const fileResponse = testingExportMatch[2] === "export"
+        ? await exportTestingRunCsv(session.client, config, user.id, runId)
+        : await downloadTestingRunSourceCsv(session.client, config, user.id, runId);
+      return session.apply(fileResponse);
+    }
+    const testingRunMatch = url.pathname.match(/^\/api\/v1\/testing\/runs(?:\/([^/]+))?$/);
+    if (testingRunMatch) {
+      if (testingRunMatch[1]) {
+        assert(request.method === "GET", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+        const runId = parse(uuidSchema, testingRunMatch[1]);
+        return send(await getTestingRun(session.client, runId));
+      }
+      if (request.method === "GET") return send(await listTestingRuns(session.client));
+      if (request.method === "POST") {
+        const key = parse(uuidSchema, request.headers.get("idempotency-key"));
+        const result = await createAndRunTestingSession(request, session.client, config, user.id, key);
+        return send(result.payload, result.status);
+      }
+      throw new Fault(405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+    }
+    const bugDraftMatch = url.pathname.match(/^\/api\/v1\/testing\/bug-drafts(?:\/([^/]+))?$/);
+    if (bugDraftMatch) {
+      assert(request.method === "GET", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      if (bugDraftMatch[1]) {
+        const draftId = parse(uuidSchema, bugDraftMatch[1]);
+        return send(await getBugReportDraft(session.client, draftId));
+      }
+      return send(await listBugReportDrafts(session.client));
     }
     const draftMatch = url.pathname.match(/^\/api\/v1\/drafts(?:\/([^/]+)(?:\/(submit))?)?$/);
     if (draftMatch) {
