@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { apiRequest } from "../src/components/api-client";
 import {
   CONNECTION_STATUS_META,
   checkEnvironmentRequest,
@@ -187,14 +188,14 @@ test("request builder memakai endpoint API dan meng-encode id environment", () =
     { name: "Unity Staging", baseUrl: "https://staging.unity-integrated.com", entryPath: "/", entryMarker: "", setDefault: true },
     "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
   );
-  assert.equal(create.path, "/api/v1/testing/environments");
+  assert.equal(create.path, "/testing/environments");
   assert.equal(create.method, "POST");
   assert.equal(create.idempotencyKey, "cccccccc-cccc-4ccc-8ccc-cccccccccccc");
 
-  assert.equal(environmentPath(ENV_ID), `/api/v1/testing/environments/${ENV_ID}`);
+  assert.equal(environmentPath(ENV_ID), `/testing/environments/${ENV_ID}`);
   assert.equal(updateEnvironmentRequest(ENV_ID, { entryPath: "/portal" }).method, "PATCH");
   assert.equal(deleteEnvironmentRequest(ENV_ID).method, "DELETE");
-  assert.equal(checkEnvironmentRequest(ENV_ID).path, `/api/v1/testing/environments/${ENV_ID}/check`);
+  assert.equal(checkEnvironmentRequest(ENV_ID).path, `/testing/environments/${ENV_ID}/check`);
   assert.equal(checkEnvironmentRequest(ENV_ID).method, "POST");
 
   for (const spec of [
@@ -203,9 +204,35 @@ test("request builder memakai endpoint API dan meng-encode id environment", () =
     deleteEnvironmentRequest(ENV_ID),
     checkEnvironmentRequest(ENV_ID),
   ]) {
-    assert.equal(spec.path.startsWith("/api/v1/testing/environments"), true);
+    assert.equal(spec.path.startsWith("/testing/environments"), true);
     assert.equal(spec.path.startsWith("https://"), false);
     assert.equal(spec.path.includes("staging.unity-integrated.com"), false);
+  }
+});
+
+test("apiRequest menambahkan prefix tepat sekali pada semua request environment", async () => {
+  const originalFetch = globalThis.fetch;
+  const paths: string[] = [];
+  globalThis.fetch = async (input) => {
+    paths.push(String(input));
+    return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const requests = [
+      createEnvironmentRequest({ name: "Test", baseUrl: "https://example.com", entryPath: "/", entryMarker: "", setDefault: false }, "key"),
+      updateEnvironmentRequest(ENV_ID, { entryPath: "/portal" }),
+      deleteEnvironmentRequest(ENV_ID),
+      checkEnvironmentRequest(ENV_ID),
+    ];
+    for (const request of requests) await apiRequest(request.path, { method: request.method });
+    assert.deepEqual(paths, [
+      "/api/v1/testing/environments",
+      `/api/v1/testing/environments/${ENV_ID}`,
+      `/api/v1/testing/environments/${ENV_ID}`,
+      `/api/v1/testing/environments/${ENV_ID}/check`,
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
@@ -216,7 +243,7 @@ test("alur tambah, ubah, cek, dan hapus berjalan pada API tiruan tanpa request j
 
   async function mockApi(spec: EnvironmentRequestSpec): Promise<unknown> {
     if (/^https?:/u.test(spec.path)) networkCalls.push(spec.path);
-    const match = spec.path.match(/^\/api\/v1\/testing\/environments(?:\/([^/]+))?(?:\/check)?$/u);
+    const match = spec.path.match(/^\/testing\/environments(?:\/([^/]+))?(?:\/check)?$/u);
     assert.ok(match, `path tiruan tidak dikenal: ${spec.path}`);
 
     if (spec.method === "POST" && !match[1]) {

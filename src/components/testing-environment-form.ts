@@ -95,14 +95,14 @@ export type EnvironmentRequestSpec = {
 };
 
 export function environmentPath(environmentId: string): string {
-  return `/api/v1/testing/environments/${encodeURIComponent(environmentId)}`;
+  return `/testing/environments/${encodeURIComponent(environmentId)}`;
 }
 
 export function createEnvironmentRequest(
   input: CreateTestingEnvironmentInput,
   idempotencyKey: string,
 ): EnvironmentRequestSpec {
-  return { path: "/api/v1/testing/environments", method: "POST", json: input, idempotencyKey };
+  return { path: "/testing/environments", method: "POST", json: input, idempotencyKey };
 }
 
 export function updateEnvironmentRequest(
