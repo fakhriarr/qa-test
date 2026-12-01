@@ -5,13 +5,17 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TestRunStatus } from "@/contracts/test-runs";
 import {
+  SYNTHETIC_ENVIRONMENT_ID,
   TESTING_CSV_MAX_BYTES,
   type BugReportDraft,
   type CaseTranslationStatus,
+  type CheckTestingEnvironmentResponse,
   type CsvValidationError,
   type ExistingTestCaseVersionOption,
+  type RegisteredTestEnvironment,
   type TestingCatalogResponse,
   type TestingCsvPreviewResponse,
+  type TestingEnvironmentConnectionCheck,
   type TestingEnvironmentId,
   type TestingPreviewCase,
   type TestingRun,
@@ -19,6 +23,7 @@ import {
 } from "@/contracts/testing";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import type { SessionContext } from "@/components/session-gate";
+import TestingEnvironmentsCard, { type CreateEnvironmentFormValues } from "@/components/testing-environments-card";
 import { StatusChip, formatBytes, formatDateTime, shortId, type Tone } from "@/components/ui";
 
 const runStatusLabel: Record<TestRunStatus, string> = {
@@ -36,8 +41,8 @@ const runStatusTone: Record<TestRunStatus, Tone> = {
 };
 
 const translationLabel: Record<CaseTranslationStatus, string> = {
-  translated: "Diterjemahkan · Langkah fixture",
-  mapped_legacy: "Terpetakan · Skenario fixture",
+  translated: "Diterjemahkan · Skenario tetap",
+  mapped_legacy: "Terpetakan · Skenario tetap",
   blocked: "Terblokir",
 };
 
@@ -54,6 +59,14 @@ function testedExportFileName(sourceFileName: string, runId: string): string {
   return `${base}_tested_${shortId(runId)}.csv`;
 }
 
+type EnvironmentsResponse = {
+  selectedEnvironmentId: TestingEnvironmentId;
+  environments: RegisteredTestEnvironment[];
+};
+type CreateEnvironmentResponse = EnvironmentsResponse & {
+  environment: RegisteredTestEnvironment;
+  replay: boolean;
+};
 type RunsResponse = { runs: TestingRun[] };
 type BugDraftsResponse = { bugDrafts: BugReportDraft[] };
 type CreateRunResponse = { run: TestingRun; replay: boolean };
@@ -91,17 +104,25 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   const { user, signal, onAuthFailure, onLogout } = context;
 
   const [catalog, setCatalog] = useState<TestingCatalogResponse | null>(null);
+  const [environments, setEnvironments] = useState<RegisteredTestEnvironment[]>([]);
   const [runs, setRuns] = useState<TestingRun[]>([]);
   const [bugDrafts, setBugDrafts] = useState<BugReportDraft[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState("");
 
   const [sourceKind, setSourceKind] = useState<TestingSourceKind>("uploaded_csv");
-  const [environmentId, setEnvironmentId] = useState<TestingEnvironmentId>("synthetic_fixture");
+  const [environmentId, setEnvironmentId] = useState<TestingEnvironmentId>(SYNTHETIC_ENVIRONMENT_ID);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [selectedExistingKey, setSelectedExistingKey] = useState<string>("");
   const [note, setNote] = useState("");
   const [showCasesPreview, setShowCasesPreview] = useState(false);
+
+  const [creatingEnv, setCreatingEnv] = useState(false);
+  const [selectingEnv, setSelectingEnv] = useState(false);
+  const [checkingEnv, setCheckingEnv] = useState(false);
+  const [createEnvError, setCreateEnvError] = useState("");
+  const [checkEnvError, setCheckEnvError] = useState("");
+  const [latestCheck, setLatestCheck] = useState<TestingEnvironmentConnectionCheck | null>(null);
 
   const [preview, setPreview] = useState<TestingCsvPreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -115,6 +136,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   const [downloadError, setDownloadError] = useState("");
 
   const idempotencyKeyRef = useRef<string | null>(null);
+  const envCreateKeyRef = useRef<{ signature: string; key: string } | null>(null);
   const previewSeq = useRef(0);
   const queryAppliedRef = useRef(false);
 
@@ -129,16 +151,20 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     if (!quiet) setLoadState("loading");
     setLoadError("");
     try {
-      const [catalogRes, runsRes, draftsRes] = await Promise.all([
+      const [catalogRes, envsRes, runsRes, draftsRes] = await Promise.all([
         apiRequest<TestingCatalogResponse>("/testing/catalog", { signal }),
+        apiRequest<EnvironmentsResponse>("/testing/environments", { signal }),
         apiRequest<RunsResponse>("/testing/runs", { signal }),
         apiRequest<BugDraftsResponse>("/testing/bug-drafts", { signal }),
       ]);
       setCatalog(catalogRes);
+      const envList = envsRes.environments.length > 0 ? envsRes.environments : catalogRes.environments;
+      setEnvironments(envList);
       setRuns(runsRes.runs);
       setBugDrafts(draftsRes.bugDrafts);
-      if (catalogRes.environments.length > 0) {
-        setEnvironmentId(catalogRes.environments[0].environmentId);
+      if (!quiet) {
+        const initialEnvId = envsRes.selectedEnvironmentId || catalogRes.selectedEnvironmentId || envList[0]?.environmentId || SYNTHETIC_ENVIRONMENT_ID;
+        setEnvironmentId(initialEnvId);
       }
       setLoadState("ready");
     } catch (caught) {
@@ -183,7 +209,12 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     [existingSources, selectedExistingKey],
   );
 
-  const runPreviewForFile = useCallback(async (file: File) => {
+  const selectedEnv = useMemo(
+    () => environments.find(env => env.environmentId === environmentId) ?? environments[0] ?? null,
+    [environments, environmentId],
+  );
+
+  const runPreviewForFile = useCallback(async (file: File, targetEnvironmentId: TestingEnvironmentId) => {
     const seq = ++previewSeq.current;
     setPreviewLoading(true);
     setPreviewError("");
@@ -196,6 +227,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     try {
       const form = new FormData();
       form.append("file", file, file.name);
+      form.append("environmentId", targetEnvironmentId);
       const result = await apiRequest<TestingCsvPreviewResponse>("/testing/preview", {
         method: "POST",
         body: form,
@@ -211,7 +243,10 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     }
   }, [signal, onAuthFailure]);
 
-  const runPreviewForExisting = useCallback(async (option: ExistingTestCaseVersionOption) => {
+  const runPreviewForExisting = useCallback(async (
+    option: ExistingTestCaseVersionOption,
+    targetEnvironmentId: TestingEnvironmentId,
+  ) => {
     const seq = ++previewSeq.current;
     setPreviewLoading(true);
     setPreviewError("");
@@ -222,6 +257,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sourceKind: "job_version",
+          environmentId: targetEnvironmentId,
           jobId: option.jobId,
           deliverableId: option.deliverableId,
           versionId: option.versionId,
@@ -241,7 +277,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   useEffect(() => {
     if (sourceKind === "job_version") {
       if (selectedExisting) {
-        void runPreviewForExisting(selectedExisting);
+        void runPreviewForExisting(selectedExisting, environmentId);
       } else {
         setPreview(null);
         setPreviewError("");
@@ -249,12 +285,100 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
       return;
     }
     if (selectedFile) {
-      void runPreviewForFile(selectedFile);
+      void runPreviewForFile(selectedFile, environmentId);
     } else {
       setPreview(null);
       setPreviewError("");
     }
-  }, [sourceKind, selectedExisting, selectedFile, runPreviewForExisting, runPreviewForFile]);
+  }, [sourceKind, selectedExisting, selectedFile, environmentId, runPreviewForExisting, runPreviewForFile]);
+
+  async function handleSelectEnvironment(nextEnvId: TestingEnvironmentId) {
+    setEnvironmentId(nextEnvId);
+    setCheckEnvError("");
+    resetSubmissionKey();
+    setSelectingEnv(true);
+    try {
+      const res = await apiRequest<EnvironmentsResponse>("/testing/environments/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ environmentId: nextEnvId }),
+        signal,
+      });
+      setEnvironments(res.environments);
+      setEnvironmentId(res.selectedEnvironmentId);
+    } catch (caught) {
+      if (signal.aborted || onAuthFailure(caught)) return;
+      setCheckEnvError(`Pilihan environment belum tersimpan. ${errorText(caught)}`);
+    } finally {
+      setSelectingEnv(false);
+    }
+  }
+
+  async function handleCreateEnvironment(values: CreateEnvironmentFormValues): Promise<boolean> {
+    if (creatingEnv) return false;
+    const signature = `${values.name}::${values.baseUrl}`;
+    const key = envCreateKeyRef.current?.signature === signature
+      ? envCreateKeyRef.current.key
+      : makeUuid();
+    envCreateKeyRef.current = { signature, key };
+
+    setCreatingEnv(true);
+    setCreateEnvError("");
+    setCheckEnvError("");
+    try {
+      const res = await apiRequest<CreateEnvironmentResponse>("/testing/environments", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": key,
+        },
+        body: JSON.stringify({
+          name: values.name,
+          baseUrl: values.baseUrl,
+          setDefault: true,
+        }),
+        signal,
+      });
+      envCreateKeyRef.current = null;
+      setEnvironments(res.environments);
+      setEnvironmentId(res.selectedEnvironmentId || res.environment.environmentId);
+      resetSubmissionKey();
+      return true;
+    } catch (caught) {
+      if (signal.aborted || onAuthFailure(caught)) return false;
+      if (caught instanceof HttpError && caught.status >= 400 && caught.status < 500 && caught.status !== 409) {
+        envCreateKeyRef.current = null;
+      }
+      setCreateEnvError(errorText(caught));
+      return false;
+    } finally {
+      setCreatingEnv(false);
+    }
+  }
+
+  async function handleCheckConnection(targetEnvId: TestingEnvironmentId) {
+    if (checkingEnv) return;
+    setCheckingEnv(true);
+    setCheckEnvError("");
+    try {
+      const res = await apiRequest<CheckTestingEnvironmentResponse>(
+        `/testing/environments/${encodeURIComponent(targetEnvId)}/check`,
+        {
+          method: "POST",
+          signal,
+        },
+      );
+      setLatestCheck(res.check);
+      setEnvironments(current =>
+        current.map(env => (env.environmentId === res.environment.environmentId ? res.environment : env)),
+      );
+    } catch (caught) {
+      if (signal.aborted || onAuthFailure(caught)) return;
+      setCheckEnvError(`Cek koneksi gagal. ${errorText(caught)}`);
+    } finally {
+      setCheckingEnv(false);
+    }
+  }
 
   function handleSourceChange(next: TestingSourceKind) {
     setSourceKind(next);
@@ -378,7 +502,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   }
 
   const allValidationErrors = submitErrors.length > 0 ? submitErrors : (preview?.errors ?? []);
-  const selectedEnv = catalog?.environments.find(env => env.environmentId === environmentId) ?? null;
+  const isRealEnvSelected = Boolean(selectedEnv?.isRealTarget && !selectedEnv?.isBuiltIn);
   const canSubmit = Boolean(preview?.valid && !previewLoading && !submitting && (
     (sourceKind === "uploaded_csv" && selectedFile) ||
     (sourceKind === "job_version" && selectedExisting)
@@ -406,24 +530,35 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
           <p className="eyebrow">MENU TESTING</p>
           <h1 id="testing-title">Jalankan test case CSV</h1>
           <p className="page-lede">
-            Unggah CSV baru atau pilih versi Test Case dari job lama, periksa validasi baris/kolom serta ringkasan siap/terblokir, lalu jalankan dalam satu tindakan.
+            Tambah atau pilih environment uji terdaftar, cek koneksi halaman awal, periksa pratinjau pemetaan skenario tetap dan alasan terblokir, lalu jalankan dalam satu tindakan.
           </p>
         </div>
         <div className="page-actions">
-          <span className="fixture-pill" title="Rilis awal memakai lingkungan fixture sintetis terdaftar">
-            Fixture sintetis · Bukan tes target asli
+          <span className="fixture-pill">
+            {isRealEnvSelected
+              ? `Environment: ${selectedEnv?.label ?? "Staging HTTPS terdaftar"}`
+              : "Fixture sintetis · Bukan tes target asli"}
           </span>
         </div>
       </section>
 
-      <div className="banner banner-warn fixture-banner" role="note">
-        <strong>Sesi berjalan pada lingkungan fixture sintetis terdaftar (bukan situs target asli).</strong>
-        <p>
-          Tidak ada input URL bebas atau eksekusi script dari CSV. File CSV sumber disimpan immutable sebagai referensi berstatus <strong>Draft</strong>; artefak dan hasil job lama tidak diubah. Kegagalan assertion berbukti membuat draf Bug Report otomatis tanpa duplikasi saat diulang.
-        </p>
-      </div>
+      {isRealEnvSelected ? (
+        <div className="banner banner-info fixture-banner" role="note">
+          <strong>Environment HTTPS terdaftar dipilih ({selectedEnv?.label}).</strong>
+          <p>
+            Browser tidak pernah memindai, melakukan crawling, atau mengirim request langsung ke URL input. Registry server menentukan entry point baca-saja dan skenario tetap (navigasi rute terdaftar serta cek judul/teks). Case tanpa mapping skenario tetap atau gangguan koneksi akan tercatat <strong>Terblokir</strong> tanpa membuat draf Bug Report palsu.
+          </p>
+        </div>
+      ) : (
+        <div className="banner banner-warn fixture-banner" role="note">
+          <strong>Sesi berjalan pada lingkungan fixture sintetis bawaan (bukan situs target asli).</strong>
+          <p>
+            File CSV sumber disimpan immutable sebagai referensi berstatus <strong>Draft</strong>; artefak dan hasil job lama tidak diubah. Untuk menguji staging aplikasi, klik <strong>+ Tambah environment</strong> di bawah lalu jalankan <strong>Cek koneksi</strong>.
+          </p>
+        </div>
+      )}
 
-      {loadState === "loading" && <p className="empty" role="status">Memuat katalog Testing dan riwayat sesi…</p>}
+      {loadState === "loading" && <p className="empty" role="status">Memuat katalog Testing, daftar environment, dan riwayat sesi…</p>}
 
       {loadState === "error" && (
         <div className="empty" role="alert">
@@ -439,9 +574,24 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             <div className="panel-head">
               <div>
                 <h2 id="runner-form-title">Mulai sesi Testing</h2>
-                <p className="panel-lede">Pilih sumber CSV dan environment uji terdaftar. Validasi berjalan otomatis sebelum sesi dimulai.</p>
+                <p className="panel-lede">Pilih atau tambahkan environment uji, lalu unggah CSV baru atau pilih versi Test Case lama.</p>
               </div>
             </div>
+
+            <TestingEnvironmentsCard
+              environments={environments}
+              selectedEnvironmentId={environmentId}
+              latestCheck={latestCheck}
+              onSelectEnvironment={nextId => void handleSelectEnvironment(nextId)}
+              onCreateEnvironment={handleCreateEnvironment}
+              onCheckConnection={handleCheckConnection}
+              creating={creatingEnv}
+              checking={checkingEnv}
+              selecting={selectingEnv}
+              createError={createEnvError}
+              checkError={checkEnvError}
+              disabled={submitting}
+            />
 
             <fieldset className="field">
               <legend className="field-label">Sumber Test Case CSV</legend>
@@ -477,48 +627,6 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               </div>
             </fieldset>
 
-            <div className="runner-controls">
-              <div className="field">
-                <label className="field-label" htmlFor="testing-env">Environment terdaftar</label>
-                <select
-                  id="testing-env"
-                  className="input select"
-                  value={environmentId}
-                  onChange={event => {
-                    setEnvironmentId(event.target.value as TestingEnvironmentId);
-                    resetSubmissionKey();
-                  }}
-                  disabled={submitting}
-                >
-                  {catalog.environments.map(env => (
-                    <option key={env.environmentId} value={env.environmentId}>
-                      {env.label} (Fixture sintetis)
-                    </option>
-                  ))}
-                </select>
-                {selectedEnv && (
-                  <p className="help">{selectedEnv.description} · Target nyata: tidak aktif.</p>
-                )}
-              </div>
-
-              <div className="field">
-                <label className="field-label" htmlFor="testing-note">Catatan sesi (opsional)</label>
-                <input
-                  id="testing-note"
-                  className="input"
-                  type="text"
-                  maxLength={500}
-                  value={note}
-                  onChange={event => {
-                    setNote(event.target.value);
-                    resetSubmissionKey();
-                  }}
-                  placeholder="Contoh: verifikasi regresi CSV v2"
-                  disabled={submitting}
-                />
-              </div>
-            </div>
-
             {sourceKind === "uploaded_csv" ? (
               <div className="field testing-source-field">
                 <label className="field-label" htmlFor="testing-csv-file">File CSV Test Case (.csv)</label>
@@ -552,7 +660,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   )}
                 </div>
                 <p className="help">
-                  Format CSV UTF-8 RFC 4180, maksimal {formatBytes(TESTING_CSV_MAX_BYTES)} dan 200 case per sesi. Contoh di atas memakai data sintetis (2 lulus, 1 sampel gagal → draf Bug Report, 1 terblokir). File sumber disimpan utuh sebagai Draft.
+                  Format CSV UTF-8 RFC 4180, maksimal {formatBytes(TESTING_CSV_MAX_BYTES)} dan 200 case per sesi. File sumber disimpan utuh sebagai Draft.
                 </p>
               </div>
             ) : (
@@ -578,7 +686,24 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               </div>
             )}
 
-            {previewLoading && <p className="empty-inline" role="status">Memvalidasi struktur CSV dan memetakan skenario…</p>}
+            <div className="field">
+              <label className="field-label" htmlFor="testing-note">Catatan sesi (opsional)</label>
+              <input
+                id="testing-note"
+                className="input"
+                type="text"
+                maxLength={500}
+                value={note}
+                onChange={event => {
+                  setNote(event.target.value);
+                  resetSubmissionKey();
+                }}
+                placeholder="Contoh: uji skenario navigasi pada Unity Staging"
+                disabled={submitting}
+              />
+            </div>
+
+            {previewLoading && <p className="empty-inline" role="status">Memvalidasi struktur CSV dan memetakan skenario tetap untuk environment terpilih…</p>}
             {previewError && <p className="banner banner-error" role="alert">Pratinjau gagal. {previewError}</p>}
 
             {allValidationErrors.length > 0 && (
@@ -606,7 +731,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                         : "CSV valid · Belum ada case yang bisa dijalankan"}
                     </strong>
                     <p className="help">
-                      {preview.fileName} · {formatBytes(preview.sizeBytes)} · SHA-256 <span className="mono">{preview.fileSha256.slice(0, 12)}…</span>
+                      Target pratinjau: <strong>{preview.environmentName}</strong> · {preview.fileName} · {formatBytes(preview.sizeBytes)} · SHA-256 <span className="mono">{preview.fileSha256.slice(0, 12)}…</span>
                     </p>
                   </div>
                   <button
@@ -630,11 +755,13 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
                 {!preview.hasRunnableCases ? (
                   <p className="preview-warning-note">
-                    Struktur CSV sah dan {preview.totalCases} case terbaca, tetapi belum ada langkah fungsional yang dapat diterjemahkan ke 6 halaman fixture sintetis proyek (mis. skenario Unity, WebGL, atau URL target nyata). Jika tetap dijalankan, seluruh case akan tercatat <strong>Terblokir</strong> beserta alasannya tanpa membuat draf Bug Report palsu. Kamu bisa mencoba tombol <strong>Muat contoh CSV fixture sintetis</strong> untuk menguji alur penuh.
+                    {isRealEnvSelected && !preview.registryMatched
+                      ? `Struktur CSV sah (${preview.totalCases} case), tetapi origin environment "${preview.environmentName}" belum terdaftar pada konfigurasi deployment server sehingga seluruh case ditandai Terblokir demi keamanan.`
+                      : `Struktur CSV sah dan ${preview.totalCases} case terbaca, tetapi belum ada case yang cocok dengan skenario tetap pada environment "${preview.environmentName}". Jika tetap dijalankan, seluruh case akan tercatat Terblokir beserta alasannya tanpa membuat draf Bug Report palsu.`}
                   </p>
                 ) : preview.blockedCount > 0 ? (
                   <p className="help">
-                    {preview.mappedCount} case siap dijalankan ({preview.translatedCount} diterjemahkan dari langkah CSV), sedangkan {preview.blockedCount} case tidak dapat diterjemahkan dan akan tercatat <strong>Terblokir</strong> beserta alasannya.
+                    {preview.mappedCount} case cocok dengan skenario tetap pada <strong>{preview.environmentName}</strong>, sedangkan {preview.blockedCount} case lainnya akan tercatat <strong>Terblokir</strong> beserta alasannya.
                   </p>
                 ) : null}
 
@@ -652,7 +779,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                         </div>
                         {item.actionSummary && (
                           <p className="preview-case-detail">
-                            Langkah terstruktur: <span className="mono">{item.actionSummary}</span>
+                            Skenario terpetakan: <span className="mono">{item.actionSummary}</span>
                           </p>
                         )}
                         {item.blockReason && (
@@ -685,7 +812,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
             <div className="runner-submit-bar">
               <p className="help">
-                Satu tindakan akan menyimpan sumber CSV immutable, membuat sesi idempoten, dan membuka halaman progres.
+                Satu tindakan akan menyimpan sumber CSV immutable, membuat sesi idempoten pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong>, dan membuka halaman progres.
               </p>
               <button
                 type="button"
@@ -716,39 +843,45 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 <p className="empty-inline">Belum ada sesi Testing. Mulai sesi pertama dari formulir di samping.</p>
               ) : (
                 <ul className="runs-list">
-                  {runs.map(run => (
-                    <li className="run-row" key={run.runId}>
-                      <div className="run-row-main">
-                        <div className="run-row-title">
-                          <strong className="mono">#{shortId(run.runId)}</strong>
-                          <StatusChip tone={runStatusTone[run.status]}>{runStatusLabel[run.status]}</StatusChip>
-                          <span className="artifact-badge artifact-badge-draft">Fixture sintetis</span>
+                  {runs.map(run => {
+                    const isFixtureRun = run.environment === "synthetic_fixture";
+                    const envBadgeText = run.environmentName || (isFixtureRun ? "Fixture sintetis" : "Staging terdaftar");
+                    return (
+                      <li className="run-row" key={run.runId}>
+                        <div className="run-row-main">
+                          <div className="run-row-title">
+                            <strong className="mono">#{shortId(run.runId)}</strong>
+                            <StatusChip tone={runStatusTone[run.status]}>{runStatusLabel[run.status]}</StatusChip>
+                            <span className={`artifact-badge ${isFixtureRun ? "artifact-badge-draft" : "artifact-badge-version"}`}>
+                              {envBadgeText}
+                            </span>
+                          </div>
+                          <p className="run-row-meta">
+                            {run.sourceKind === "uploaded_csv" ? "CSV unggahan" : `Versi job v${run.versionNumber}`} · {run.fileName} · {formatDateTime(run.createdAt)}
+                          </p>
+                          <div className="run-counts">
+                            <span className="count-pill count-passed">Lulus: {run.counts.passed}</span>
+                            <span className="count-pill count-failed">Gagal: {run.counts.failed}</span>
+                            <span className="count-pill count-blocked">Terblokir: {run.counts.blocked}</span>
+                            <span className="count-pill count-skipped">Dilewati: {run.counts.skipped}</span>
+                          </div>
                         </div>
-                        <p className="run-row-meta">
-                          {run.sourceKind === "uploaded_csv" ? "CSV unggahan" : `Versi job v${run.versionNumber}`} · {run.fileName} · {formatDateTime(run.createdAt)}
-                        </p>
-                        <div className="run-counts">
-                          <span className="count-pill count-passed">Lulus: {run.counts.passed}</span>
-                          <span className="count-pill count-failed">Gagal: {run.counts.failed}</span>
-                          <span className="count-pill count-blocked">Terblokir: {run.counts.blocked}</span>
-                          <span className="count-pill count-skipped">Dilewati: {run.counts.skipped}</span>
+                        <div className="run-row-actions">
+                          <Link className="button button-primary" href={`/testing/${run.runId}`}>Buka sesi</Link>
+                          {run.status === "completed" && (
+                            <button
+                              type="button"
+                              className="button button-quiet"
+                              disabled={downloadingId !== null}
+                              onClick={() => void downloadRunCsv(run)}
+                            >
+                              {downloadingId === run.runId ? "Mengunduh…" : "Unduh CSV"}
+                            </button>
+                          )}
                         </div>
-                      </div>
-                      <div className="run-row-actions">
-                        <Link className="button button-primary" href={`/testing/${run.runId}`}>Buka sesi</Link>
-                        {run.status === "completed" && (
-                          <button
-                            type="button"
-                            className="button button-quiet"
-                            disabled={downloadingId !== null}
-                            onClick={() => void downloadRunCsv(run)}
-                          >
-                            {downloadingId === run.runId ? "Mengunduh…" : "Unduh CSV"}
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>

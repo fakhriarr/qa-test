@@ -12,10 +12,35 @@ import {
 
 export const TESTING_CSV_MAX_BYTES = 512 * 1024;
 export const TESTING_MAX_CASES_PER_RUN = 200;
+export const TESTING_MAX_ENVIRONMENTS_PER_OWNER = 20;
+export const SYNTHETIC_ENVIRONMENT_ID = "synthetic_fixture";
 export const STRUCTURED_SCENARIO_ID = "fixture_structured_steps";
+
+export const STAGING_ENTRY_LOAD_SCENARIO_ID = "staging_entry_page_load";
+export const STAGING_NAVIGATION_TITLE_SCENARIO_ID = "staging_page_navigation_title";
+export const STAGING_VISIBLE_TEXT_SCENARIO_ID = "staging_page_visible_text";
+
+export const STAGING_SCENARIO_IDS = [
+  STAGING_ENTRY_LOAD_SCENARIO_ID,
+  STAGING_NAVIGATION_TITLE_SCENARIO_ID,
+  STAGING_VISIBLE_TEXT_SCENARIO_ID,
+] as const;
+export type StagingScenarioId = (typeof STAGING_SCENARIO_IDS)[number];
 
 export const fixturePageIdSchema = z.enum(["home", "pricing", "docs", "download", "cart", "contact"]);
 export type FixturePageId = z.infer<typeof fixturePageIdSchema>;
+
+export const stagingRouteKeySchema = z.enum([
+  "home",
+  "pricing",
+  "docs",
+  "download",
+  "cart",
+  "contact",
+  "about",
+  "catalog",
+]);
+export type StagingRouteKey = z.infer<typeof stagingRouteKeySchema>;
 
 export const fixtureControlIdSchema = z.enum([
   "cta_start",
@@ -57,6 +82,14 @@ export const structuredFixturePlanSchema = z.strictObject({
 });
 export type StructuredFixturePlan = z.infer<typeof structuredFixturePlanSchema>;
 
+export const stagingReadonlyPlanSchema = z.strictObject({
+  kind: z.literal("staging_readonly"),
+  routeKey: stagingRouteKeySchema,
+  assertion: z.enum(["entry_load", "page_title", "text_visible"]),
+  expectedText: z.string().trim().max(200),
+});
+export type StagingReadonlyPlan = z.infer<typeof stagingReadonlyPlanSchema>;
+
 export type CaseTranslationStatus = "mapped_legacy" | "translated" | "blocked";
 
 export type TestingPreviewCase = CsvReferenceCase & {
@@ -65,21 +98,113 @@ export type TestingPreviewCase = CsvReferenceCase & {
   actionSummary: string;
   blockReason: string;
   actionPlan: StructuredFixturePlan | null;
+  stagingPlan?: StagingReadonlyPlan | null;
 };
 
 export const testingSourceKindSchema = z.enum(["uploaded_csv", "job_version"]);
 export type TestingSourceKind = z.infer<typeof testingSourceKindSchema>;
 
-export const testingEnvironmentIdSchema = z.literal("synthetic_fixture");
-export type TestingEnvironmentId = z.infer<typeof testingEnvironmentIdSchema>;
+export const testingEnvironmentIdSchema = z.union([
+  z.literal(SYNTHETIC_ENVIRONMENT_ID),
+  uuidSchema,
+]);
+export type TestingEnvironmentId = string;
+
+export const environmentConnectionStatusSchema = z.enum([
+  "ready",
+  "unchecked",
+  "unregistered_target",
+  "connection_blocked",
+]);
+export type EnvironmentConnectionStatus = z.infer<typeof environmentConnectionStatusSchema>;
+
+export function normalizePublicHttpsBaseUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f\s\\]/u.test(trimmed)) return null;
+  if (!/^https:\/\/[^/@?#\s\\]+/iu.test(trimmed)) return null;
+  const afterScheme = trimmed.slice("https://".length);
+  const slashIdx = afterScheme.indexOf("/");
+  if (slashIdx !== -1) {
+    const rawPath = afterScheme.slice(slashIdx);
+    if (rawPath.includes("//") || /(?:^|\/)\.\.?(?:\/|$)/u.test(rawPath)) return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || parsed.port !== "" || parsed.username || parsed.password) return null;
+    if (parsed.search || parsed.hash) return null;
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/iu.test(parsed.hostname)) return null;
+    if (/^\d+(?:\.\d+){3}$/u.test(parsed.hostname)) return null;
+    if (/\.(?:local|localhost|internal|test|invalid|example|onion|home|lan)$/iu.test(parsed.hostname)) return null;
+    if (parsed.pathname.includes("//") || /(?:^|\/)\.\.?(?:\/|$)/u.test(parsed.pathname)) return null;
+    const cleanPath = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/u, "");
+    return `${parsed.origin}${cleanPath}`;
+  } catch {
+    return null;
+  }
+}
+
+export const environmentHttpsBaseUrlSchema = z.string()
+  .trim()
+  .min(8)
+  .max(2048)
+  .refine(value => normalizePublicHttpsBaseUrl(value) !== null, {
+    message: "Gunakan URL dasar HTTPS publik pada port standar tanpa query, fragmen, atau kredensial.",
+  })
+  .transform(value => normalizePublicHttpsBaseUrl(value)!);
+
+export const createTestingEnvironmentSchema = z.strictObject({
+  name: z.string().trim().min(1, "Nama environment wajib diisi.").max(80, "Nama environment maksimal 80 karakter."),
+  baseUrl: environmentHttpsBaseUrlSchema,
+  setDefault: z.boolean().optional().default(true),
+});
+export type CreateTestingEnvironmentInput = z.infer<typeof createTestingEnvironmentSchema>;
+
+export const selectTestingEnvironmentSchema = z.strictObject({
+  environmentId: testingEnvironmentIdSchema,
+});
+export type SelectTestingEnvironmentInput = z.infer<typeof selectTestingEnvironmentSchema>;
 
 export type RegisteredTestEnvironment = {
   environmentId: TestingEnvironmentId;
+  kind: TestRunEnvironment;
+  name: string;
   label: string;
   description: string;
+  baseUrl: string;
+  originUrl: string;
   mode: TestRunMode;
-  isRealTarget: false;
-  ready: true;
+  isBuiltIn: boolean;
+  isRealTarget: boolean;
+  isDefault: boolean;
+  ready: boolean;
+  registryMatched: boolean;
+  checkedEntryPath: string | null;
+  connectionStatus: EnvironmentConnectionStatus;
+  connectionMessage: string;
+  lastCheckedTitle: string;
+  lastCheckedAt: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+};
+
+export type TestingEnvironmentConnectionCheck = {
+  environmentId: TestingEnvironmentId;
+  reachable: boolean;
+  registryMatched: boolean;
+  status: EnvironmentConnectionStatus;
+  checkedPath: string | null;
+  httpStatus: number | null;
+  pageTitle: string | null;
+  markerExpected: string | null;
+  markerMatched: boolean;
+  latencyMs: number;
+  checkedAt: string;
+  message: string;
+};
+
+export type CheckTestingEnvironmentResponse = {
+  environment: RegisteredTestEnvironment;
+  check: TestingEnvironmentConnectionCheck;
 };
 
 export type CsvValidationError = {
@@ -100,6 +225,11 @@ export type CsvValidationError = {
 export type TestingCsvPreviewResponse = {
   valid: boolean;
   hasRunnableCases: boolean;
+  environmentId: TestingEnvironmentId;
+  environmentKind: TestRunEnvironment;
+  environmentName: string;
+  registryMatched: boolean;
+  connectionStatus: EnvironmentConnectionStatus;
   sourceKind: TestingSourceKind;
   fileName: string;
   sizeBytes: number;
@@ -117,6 +247,7 @@ export type TestingCsvPreviewResponse = {
 
 export const previewJobVersionSchema = z.strictObject({
   sourceKind: z.literal("job_version"),
+  environmentId: testingEnvironmentIdSchema.optional().default(SYNTHETIC_ENVIRONMENT_ID),
   jobId: uuidSchema,
   deliverableId: uuidSchema,
   versionId: uuidSchema,
@@ -124,7 +255,7 @@ export const previewJobVersionSchema = z.strictObject({
 
 export const createTestingRunFromJobVersionSchema = z.strictObject({
   sourceKind: z.literal("job_version"),
-  environmentId: testingEnvironmentIdSchema.default("synthetic_fixture"),
+  environmentId: testingEnvironmentIdSchema.optional().default(SYNTHETIC_ENVIRONMENT_ID),
   jobId: uuidSchema,
   deliverableId: uuidSchema,
   versionId: uuidSchema,
@@ -150,6 +281,7 @@ export type BugReportDraft = {
   fingerprint: string;
   status: "draft";
   environment: TestRunEnvironment;
+  testEnvironmentId?: string | null;
   caseKey: string;
   scenarioId: string;
   title: string;
@@ -168,12 +300,16 @@ export type TestingRunCase = TestRunCase & {
   evidenceSummary: string;
   bugDraftId: string | null;
   actionPlan?: StructuredFixturePlan | null;
+  stagingPlan?: StagingReadonlyPlan | null;
   translationReason?: string;
 };
 
 export type TestingRun = Omit<TestRun, "jobId" | "executionId" | "deliverableId" | "versionId" | "cases"> & {
   sourceKind: TestingSourceKind;
   csvSourceId: string | null;
+  testEnvironmentId: string | null;
+  environmentName: string;
+  environmentBaseUrl: string;
   jobId: string | null;
   executionId: string | null;
   deliverableId: string | null;
@@ -199,13 +335,13 @@ export type ExistingTestCaseVersionOption = {
 };
 
 export type TestingCatalogResponse = {
+  selectedEnvironmentId: TestingEnvironmentId;
   environments: RegisteredTestEnvironment[];
   scenarios: ApprovedScenario[];
+  stagingScenarios: ApprovedScenario[];
   existingSources: ExistingTestCaseVersionOption[];
 };
 
-// Trusted Automation QA structured result contract (for future registered-target integration).
-// Restricted strictly to approved scenario IDs; runner/environment failures must map to 'blocked'.
 export const automationQaCaseResultSchema = z.strictObject({
   caseKey: z.string().trim().min(1).max(120),
   scenarioId: z.string().trim().min(1).max(80).nullable(),

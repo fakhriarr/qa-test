@@ -3,19 +3,31 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
+  checkTestingEnvironmentConnection,
   createAndRunTestingSession,
+  createTestingEnvironment,
   downloadTestingRunSourceCsv,
   exportTestingRunCsv,
   getBugReportDraft,
   getTestingCatalog,
   getTestingRun,
   listBugReportDrafts,
+  listTestingEnvironments,
   listTestingRuns,
   previewTestingCsv,
+  selectTestingEnvironment,
 } from "../src/server/testing";
 import { executeApprovedScenario } from "../src/server/test-scenarios";
+import {
+  readStagingRegistryConfig,
+  type StagingPageFetcher,
+} from "../src/server/testing-staging";
 import { executeStructuredFixturePlan } from "../src/server/testing-translator";
-import type { StructuredFixturePlan } from "../src/contracts/testing";
+import type {
+  EnvironmentConnectionStatus,
+  StagingReadonlyPlan,
+  StructuredFixturePlan,
+} from "../src/contracts/testing";
 import type { VersionBytesLoader } from "../src/server/test-runs";
 import type { AppConfig } from "../src/server/config";
 import { Fault } from "../src/server/errors";
@@ -39,6 +51,30 @@ const syntheticCsv = [
 const syntheticCsvBytes = Buffer.from(syntheticCsv, "utf8");
 const syntheticCsvSha = createHash("sha256").update(syntheticCsvBytes).digest("hex");
 
+type StoredEnvironment = {
+  environment_id: string;
+  owner_id: string;
+  name: string;
+  base_url: string;
+  origin_url: string;
+  is_default: boolean;
+  last_check_status: EnvironmentConnectionStatus;
+  last_check_message: string;
+  last_checked_title: string;
+  last_checked_at: string | null;
+  idempotency_key: string;
+  request_fingerprint: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type StoredStagingLease = {
+  run_id: string;
+  owner_id: string;
+  token_hash: string;
+  expires_at: string;
+};
+
 type StoredCsvSource = {
   source_id: string;
   owner_id: string;
@@ -56,6 +92,9 @@ type StoredRun = {
   owner_id: string;
   source_kind: "job_version" | "uploaded_csv";
   csv_source_id: string | null;
+  test_environment_id: string | null;
+  environment_name: string;
+  environment_base_url: string;
   job_id: string | null;
   execution_id: string | null;
   deliverable_id: string | null;
@@ -63,8 +102,8 @@ type StoredRun = {
   version_number: number;
   file_name: string;
   file_sha256: string;
-  mode: "limited_functional_fixture";
-  environment: "synthetic_fixture";
+  mode: "limited_functional_fixture" | "registered_staging_readonly";
+  environment: "synthetic_fixture" | "registered_staging";
   status: "created" | "running" | "completed" | "failed";
   idempotency_key: string;
   request_fingerprint: string;
@@ -96,7 +135,7 @@ type StoredCase = {
   actual_text: string;
   evidence_summary: string;
   block_reason: string;
-  action_plan: StructuredFixturePlan | null;
+  action_plan: StructuredFixturePlan | StagingReadonlyPlan | null;
   translation_reason: string;
   duration_ms: number | null;
   started_at: string | null;
@@ -108,7 +147,8 @@ type StoredBugDraft = {
   owner_id: string;
   fingerprint: string;
   status: "draft";
-  environment: "synthetic_fixture";
+  environment: "synthetic_fixture" | "registered_staging";
+  test_environment_id: string | null;
   case_key: string;
   scenario_id: string;
   title: string;
@@ -131,6 +171,8 @@ type StoredBugLink = {
 };
 
 type FakeState = {
+  environments: StoredEnvironment[];
+  stagingLeases: StoredStagingLease[];
   csvSources: StoredCsvSource[];
   runs: StoredRun[];
   cases: StoredCase[];
@@ -141,6 +183,8 @@ type FakeState = {
 
 function makeFakeSupabase(ownerId: string, shared?: FakeState) {
   const state: FakeState = shared ?? {
+    environments: [],
+    stagingLeases: [],
     csvSources: [],
     runs: [],
     cases: [],
@@ -157,10 +201,11 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
     qa_jobs: new Set(["job_id", "execution_id", "owner_id", "input", "result", "last_error", "delivery_status", "execution_status", "last_sequence", "version", "active_attempt_id", "lease_expires_at", "created_at", "updated_at"]),
     qa_artifacts: new Set(["deliverable_id", "owner_id", "job_id", "execution_id", "kind", "file_name", "size_bytes", "sha256", "ready_at", "object_name", "active_version_id", "active_version_number", "document_status"]),
     qa_artifact_versions: new Set(["version_id", "deliverable_id", "owner_id", "job_id", "execution_id", "version_number", "file_name", "size_bytes", "sha256", "document_status", "revision_note", "object_name", "ready_at", "created_at"]),
-    qa_test_runs: new Set(["run_id", "owner_id", "source_kind", "csv_source_id", "job_id", "execution_id", "deliverable_id", "version_id", "version_number", "file_name", "file_sha256", "mode", "environment", "status", "note", "total_cases", "passed_cases", "failed_cases", "blocked_cases", "skipped_cases", "started_at", "finished_at", "created_at", "updated_at"]),
+    qa_test_environments: new Set(["environment_id", "owner_id", "name", "base_url", "origin_url", "is_default", "last_check_status", "last_check_message", "last_checked_title", "last_checked_at", "idempotency_key", "request_fingerprint", "created_at", "updated_at"]),
+    qa_test_runs: new Set(["run_id", "owner_id", "source_kind", "csv_source_id", "test_environment_id", "environment_name", "environment_base_url", "job_id", "execution_id", "deliverable_id", "version_id", "version_number", "file_name", "file_sha256", "mode", "environment", "status", "note", "total_cases", "passed_cases", "failed_cases", "blocked_cases", "skipped_cases", "started_at", "finished_at", "created_at", "updated_at"]),
     qa_test_run_cases: new Set(["run_case_id", "run_id", "owner_id", "case_index", "case_key", "case_title", "reference_expected", "scenario_id", "scenario_title", "skip_requested", "status", "expected_text", "actual_text", "evidence_summary", "block_reason", "action_plan", "translation_reason", "duration_ms", "started_at", "finished_at"]),
     qa_testing_csv_sources: new Set(["source_id", "owner_id", "file_name", "size_bytes", "sha256", "row_count", "raw_csv", "document_status", "created_at"]),
-    qa_bug_report_drafts: new Set(["bug_draft_id", "owner_id", "fingerprint", "status", "environment", "case_key", "scenario_id", "title", "expected_text", "actual_text", "evidence_summary", "first_run_id", "latest_run_id", "occurrence_count", "created_at", "updated_at"]),
+    qa_bug_report_drafts: new Set(["bug_draft_id", "owner_id", "fingerprint", "status", "environment", "test_environment_id", "case_key", "scenario_id", "title", "expected_text", "actual_text", "evidence_summary", "first_run_id", "latest_run_id", "occurrence_count", "created_at", "updated_at"]),
     qa_bug_report_draft_links: new Set(["bug_draft_id", "run_id", "run_case_id", "owner_id", "linked_at"]),
   };
 
@@ -173,7 +218,9 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
 
     const execute = () => {
       let rows: Record<string, unknown>[] = [];
-      if (table === "qa_test_runs") {
+      if (table === "qa_test_environments") {
+        rows = state.environments.filter(e => e.owner_id === ownerId).map(e => ({ ...e }));
+      } else if (table === "qa_test_runs") {
         rows = state.runs.filter(r => r.owner_id === ownerId).map(r => ({ ...r }));
       } else if (table === "qa_test_run_cases") {
         rows = state.cases.filter(c => c.owner_id === ownerId).map(c => ({ ...c }));
@@ -289,12 +336,137 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
     return builder;
   }
 
+  function linkDraft(
+    run: StoredRun,
+    c: StoredCase,
+    now: string,
+  ) {
+    if (!c.scenario_id || !c.evidence_summary.trim()) return;
+    const envScope = run.test_environment_id
+      ? `${run.environment}:${run.test_environment_id}`
+      : run.environment;
+    const fp = createHash("sha256")
+      .update(`${envScope}|${c.scenario_id}|${c.case_key}|${c.expected_text}|${c.actual_text}`)
+      .digest("hex");
+    let draft = state.bugDrafts.find(d => d.owner_id === ownerId && d.fingerprint === fp);
+    if (!draft) {
+      draft = {
+        bug_draft_id: nextUuid(),
+        owner_id: ownerId,
+        fingerprint: fp,
+        status: "draft",
+        environment: run.environment,
+        test_environment_id: run.test_environment_id,
+        case_key: c.case_key,
+        scenario_id: c.scenario_id,
+        title: `[Draft] Kegagalan ${c.case_key}: ${c.case_title}`,
+        expected_text: c.expected_text,
+        actual_text: c.actual_text,
+        evidence_summary: c.evidence_summary,
+        first_run_id: run.run_id,
+        latest_run_id: run.run_id,
+        occurrence_count: 1,
+        created_at: now,
+        updated_at: now,
+      };
+      state.bugDrafts.push(draft);
+    } else {
+      draft.latest_run_id = run.run_id;
+      draft.updated_at = now;
+    }
+    if (!state.bugLinks.some(l => l.run_case_id === c.run_case_id)) {
+      state.bugLinks.push({
+        bug_draft_id: draft.bug_draft_id,
+        run_id: run.run_id,
+        run_case_id: c.run_case_id,
+        owner_id: ownerId,
+        linked_at: now,
+      });
+      draft.occurrence_count = state.bugLinks.filter(l => l.bug_draft_id === draft!.bug_draft_id).length;
+    }
+  }
+
   const client = {
     from(table: string) {
       return queryTable(table);
     },
     async rpc(fn: string, args: Record<string, unknown>) {
       const now = "2026-11-30T06:00:00.000Z";
+
+      if (fn === "qa_create_test_environment") {
+        const idemp = String(args.p_idempotency_key);
+        const fp = String(args.p_fingerprint);
+        const existing = state.environments.find(e => e.owner_id === ownerId && e.idempotency_key === idemp);
+        if (existing) {
+          if (existing.request_fingerprint !== fp) {
+            return { data: null, error: { code: "PT409", message: "IDEMPOTENCY_CONFLICT" } };
+          }
+          return { data: { environment: existing, replay: true }, error: null };
+        }
+        const name = String(args.p_name).trim();
+        const baseUrl = String(args.p_base_url);
+        const originUrl = String(args.p_origin_url).toLowerCase();
+        const setDefault = Boolean(args.p_set_default ?? true);
+        if (state.environments.some(e => e.owner_id === ownerId && (e.name.toLowerCase() === name.toLowerCase() || e.base_url === baseUrl))) {
+          return { data: null, error: { code: "PT409", message: "ENVIRONMENT_CONFLICT" } };
+        }
+        if (setDefault) {
+          for (const e of state.environments) {
+            if (e.owner_id === ownerId) e.is_default = false;
+          }
+        }
+        const env: StoredEnvironment = {
+          environment_id: nextUuid(),
+          owner_id: ownerId,
+          name,
+          base_url: baseUrl,
+          origin_url: originUrl,
+          is_default: setDefault,
+          last_check_status: "unchecked",
+          last_check_message: "",
+          last_checked_title: "",
+          last_checked_at: null,
+          idempotency_key: idemp,
+          request_fingerprint: fp,
+          created_at: now,
+          updated_at: now,
+        };
+        state.environments.push(env);
+        return { data: { environment: env, replay: false }, error: null };
+      }
+
+      if (fn === "qa_select_test_environment") {
+        const envId = String(args.p_environment_id).trim();
+        if (envId === "synthetic_fixture") {
+          for (const e of state.environments) {
+            if (e.owner_id === ownerId) e.is_default = false;
+          }
+          return { data: { selectedEnvironmentId: "synthetic_fixture" }, error: null };
+        }
+        const target = state.environments.find(e => e.owner_id === ownerId && e.environment_id === envId);
+        if (!target) {
+          return { data: null, error: { code: "PT404", message: "ENVIRONMENT_NOT_FOUND" } };
+        }
+        for (const e of state.environments) {
+          if (e.owner_id === ownerId) e.is_default = e.environment_id === envId;
+        }
+        return { data: { selectedEnvironmentId: target.environment_id, environment: target }, error: null };
+      }
+
+      if (fn === "qa_record_environment_check") {
+        const envId = String(args.p_environment_id);
+        const target = state.environments.find(e => e.owner_id === ownerId && e.environment_id === envId);
+        if (!target) {
+          return { data: null, error: { code: "PT404", message: "ENVIRONMENT_NOT_FOUND" } };
+        }
+        target.last_check_status = String(args.p_status) as EnvironmentConnectionStatus;
+        target.last_check_message = String(args.p_message ?? "");
+        target.last_checked_title = String(args.p_title ?? "");
+        target.last_checked_at = now;
+        target.updated_at = now;
+        return { data: { ...target }, error: null };
+      }
+
       if (fn === "qa_create_uploaded_test_run") {
         const idemp = String(args.p_idempotency_key);
         const fp = String(args.p_fingerprint);
@@ -305,6 +477,22 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
           }
           const existingCases = state.cases.filter(c => c.run_id === existing.run_id);
           return { data: { run: existing, cases: existingCases, replay: true }, error: null };
+        }
+
+        const testEnvId = args.p_test_environment_id ? String(args.p_test_environment_id) : null;
+        let envRow: StoredEnvironment | undefined;
+        if (testEnvId) {
+          envRow = state.environments.find(e => e.owner_id === ownerId && e.environment_id === testEnvId);
+          if (!envRow) {
+            return { data: null, error: { code: "PT404", message: "ENVIRONMENT_NOT_FOUND" } };
+          }
+          for (const e of state.environments) {
+            if (e.owner_id === ownerId) e.is_default = e.environment_id === testEnvId;
+          }
+        } else {
+          for (const e of state.environments) {
+            if (e.owner_id === ownerId) e.is_default = false;
+          }
         }
 
         const fileName = String(args.p_file_name);
@@ -333,6 +521,9 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
           owner_id: ownerId,
           source_kind: "uploaded_csv",
           csv_source_id: csvSrc.source_id,
+          test_environment_id: envRow ? envRow.environment_id : null,
+          environment_name: envRow ? envRow.name : "Fixture Sintetis (Proyek)",
+          environment_base_url: envRow ? envRow.base_url : "https://fixture.example.invalid",
           job_id: null,
           execution_id: null,
           deliverable_id: null,
@@ -340,8 +531,8 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
           version_number: 1,
           file_name: fileName,
           file_sha256: fileSha,
-          mode: "limited_functional_fixture",
-          environment: "synthetic_fixture",
+          mode: envRow ? "registered_staging_readonly" : "limited_functional_fixture",
+          environment: envRow ? "registered_staging" : "synthetic_fixture",
           status: "created",
           idempotency_key: idemp,
           request_fingerprint: fp,
@@ -373,7 +564,7 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
           actual_text: "",
           evidence_summary: "",
           block_reason: "",
-          action_plan: (item.actionPlan as StructuredFixturePlan | null | undefined) ?? null,
+          action_plan: ((item.stagingPlan ?? item.actionPlan) as StructuredFixturePlan | StagingReadonlyPlan | null | undefined) ?? null,
           translation_reason: String(item.translationReason ?? ""),
           duration_ms: null,
           started_at: null,
@@ -394,12 +585,23 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
           const existingCases = state.cases.filter(c => c.run_id === existing.run_id);
           return { data: { run: existing, cases: existingCases, replay: true }, error: null };
         }
+        const testEnvId = args.p_test_environment_id ? String(args.p_test_environment_id) : null;
+        let envRow: StoredEnvironment | undefined;
+        if (testEnvId) {
+          envRow = state.environments.find(e => e.owner_id === ownerId && e.environment_id === testEnvId);
+          if (!envRow) {
+            return { data: null, error: { code: "PT404", message: "ENVIRONMENT_NOT_FOUND" } };
+          }
+        }
         const items = args.p_cases as Array<Record<string, unknown>>;
         const run: StoredRun = {
           run_id: nextUuid(),
           owner_id: ownerId,
           source_kind: "job_version",
           csv_source_id: null,
+          test_environment_id: envRow ? envRow.environment_id : null,
+          environment_name: envRow ? envRow.name : "Fixture Sintetis (Proyek)",
+          environment_base_url: envRow ? envRow.base_url : "https://fixture.example.invalid",
           job_id: String(args.p_job),
           execution_id: EXEC_ID,
           deliverable_id: String(args.p_deliverable),
@@ -407,8 +609,8 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
           version_number: 1,
           file_name: "cases.csv",
           file_sha256: syntheticCsvSha,
-          mode: "limited_functional_fixture",
-          environment: "synthetic_fixture",
+          mode: envRow ? "registered_staging_readonly" : "limited_functional_fixture",
+          environment: envRow ? "registered_staging" : "synthetic_fixture",
           status: "created",
           idempotency_key: idemp,
           request_fingerprint: fp,
@@ -440,7 +642,7 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
           actual_text: "",
           evidence_summary: "",
           block_reason: "",
-          action_plan: (item.actionPlan as StructuredFixturePlan | null | undefined) ?? null,
+          action_plan: ((item.stagingPlan ?? item.actionPlan) as StructuredFixturePlan | StagingReadonlyPlan | null | undefined) ?? null,
           translation_reason: String(item.translationReason ?? ""),
           duration_ms: null,
           started_at: null,
@@ -450,11 +652,129 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
         return { data: { run, cases: createdCases, replay: false }, error: null };
       }
 
+      if (fn === "qa_claim_staging_testing_run") {
+        const runId = String(args.p_run);
+        const tokenHash = String(args.p_runner_token_hash);
+        const run = state.runs.find(r => r.run_id === runId && r.owner_id === ownerId);
+        if (!run) {
+          return { data: null, error: { code: "PT404", message: "TEST_RUN_NOT_FOUND" } };
+        }
+        const attachCases = () => state.cases
+          .filter(c => c.run_id === run.run_id)
+          .map(c => ({
+            ...c,
+            bug_draft_id: state.bugLinks.find(l => l.run_case_id === c.run_case_id)?.bug_draft_id ?? null,
+          }));
+        const attachDrafts = () => {
+          const ids = new Set(state.bugLinks.filter(l => l.run_id === run.run_id).map(l => l.bug_draft_id));
+          return state.bugDrafts.filter(d => d.owner_id === ownerId && ids.has(d.bug_draft_id));
+        };
+        if (run.status === "completed" || run.status === "failed") {
+          return { data: { run, cases: attachCases(), bugDrafts: attachDrafts(), replay: true, claimed: false }, error: null };
+        }
+        const envRow = state.environments.find(e => e.owner_id === ownerId && e.environment_id === run.test_environment_id);
+        if (!envRow) {
+          return { data: null, error: { code: "PT404", message: "ENVIRONMENT_NOT_FOUND" } };
+        }
+        run.status = "running";
+        run.started_at = now;
+        run.updated_at = now;
+        state.stagingLeases = state.stagingLeases.filter(l => l.run_id !== run.run_id);
+        state.stagingLeases.push({
+          run_id: run.run_id,
+          owner_id: ownerId,
+          token_hash: tokenHash,
+          expires_at: "2099-01-01T00:00:00.000Z",
+        });
+        return {
+          data: {
+            run,
+            environment: envRow,
+            cases: state.cases.filter(c => c.run_id === run.run_id),
+            replay: false,
+            claimed: true,
+          },
+          error: null,
+        };
+      }
+
+      if (fn === "qa_complete_staging_testing_run") {
+        const runId = String(args.p_run);
+        const token = String(args.p_runner_token);
+        const results = args.p_results as Array<Record<string, unknown>>;
+        const run = state.runs.find(r => r.run_id === runId && r.owner_id === ownerId);
+        if (!run) {
+          return { data: null, error: { code: "PT404", message: "TEST_RUN_NOT_FOUND" } };
+        }
+        const lease = state.stagingLeases.find(l => l.run_id === run.run_id && l.owner_id === ownerId);
+        const computedHash = createHash("sha256").update(token).digest("hex");
+        if (!lease || lease.token_hash !== computedHash) {
+          return { data: null, error: { code: "PT401", message: "UNAUTHORIZED_RUNNER" } };
+        }
+        const byKey = new Map(results.map(r => [String(r.caseKey), r]));
+        let passed = 0;
+        let failed = 0;
+        let blocked = 0;
+        let skipped = 0;
+        for (const c of state.cases.filter(x => x.run_id === run.run_id)) {
+          const item = byKey.get(c.case_key);
+          if (c.skip_requested) {
+            c.status = "skipped";
+            c.actual_text = "Dilewati atas pilihan pemilik sebelum eksekusi sesi.";
+            c.duration_ms = 0;
+            skipped++;
+          } else if (!item) {
+            c.status = "blocked";
+            c.block_reason = c.translation_reason || "Hasil runner tidak tersedia.";
+            c.duration_ms = 0;
+            blocked++;
+          } else {
+            c.status = String(item.status) as StoredCase["status"];
+            c.expected_text = String(item.expected ?? c.reference_expected);
+            c.actual_text = String(item.actual ?? "");
+            c.evidence_summary = String(item.evidenceSummary ?? "");
+            c.block_reason = c.status === "blocked" ? String(item.blockReason ?? c.translation_reason) : "";
+            c.duration_ms = Number(item.durationMs ?? 0);
+            if (c.status === "passed") passed++;
+            else if (c.status === "failed") {
+              failed++;
+              if (c.evidence_summary.trim()) linkDraft(run, c, now);
+            } else if (c.status === "skipped") skipped++;
+            else blocked++;
+          }
+          c.started_at = now;
+          c.finished_at = now;
+        }
+        state.stagingLeases = state.stagingLeases.filter(l => l.run_id !== run.run_id);
+        run.status = "completed";
+        run.passed_cases = passed;
+        run.failed_cases = failed;
+        run.blocked_cases = blocked;
+        run.skipped_cases = skipped;
+        run.finished_at = now;
+        run.updated_at = now;
+
+        const attachCases = () => state.cases
+          .filter(c => c.run_id === run.run_id)
+          .map(c => ({
+            ...c,
+            bug_draft_id: state.bugLinks.find(l => l.run_case_id === c.run_case_id)?.bug_draft_id ?? null,
+          }));
+        const attachDrafts = () => {
+          const ids = new Set(state.bugLinks.filter(l => l.run_id === run.run_id).map(l => l.bug_draft_id));
+          return state.bugDrafts.filter(d => d.owner_id === ownerId && ids.has(d.bug_draft_id));
+        };
+        return { data: { run, cases: attachCases(), bugDrafts: attachDrafts(), replay: false }, error: null };
+      }
+
       if (fn === "qa_execute_testing_run") {
         const runId = String(args.p_run);
         const run = state.runs.find(r => r.run_id === runId && r.owner_id === ownerId);
         if (!run) {
           return { data: null, error: { code: "PT404", message: "TEST_RUN_NOT_FOUND" } };
+        }
+        if (run.environment !== "synthetic_fixture") {
+          return { data: null, error: { code: "PT400", message: "INVALID_REQUEST" } };
         }
         const attachCases = () => state.cases
           .filter(c => c.run_id === run.run_id)
@@ -486,7 +806,12 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
             c.duration_ms = 0;
             blocked++;
           } else if (c.scenario_id === "fixture_structured_steps") {
-            const res = executeStructuredFixturePlan(c.action_plan, false, c.reference_expected, c.translation_reason);
+            const res = executeStructuredFixturePlan(
+              c.action_plan as StructuredFixturePlan | null,
+              false,
+              c.reference_expected,
+              c.translation_reason,
+            );
             c.status = res.status;
             c.expected_text = res.expected;
             c.actual_text = res.actual;
@@ -496,44 +821,7 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
             if (res.status === "passed") passed++;
             else if (res.status === "failed") {
               failed++;
-              if (c.evidence_summary.trim()) {
-                const fp = createHash("sha256")
-                  .update(`${run.environment}|${c.scenario_id}|${c.case_key}|${c.expected_text}|${c.actual_text}`)
-                  .digest("hex");
-                let draft = state.bugDrafts.find(d => d.owner_id === ownerId && d.fingerprint === fp);
-                if (!draft) {
-                  draft = {
-                    bug_draft_id: nextUuid(),
-                    owner_id: ownerId,
-                    fingerprint: fp,
-                    status: "draft",
-                    environment: run.environment,
-                    case_key: c.case_key,
-                    scenario_id: c.scenario_id,
-                    title: `[Draft] Kegagalan ${c.case_key}: ${c.case_title}`,
-                    expected_text: c.expected_text,
-                    actual_text: c.actual_text,
-                    evidence_summary: c.evidence_summary,
-                    first_run_id: run.run_id,
-                    latest_run_id: run.run_id,
-                    occurrence_count: 1,
-                    created_at: now,
-                    updated_at: now,
-                  };
-                  state.bugDrafts.push(draft);
-                } else {
-                  draft.occurrence_count += 1;
-                  draft.latest_run_id = run.run_id;
-                  draft.updated_at = now;
-                }
-                state.bugLinks.push({
-                  bug_draft_id: draft.bug_draft_id,
-                  run_id: run.run_id,
-                  run_case_id: c.run_case_id,
-                  owner_id: ownerId,
-                  linked_at: now,
-                });
-              }
+              if (c.evidence_summary.trim()) linkDraft(run, c, now);
             } else {
               blocked++;
             }
@@ -550,44 +838,7 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
             if (res.status === "passed") passed++;
             else if (res.status === "failed") {
               failed++;
-              if (c.evidence_summary.trim()) {
-                const fp = createHash("sha256")
-                  .update(`${run.environment}|${c.scenario_id}|${c.case_key}|${c.expected_text}|${c.actual_text}`)
-                  .digest("hex");
-                let draft = state.bugDrafts.find(d => d.owner_id === ownerId && d.fingerprint === fp);
-                if (!draft) {
-                  draft = {
-                    bug_draft_id: nextUuid(),
-                    owner_id: ownerId,
-                    fingerprint: fp,
-                    status: "draft",
-                    environment: run.environment,
-                    case_key: c.case_key,
-                    scenario_id: c.scenario_id,
-                    title: `[Draft] Kegagalan ${c.case_key}: ${c.case_title}`,
-                    expected_text: c.expected_text,
-                    actual_text: c.actual_text,
-                    evidence_summary: c.evidence_summary,
-                    first_run_id: run.run_id,
-                    latest_run_id: run.run_id,
-                    occurrence_count: 1,
-                    created_at: now,
-                    updated_at: now,
-                  };
-                  state.bugDrafts.push(draft);
-                } else {
-                  draft.occurrence_count += 1;
-                  draft.latest_run_id = run.run_id;
-                  draft.updated_at = now;
-                }
-                state.bugLinks.push({
-                  bug_draft_id: draft.bug_draft_id,
-                  run_id: run.run_id,
-                  run_case_id: c.run_case_id,
-                  owner_id: ownerId,
-                  linked_at: now,
-                });
-              }
+              if (c.evidence_summary.trim()) linkDraft(run, c, now);
             } else {
               blocked++;
             }
@@ -646,17 +897,17 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   const ownerA = makeFakeSupabase("owner-a");
   const ownerB = makeFakeSupabase("owner-b", ownerA.state);
 
-  // 1. Catalog lists registered environments, approved scenarios, and existing test_case versions.
   const catalog = await getTestingCatalog(ownerA.client);
+  assert.equal(catalog.selectedEnvironmentId, "synthetic_fixture");
   assert.equal(catalog.environments.length, 1);
   assert.equal(catalog.environments[0].environmentId, "synthetic_fixture");
   assert.equal(catalog.environments[0].isRealTarget, false);
   assert.equal(catalog.scenarios.length, 5);
+  assert.equal(catalog.stagingScenarios.length, 3);
   assert.equal(catalog.existingSources.length, 1);
   assert.equal(catalog.existingSources[0].versionId, VER_ID);
   assert.equal(catalog.existingSources[0].targetUrl, "https://staging.example.invalid");
 
-  // 2. Preview multipart CSV (non-mutative).
   const previewReq = buildMultipartRequest("https://app.example.invalid/api/v1/testing/preview", "upload.csv", syntheticCsv);
   const preview = await previewTestingCsv(previewReq, ownerA.client, dummyConfig, "owner-a", fakeLoader);
   assert.equal(preview.valid, true);
@@ -664,7 +915,6 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   assert.equal(preview.blockedCount, 2);
   assert.equal(ownerA.state.runs.length, 0);
 
-  // 3. Single-click "Unggah & jalankan" (multipart) persists CSV, creates run, executes immediately, and auto-creates 1 bug draft.
   const selectedCases = JSON.stringify([
     { caseKey: "FX-REQ-001", scenarioId: "fixture_request_draft_validation" },
     { caseKey: "FX-FAIL-001", scenarioId: "fixture_empty_cart_assertion_sample" },
@@ -693,7 +943,6 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   assert.ok(failedCase?.bugDraftId);
   assert.ok(failedCase?.evidenceSummary.length);
 
-  // 4. Idempotent retry with same Idempotency-Key & payload returns replay: true without duplicating run or bug draft.
   const retryReq = buildMultipartRequest(
     "https://app.example.invalid/api/v1/testing/runs",
     "upload.csv",
@@ -708,7 +957,6 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   assert.equal(ownerA.state.bugDrafts.length, 1);
   assert.equal(ownerA.state.bugDrafts[0].occurrence_count, 1);
 
-  // 5. Same Idempotency-Key with different payload returns 409 IDEMPOTENCY_CONFLICT.
   const conflictReq = buildMultipartRequest(
     "https://app.example.invalid/api/v1/testing/runs",
     "upload.csv",
@@ -720,7 +968,6 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
     (err: unknown) => err instanceof Fault && err.status === 409 && err.code === "IDEMPOTENCY_CONFLICT",
   );
 
-  // 6. Invalid CSV upload returns 422 INVALID_CSV_STRUCTURE.
   const badCsvReq = buildMultipartRequest(
     "https://app.example.invalid/api/v1/testing/runs",
     "bad.csv",
@@ -731,7 +978,6 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
     (err: unknown) => err instanceof Fault && err.status === 422 && err.code === "INVALID_CSV_STRUCTURE",
   );
 
-  // 7. Second run from existing job_version with the same failing case links to existing Bug Report draft (deduplicated!).
   const jobVerReq = new Request("https://app.example.invalid/api/v1/testing/runs", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -764,7 +1010,6 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   assert.equal(bugDraft.occurrenceCount, 2);
   assert.equal(bugDraft.linkedRunIds?.length, 2);
 
-  // 8. Export result CSV (formula-safe) and download immutable source CSV.
   const exportRes = await exportTestingRunCsv(ownerA.client, dummyConfig, "owner-a", firstResult.payload.run.runId, fakeLoader);
   assert.equal(exportRes.status, 200);
   assert.match(exportRes.headers.get("content-disposition") ?? "", /attachment; filename="upload_tested_/);
@@ -776,13 +1021,11 @@ test("Testing menu synthetic lifecycle: upload & run, idempotency, deduplicated 
   assert.equal(sourceRes.status, 200);
   assert.equal(await sourceRes.text(), syntheticCsv);
 
-  // 9. List runs & get run detail for owner A.
   const runsA = await listTestingRuns(ownerA.client);
   assert.equal(runsA.runs.length, 2);
   const { run: runDetail } = await getTestingRun(ownerA.client, firstResult.payload.run.runId);
   assert.equal(runDetail.cases?.length, 4);
 
-  // 10. Cross-account isolation: owner B gets empty lists and 404 on owner A's run and bug draft.
   assert.equal((await listTestingRuns(ownerB.client)).runs.length, 0);
   assert.equal((await listBugReportDrafts(ownerB.client)).bugDrafts.length, 0);
   await assert.rejects(
@@ -820,7 +1063,6 @@ test("Testing menu structured CSV translator E2E: one-click uploaded_csv & job_v
   const idempUpload = "33333333-3333-4333-8333-333333333301";
   const idempJobVer = "33333333-3333-4333-8333-333333333302";
 
-  // 1. Preview exposes translatedCount, hasRunnableCases, and per-case translation metadata.
   const previewReq = buildMultipartRequest("https://app.example.invalid/api/v1/testing/preview", "structured.csv", structuredCsv);
   const preview = await previewTestingCsv(previewReq, owner.client, dummyConfig, "owner-structured", structuredLoader);
   assert.equal(preview.valid, true);
@@ -834,7 +1076,6 @@ test("Testing menu structured CSV translator E2E: one-click uploaded_csv & job_v
   assert.match(preview.cases.find(c => c.caseKey === "UNITY-001")?.blockReason ?? "", /Unity|WebGL/i);
   assert.equal(preview.cases.find(c => c.caseKey === "AMB-001")?.translationStatus, "blocked");
 
-  // 2. One-click upload & run WITHOUT selectedCases runs translated steps and blocks unsupported rows.
   const uploadReq = buildMultipartRequest(
     "https://app.example.invalid/api/v1/testing/runs",
     "structured.csv",
@@ -863,7 +1104,6 @@ test("Testing menu structured CSV translator E2E: one-click uploaded_csv & job_v
   assert.equal(unityCase?.bugDraftId, null);
   assert.match(unityCase?.blockReason ?? "", /Unity|WebGL/i);
 
-  // 3. Idempotent retry does not duplicate session or bug draft.
   const retryReq = buildMultipartRequest(
     "https://app.example.invalid/api/v1/testing/runs",
     "structured.csv",
@@ -877,7 +1117,6 @@ test("Testing menu structured CSV translator E2E: one-click uploaded_csv & job_v
   assert.equal(owner.state.runs.length, 1);
   assert.equal(owner.state.bugDrafts.length, 1);
 
-  // 4. Saved job_version run (without selectedCases) reuses translator and deduplicates the Bug Report draft.
   const jobVerReq = new Request("https://app.example.invalid/api/v1/testing/runs", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -903,7 +1142,6 @@ test("Testing menu structured CSV translator E2E: one-click uploaded_csv & job_v
   const { bugDraft } = await getBugReportDraft(owner.client, bugDrafts[0].bugDraftId);
   assert.equal(bugDraft.linkedRunIds?.length, 2);
 
-  // 5. Exported tested copy has actual results + evidence + Bug Draft ID, while source CSV remains untouched.
   const exportRes = await exportTestingRunCsv(owner.client, dummyConfig, "owner-structured", run1.payload.run.runId, structuredLoader);
   assert.equal(exportRes.status, 200);
   assert.match(exportRes.headers.get("content-disposition") ?? "", /attachment; filename="structured_tested_/);
@@ -916,4 +1154,255 @@ test("Testing menu structured CSV translator E2E: one-click uploaded_csv & job_v
   const sourceRes = await downloadTestingRunSourceCsv(owner.client, dummyConfig, "owner-structured", run1.payload.run.runId, structuredLoader);
   assert.equal(sourceRes.status, 200);
   assert.equal(await sourceRes.text(), structuredCsv);
+});
+
+test("Testing menu registered staging E2E: owner-scoped saved environment, saved selection, connection check, mock-fetcher run, connection-fault blocking, deduplicated bug drafts, and cross-owner isolation", async () => {
+  const ownerA = makeFakeSupabase("owner-stg-a");
+  const ownerB = makeFakeSupabase("owner-stg-b", ownerA.state);
+
+  const stagingCsv = [
+    "Case ID,Module,Title,Steps,Expected Result",
+    'STG-01,Home,"Halaman awal Unity terbuka","Buka halaman awal","Halaman awal terbuka"',
+    'STG-02,Pricing,"Judul halaman pricing sesuai","Buka halaman /pricing","Menampilkan judul ""Unity Plans & Pricing"""',
+    'STG-03,Pricing,"Teks paket Enterprise Plus (mismatch)","Buka halaman /pricing","Menampilkan teks ""Enterprise Plus Unlimited"""',
+    'STG-04,Cart,"Halaman cart saat gangguan jaringan","Buka halaman /cart","Menampilkan teks ""Your Cart"""',
+    'STG-05,WebGL,"Render 3D WebGL","Klik tombol Play di WebGL 3D","Scene 3D tampil"',
+  ].join("\n") + "\n";
+  const stagingBytes = Buffer.from(stagingCsv, "utf8");
+  const stagingSha = createHash("sha256").update(stagingBytes).digest("hex");
+  const stagingLoader: VersionBytesLoader = async () => ({
+    deliverableId: DELIV_ID,
+    versionId: VER_ID,
+    versionNumber: 1,
+    kind: "test_case",
+    fileName: "unity-staging-cases.csv",
+    sizeBytes: stagingBytes.byteLength,
+    sha256: stagingSha,
+    bytes: stagingBytes,
+  });
+
+  const fetchCalls: Array<{ origin: string; path: string }> = [];
+  const mockFetcher: StagingPageFetcher = async (origin, path) => {
+    fetchCalls.push({ origin, path });
+    if (path === "/" || path === "/portal") {
+      return {
+        ok: true,
+        statusCode: 200,
+        html: "<!doctype html><html><head><title>Unity Staging Portal</title></head><body><h1>Unity QA Entry</h1></body></html>",
+        durationMs: 11,
+      };
+    }
+    if (path === "/pricing") {
+      return {
+        ok: true,
+        statusCode: 200,
+        html: "<!doctype html><html><head><title>Unity Plans &amp; Pricing</title></head><body><h1>Unity Plans</h1><p>Personal and Pro</p></body></html>",
+        durationMs: 15,
+      };
+    }
+    return {
+      ok: false,
+      reason: "timeout_or_network",
+      statusCode: null,
+      message: "Target staging tidak dapat dijangkau dalam batas waktu 4 detik.",
+      durationMs: 4000,
+    };
+  };
+
+  // 1. Owner A adds "Unity Staging" environment (idempotent + becomes saved default selection).
+  const createEnvKey = "44444444-4444-4444-8444-444444444401";
+  const unconfiguredRuntime = { registry: readStagingRegistryConfig({}), fetcher: mockFetcher };
+  const createReq = new Request("https://app.example.invalid/api/v1/testing/environments", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Unity Staging",
+      baseUrl: "https://staging.unity-portal.net/custom-subpath/",
+    }),
+  });
+  const createdEnv = await createTestingEnvironment(createReq, ownerA.client, createEnvKey, unconfiguredRuntime);
+  assert.equal(createdEnv.status, 201);
+  assert.equal(createdEnv.payload.replay, false);
+  assert.equal(createdEnv.payload.environment.name, "Unity Staging");
+  assert.equal(createdEnv.payload.environment.baseUrl, "https://staging.unity-portal.net/custom-subpath");
+  assert.equal(createdEnv.payload.environment.originUrl, "https://staging.unity-portal.net");
+  assert.equal(createdEnv.payload.environment.registryMatched, false);
+  assert.equal(createdEnv.payload.selectedEnvironmentId, createdEnv.payload.environment.environmentId);
+
+  const envId = createdEnv.payload.environment.environmentId;
+
+  // Replay with same Idempotency-Key returns 200 replay: true.
+  const replayCreateReq = new Request("https://app.example.invalid/api/v1/testing/environments", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Unity Staging",
+      baseUrl: "https://staging.unity-portal.net/custom-subpath/",
+    }),
+  });
+  const replayedEnv = await createTestingEnvironment(replayCreateReq, ownerA.client, createEnvKey, unconfiguredRuntime);
+  assert.equal(replayedEnv.status, 200);
+  assert.equal(replayedEnv.payload.replay, true);
+  assert.equal(replayedEnv.payload.environment.environmentId, envId);
+
+  // 2. Owner B cannot see, select, or check Owner A's saved environment.
+  const envsB = await listTestingEnvironments(ownerB.client, unconfiguredRuntime);
+  assert.equal(envsB.environments.length, 1);
+  assert.equal(envsB.selectedEnvironmentId, "synthetic_fixture");
+  await assert.rejects(
+    () => checkTestingEnvironmentConnection(ownerB.client, envId, unconfiguredRuntime),
+    (err: unknown) => err instanceof Fault && err.status === 404 && err.code === "ENVIRONMENT_NOT_FOUND",
+  );
+
+  // 3. Before QA_STAGING_TARGET_ORIGIN is configured, connection check reports unregistered_target with 0 network calls.
+  const unregCheck = await checkTestingEnvironmentConnection(ownerA.client, envId, unconfiguredRuntime);
+  assert.equal(unregCheck.check.status, "unregistered_target");
+  assert.equal(unregCheck.check.reachable, false);
+  assert.equal(fetchCalls.length, 0);
+
+  // 4. Operator configures QA_STAGING_TARGET_ORIGIN + QA_STAGING_ENTRY_PATH="/portal" + QA_STAGING_ENTRY_MARKER="Unity".
+  const activeRuntime = {
+    runnerSecret: "mock-only-staging-runner-credential",
+    registry: readStagingRegistryConfig({
+      QA_STAGING_TARGET_ORIGIN: "https://staging.unity-portal.net",
+      QA_STAGING_ENTRY_PATH: "/portal",
+      QA_STAGING_ENTRY_MARKER: "Unity",
+    }),
+    fetcher: mockFetcher,
+  };
+
+  const readyCheck = await checkTestingEnvironmentConnection(ownerA.client, envId, activeRuntime);
+  assert.equal(readyCheck.check.status, "ready");
+  assert.equal(readyCheck.check.reachable, true);
+  assert.equal(readyCheck.check.checkedPath, "/portal");
+  assert.equal(readyCheck.check.pageTitle, "Unity Staging Portal");
+  assert.equal(readyCheck.environment.ready, true);
+  // Proof UI subpath "/custom-subpath" was NOT used: server registry entry "/portal" was fetched!
+  assert.deepEqual(fetchCalls, [{ origin: "https://staging.unity-portal.net", path: "/portal" }]);
+  fetchCalls.length = 0;
+
+  // 5. Preview CSV against Unity Staging maps 4 read-only checks and blocks 1 interactive WebGL case.
+  const stgPreviewReq = buildMultipartRequest(
+    "https://app.example.invalid/api/v1/testing/preview",
+    "unity-staging-cases.csv",
+    stagingCsv,
+    { environmentId: envId },
+  );
+  const stgPreview = await previewTestingCsv(stgPreviewReq, ownerA.client, dummyConfig, "owner-stg-a", stagingLoader, activeRuntime);
+  assert.equal(stgPreview.valid, true);
+  assert.equal(stgPreview.environmentId, envId);
+  assert.equal(stgPreview.environmentKind, "registered_staging");
+  assert.equal(stgPreview.mappedCount, 4);
+  assert.equal(stgPreview.blockedCount, 1);
+
+  // 6. Execute uploaded_csv run against Unity Staging:
+  //    - STG-01 & STG-02 pass
+  //    - STG-03 fails with evidence -> creates 1 Bug Report draft
+  //    - STG-04 encounters network timeout on /cart -> blocked (NO false Bug Report draft!)
+  //    - STG-05 unsupported WebGL -> blocked (NO Bug Report draft!)
+  const runKey1 = "44444444-4444-4444-8444-444444444402";
+  const stgRunReq = buildMultipartRequest(
+    "https://app.example.invalid/api/v1/testing/runs",
+    "unity-staging-cases.csv",
+    stagingCsv,
+    { environmentId: envId, note: "Sesi Unity Staging pertama" },
+  );
+  const stgRun1 = await createAndRunTestingSession(
+    stgRunReq,
+    ownerA.client,
+    dummyConfig,
+    "owner-stg-a",
+    runKey1,
+    stagingLoader,
+    activeRuntime,
+  );
+  assert.equal(stgRun1.status, 201);
+  assert.equal(stgRun1.payload.replay, false);
+  assert.equal(stgRun1.payload.run.environment, "registered_staging");
+  assert.equal(stgRun1.payload.run.mode, "registered_staging_readonly");
+  assert.equal(stgRun1.payload.run.testEnvironmentId, envId);
+  assert.equal(stgRun1.payload.run.environmentName, "Unity Staging");
+  assert.equal(stgRun1.payload.run.counts.passed, 2);
+  assert.equal(stgRun1.payload.run.counts.failed, 1);
+  assert.equal(stgRun1.payload.run.counts.blocked, 2);
+  assert.equal(stgRun1.payload.run.bugDrafts?.length, 1);
+  assert.equal(ownerA.state.bugDrafts.length, 1);
+  assert.equal(ownerA.state.bugDrafts[0].environment, "registered_staging");
+  assert.equal(ownerA.state.bugDrafts[0].test_environment_id, envId);
+
+  const timeoutCase = stgRun1.payload.run.cases?.find(c => c.caseKey === "STG-04");
+  assert.equal(timeoutCase?.status, "blocked");
+  assert.equal(timeoutCase?.bugDraftId, null);
+  assert.match(timeoutCase?.blockReason ?? "", /Gangguan koneksi/i);
+
+  // /pricing was shared by STG-02 and STG-03, so only 3 GETs total ("/portal", "/pricing", "/cart")
+  assert.deepEqual(fetchCalls.map(f => f.path), ["/portal", "/pricing", "/cart"]);
+  fetchCalls.length = 0;
+
+  // 7. Idempotent retry returns replay: true without making any network calls or duplicating Bug Report drafts.
+  const retryStgReq = buildMultipartRequest(
+    "https://app.example.invalid/api/v1/testing/runs",
+    "unity-staging-cases.csv",
+    stagingCsv,
+    { environmentId: envId, note: "Sesi Unity Staging pertama" },
+  );
+  const stgReplay = await createAndRunTestingSession(
+    retryStgReq,
+    ownerA.client,
+    dummyConfig,
+    "owner-stg-a",
+    runKey1,
+    stagingLoader,
+    activeRuntime,
+  );
+  assert.equal(stgReplay.status, 200);
+  assert.equal(stgReplay.payload.replay, true);
+  assert.equal(fetchCalls.length, 0);
+  assert.equal(ownerA.state.bugDrafts.length, 1);
+
+  // 8. Second run from saved job_version against Unity Staging deduplicates the Bug Report draft (occurrenceCount = 2).
+  const runKey2 = "44444444-4444-4444-8444-444444444403";
+  const stgJobVerReq = new Request("https://app.example.invalid/api/v1/testing/runs", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      sourceKind: "job_version",
+      environmentId: envId,
+      jobId: JOB_ID,
+      deliverableId: DELIV_ID,
+      versionId: VER_ID,
+      note: "Rerun dari versi tersimpan",
+    }),
+  });
+  const stgRun2 = await createAndRunTestingSession(
+    stgJobVerReq,
+    ownerA.client,
+    dummyConfig,
+    "owner-stg-a",
+    runKey2,
+    stagingLoader,
+    activeRuntime,
+  );
+  assert.equal(stgRun2.status, 201);
+  assert.equal(ownerA.state.bugDrafts.length, 1);
+  assert.equal(ownerA.state.bugDrafts[0].occurrence_count, 2);
+
+  // 9. Export tested copy CSV & verify immutable source CSV.
+  const exportRes = await exportTestingRunCsv(ownerA.client, dummyConfig, "owner-stg-a", stgRun1.payload.run.runId, stagingLoader);
+  assert.equal(exportRes.status, 200);
+  const exportedCsv = await exportRes.text();
+  assert.match(exportedCsv, /staging_page_visible_text/);
+  assert.match(exportedCsv, /Enterprise Plus Unlimited/);
+
+  const srcRes = await downloadTestingRunSourceCsv(ownerA.client, dummyConfig, "owner-stg-a", stgRun1.payload.run.runId, stagingLoader);
+  assert.equal(await srcRes.text(), stagingCsv);
+
+  // 10. Saved environment selection can switch cleanly back to synthetic_fixture.
+  const selectReq = new Request("https://app.example.invalid/api/v1/testing/environments/select", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ environmentId: "synthetic_fixture" }),
+  });
+  const switched = await selectTestingEnvironment(selectReq, ownerA.client, activeRuntime);
+  assert.equal(switched.selectedEnvironmentId, "synthetic_fixture");
 });

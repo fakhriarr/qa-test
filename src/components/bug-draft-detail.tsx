@@ -69,6 +69,7 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
   const linkedRuns = draft.linkedRunIds && draft.linkedRunIds.length > 0
     ? draft.linkedRunIds
     : [draft.latestRunId];
+  const isFixtureDraft = draft.environment === "synthetic_fixture";
 
   return (
     <main className="shell">
@@ -102,7 +103,9 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
           </div>
           <div className="status-line">
             <span>Lingkungan</span>
-            <span className="artifact-badge artifact-badge-draft">Fixture sintetis</span>
+            <span className={`artifact-badge ${isFixtureDraft ? "artifact-badge-draft" : "artifact-badge-version"}`}>
+              {isFixtureDraft ? "Fixture sintetis" : "Staging terdaftar"}
+            </span>
           </div>
           <div className="status-line">
             <span>Kemunculan</span>
@@ -111,12 +114,21 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
         </div>
       </section>
 
-      <div className="banner banner-warn fixture-banner" role="note">
-        <strong>Draf dari sesi fixture sintetis — bukan bug situs target asli.</strong>
-        <p>
-          Draf ini dideduplikasi otomatis berdasarkan identitas kegagalan. Pengulangan sesi yang gagal pada case yang sama menautkan sesi baru ke draf ini tanpa membuat draf ganda.
-        </p>
-      </div>
+      {isFixtureDraft ? (
+        <div className="banner banner-warn fixture-banner" role="note">
+          <strong>Draf dari sesi fixture sintetis — bukan bug situs target asli.</strong>
+          <p>
+            Draf ini dideduplikasi otomatis berdasarkan identitas kegagalan. Pengulangan sesi yang gagal pada case yang sama menautkan sesi baru ke draf ini tanpa membuat draf ganda.
+          </p>
+        </div>
+      ) : (
+        <div className="banner banner-info fixture-banner" role="note">
+          <strong>Draf dari sesi environment staging terdaftar (skenario tetap baca-saja).</strong>
+          <p>
+            Draf ini dibuat hanya dari kegagalan assertion yang memiliki bukti (gangguan koneksi dicatat Terblokir dan tidak membuat draf). Pengulangan sesi menautkan sesi baru tanpa menduplikasi draf.
+          </p>
+        </div>
+      )}
 
       <section className="panel" aria-labelledby="bug-details-title">
         <h2 id="bug-details-title">Detail kegagalan &amp; bukti</h2>

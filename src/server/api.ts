@@ -22,9 +22,10 @@ import {
   createJobTestRun, executeJobTestRun, getJobTestRun, listJobTestRuns, listVersionCsvCases,
 } from "./test-runs";
 import {
-  createAndRunTestingSession, downloadTestingRunSourceCsv, exportTestingRunCsv,
-  getBugReportDraft, getTestingCatalog, getTestingRun, listBugReportDrafts,
-  listTestingRuns, previewTestingCsv,
+  checkTestingEnvironmentConnection, createAndRunTestingSession, createTestingEnvironment,
+  downloadTestingRunSourceCsv, exportTestingRunCsv, getBugReportDraft, getTestingCatalog,
+  getTestingRun, listBugReportDrafts, listTestingEnvironments, listTestingRuns,
+  previewTestingCsv, selectTestingEnvironment,
 } from "./testing";
 
 const empty = z.strictObject({});
@@ -122,6 +123,31 @@ export async function handleRequest(request: Request): Promise<Response> {
     if (url.pathname === "/api/v1/testing/catalog") {
       assert(request.method === "GET", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
       return send(await getTestingCatalog(session.client));
+    }
+    if (url.pathname === "/api/v1/testing/environments") {
+      if (request.method === "GET") return send(await listTestingEnvironments(session.client));
+      if (request.method === "POST") {
+        const key = parse(uuidSchema, request.headers.get("idempotency-key"));
+        const result = await createTestingEnvironment(request, session.client, key);
+        return send(result.payload, result.status);
+      }
+      throw new Fault(405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+    }
+    if (url.pathname === "/api/v1/testing/environments/select") {
+      assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      return send(await selectTestingEnvironment(request, session.client), 200);
+    }
+    const envCheckMatch = url.pathname.match(/^\/api\/v1\/testing\/environments\/([^/]+)\/check$/);
+    if (envCheckMatch) {
+      assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      const rawContentType = request.headers.get("content-type") ?? "";
+      if (rawContentType.trim().length > 0) {
+        await body(request, empty);
+      } else {
+        const rawBytes = await request.arrayBuffer();
+        assert(rawBytes.byteLength === 0, 415, "UNSUPPORTED_MEDIA_TYPE", "Gunakan Content-Type application/json.");
+      }
+      return send(await checkTestingEnvironmentConnection(session.client, decodeURIComponent(envCheckMatch[1])), 200);
     }
     if (url.pathname === "/api/v1/testing/preview") {
       assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");

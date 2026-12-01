@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { uuidSchema } from "./index";
 
-export const testRunModeSchema = z.literal("limited_functional_fixture");
+export const testRunModeSchema = z.enum(["limited_functional_fixture", "registered_staging_readonly"]);
 export type TestRunMode = z.infer<typeof testRunModeSchema>;
 
-export const testRunEnvironmentSchema = z.literal("synthetic_fixture");
+export const testRunEnvironmentSchema = z.enum(["synthetic_fixture", "registered_staging"]);
 export type TestRunEnvironment = z.infer<typeof testRunEnvironmentSchema>;
 
 export const testRunStatusSchema = z.enum(["created", "running", "completed", "failed"]);

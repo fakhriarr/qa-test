@@ -1,10 +1,16 @@
 import "./only";
 import {
+  STAGING_ENTRY_LOAD_SCENARIO_ID,
+  STAGING_NAVIGATION_TITLE_SCENARIO_ID,
+  STAGING_VISIBLE_TEXT_SCENARIO_ID,
   STRUCTURED_SCENARIO_ID,
+  stagingReadonlyPlanSchema,
   structuredFixturePlanSchema,
   type CaseTranslationStatus,
   type FixtureControlId,
   type FixturePageId,
+  type StagingReadonlyPlan,
+  type StagingRouteKey,
   type StructuredFixtureAction,
   type StructuredFixturePlan,
 } from "../contracts/testing";
@@ -97,6 +103,7 @@ export type CsvCaseTranslation = {
   translationStatus: CaseTranslationStatus;
   scenarioId: string | null;
   actionPlan: StructuredFixturePlan | null;
+  stagingPlan?: StagingReadonlyPlan | null;
   actionSummary: string;
   blockReason: string;
 };
@@ -431,5 +438,234 @@ export function executeStructuredFixturePlan(
     evidenceSummary: "",
     blockReason: "Rencana tindakan fixture tidak memiliki langkah assertion yang tervalidasi.",
     durationMs: Math.max(0, Date.now() - t0),
+  };
+}
+
+const DISALLOWED_STAGING_INTERACTIVE_RE = /\b(login|log\s*in|sign\s*in|masuk\s+akun|logout|register|registrasi|daftar\s+akun|password|kata\s+sandi|oauth|sso|submit|kirim\s+form|kirim\s+pesan|isi\s+kolom|ketik|type\s+into|upload|unggah\s+file|hapus|delete|checkout|bayar|payment|kartu\s+kredit|credit\s+card|webgl|3d\s*render|unity\s+editor|canvas|drag\s+and\s+drop|klik\s+tombol|click\s+button|tekan\s+tombol|press\s+button|recaptcha|captcha|websocket)\b/i;
+
+const KNOWN_STAGING_PATH_TO_KEY: Readonly<Record<string, StagingRouteKey>> = {
+  "/": "home",
+  "/home": "home",
+  "/pricing": "pricing",
+  "/docs": "docs",
+  "/download": "download",
+  "/cart": "cart",
+  "/contact": "contact",
+  "/about": "about",
+  "/catalog": "catalog",
+};
+
+function detectStagingRoute(stepAndMeta: string, envOriginUrl: string): {
+  routeKey: StagingRouteKey | null;
+  unmappedExplicitPath: string | null;
+  foreignOrigin: string | null;
+} {
+  // Check any full HTTP(S) URLs mentioned as reference data in CSV
+  for (const urlMatch of stepAndMeta.matchAll(/https?:\/\/[^\s"'<>)+,]+/giu)) {
+    try {
+      const parsed = new URL(urlMatch[0]);
+      if (/\.example\.invalid$/iu.test(parsed.hostname)) continue;
+      if (parsed.origin.toLowerCase() !== envOriginUrl.toLowerCase()) {
+        return { routeKey: null, unmappedExplicitPath: null, foreignOrigin: parsed.origin };
+      }
+      const cleanPath = parsed.pathname === "/" ? "/" : parsed.pathname.replace(/\/+$/u, "").toLowerCase();
+      const mapped = KNOWN_STAGING_PATH_TO_KEY[cleanPath];
+      if (!mapped) {
+        return { routeKey: null, unmappedExplicitPath: parsed.pathname, foreignOrigin: null };
+      }
+      return { routeKey: mapped, unmappedExplicitPath: null, foreignOrigin: null };
+    } catch {
+      continue;
+    }
+  }
+
+  // Check explicit relative slash paths like "Buka /pricing" or "halaman /admin"
+  const slashMatch = stepAndMeta.match(/(?:^|\s)(\/[a-z0-9/_-]*)/iu);
+  if (slashMatch?.[1]) {
+    const cleanPath = slashMatch[1] === "/" ? "/" : slashMatch[1].replace(/\/+$/u, "").toLowerCase();
+    const mapped = KNOWN_STAGING_PATH_TO_KEY[cleanPath];
+    if (!mapped) {
+      return { routeKey: null, unmappedExplicitPath: slashMatch[1], foreignOrigin: null };
+    }
+    return { routeKey: mapped, unmappedExplicitPath: null, foreignOrigin: null };
+  }
+
+  const lower = stepAndMeta.toLowerCase();
+  if (/\b(pricing|harga|paket|plans?|subscription|langganan)\b/iu.test(lower)) {
+    return { routeKey: "pricing", unmappedExplicitPath: null, foreignOrigin: null };
+  }
+  if (/\b(docs|documentation|dokumentasi|panduan|manual|api\s*reference)\b/iu.test(lower)) {
+    return { routeKey: "docs", unmappedExplicitPath: null, foreignOrigin: null };
+  }
+  if (/\b(download|unduh|installer|rilis)\b/iu.test(lower)) {
+    return { routeKey: "download", unmappedExplicitPath: null, foreignOrigin: null };
+  }
+  if (/\b(cart|keranjang|basket)\b/iu.test(lower)) {
+    return { routeKey: "cart", unmappedExplicitPath: null, foreignOrigin: null };
+  }
+  if (/\b(contact|kontak|dukungan|support|hubungi)\b/iu.test(lower)) {
+    return { routeKey: "contact", unmappedExplicitPath: null, foreignOrigin: null };
+  }
+  if (/\b(about|tentang\s+kami|company|profil)\b/iu.test(lower)) {
+    return { routeKey: "about", unmappedExplicitPath: null, foreignOrigin: null };
+  }
+  if (/\b(catalog|katalog|produk|products?|assets?)\b/iu.test(lower)) {
+    return { routeKey: "catalog", unmappedExplicitPath: null, foreignOrigin: null };
+  }
+  if (/\b(home|homepage|beranda|landing|halaman\s+utama|halaman\s+awal|entry\s+page|main\s+page)\b/iu.test(lower)) {
+    return { routeKey: "home", unmappedExplicitPath: null, foreignOrigin: null };
+  }
+  return { routeKey: null, unmappedExplicitPath: null, foreignOrigin: null };
+}
+
+export function translateCsvCaseForStaging(
+  input: {
+    caseKey: string;
+    module: string;
+    title: string;
+    steps: string;
+    expected: string;
+  },
+  environmentOriginUrl: string,
+): CsvCaseTranslation {
+  const combined = `${input.module} ${input.title} ${input.steps} ${input.expected}`.trim();
+
+  if (DISALLOWED_SECURITY_RE.test(combined)) {
+    return {
+      translationStatus: "blocked",
+      scenarioId: null,
+      actionPlan: null,
+      stagingPlan: null,
+      actionSummary: "",
+      blockReason: "Langkah mengarah pada pengujian keamanan/eksploit/probing yang dilarang pada runner fungsional staging.",
+    };
+  }
+
+  if (DISALLOWED_STAGING_INTERACTIVE_RE.test(`${input.title} ${input.steps}`)) {
+    return {
+      translationStatus: "blocked",
+      scenarioId: null,
+      actionPlan: null,
+      stagingPlan: null,
+      actionSummary: "",
+      blockReason: "Runner staging tahap awal bersifat baca-saja (navigasi rute tetap & cek judul/teks); interaksi klik tombol, form, autentikasi, atau rendering WebGL belum didukung.",
+    };
+  }
+
+  const stepSource = `${input.steps} ${input.module} ${input.title}`.trim();
+  const routeCheck = detectStagingRoute(stepSource, environmentOriginUrl);
+  if (routeCheck.foreignOrigin) {
+    return {
+      translationStatus: "blocked",
+      scenarioId: null,
+      actionPlan: null,
+      stagingPlan: null,
+      actionSummary: "",
+      blockReason: `Langkah merujuk origin eksternal (${routeCheck.foreignOrigin}) di luar domain environment staging terpilih.`,
+    };
+  }
+  if (routeCheck.unmappedExplicitPath) {
+    return {
+      translationStatus: "blocked",
+      scenarioId: null,
+      actionPlan: null,
+      stagingPlan: null,
+      actionSummary: "",
+      blockReason: `Path "${routeCheck.unmappedExplicitPath}" tidak termasuk dalam katalog rute tetap staging server.`,
+    };
+  }
+  if (!routeCheck.routeKey) {
+    return {
+      translationStatus: "blocked",
+      scenarioId: null,
+      actionPlan: null,
+      stagingPlan: null,
+      actionSummary: "",
+      blockReason: "Rute halaman staging tidak dapat dipetakan secara pasti ke katalog rute tetap server.",
+    };
+  }
+
+  const routeKey = routeCheck.routeKey;
+  const expectedSource = input.expected.trim() || input.title.trim();
+  const lowerExpected = expectedSource.toLowerCase();
+  const quoted = extractQuotedText(expectedSource);
+  const asksTitle = /\b(judul|title|heading|header\s+utama|h1)\b/iu.test(lowerExpected);
+
+  let assertion: StagingReadonlyPlan["assertion"] | null = null;
+  let expectedText = "";
+  let scenarioId: string | null = null;
+
+  if (quoted) {
+    if (asksTitle) {
+      assertion = "page_title";
+      expectedText = quoted;
+      scenarioId = STAGING_NAVIGATION_TITLE_SCENARIO_ID;
+    } else {
+      assertion = "text_visible";
+      expectedText = quoted;
+      scenarioId = STAGING_VISIBLE_TEXT_SCENARIO_ID;
+    }
+  } else {
+    const displayMatch = expectedSource.match(
+      /(?:menampilkan\s+(?:judul|teks|pesan|heading)\s+|tampil\s+(?:judul|teks)\s+|memuat\s+(?:judul|teks)\s+|displays?\s+(?:title|text|heading)\s+|shows?\s+(?:title|text)\s+)([A-Za-z0-9][A-Za-z0-9 &.,:/_-]{1,80})/iu,
+    );
+    if (displayMatch?.[1]) {
+      const cleaned = displayMatch[1].trim().replace(/[.;]+$/u, "");
+      if (cleaned.length >= 2) {
+        assertion = asksTitle ? "page_title" : "text_visible";
+        expectedText = cleaned;
+        scenarioId = asksTitle ? STAGING_NAVIGATION_TITLE_SCENARIO_ID : STAGING_VISIBLE_TEXT_SCENARIO_ID;
+      }
+    } else if (
+      routeKey === "home" &&
+      /\b(halaman\s+(?:awal|utama|beranda)\s+(?:terbuka|dimuat|tampil)|page\s+loads?|opens?\s+successfully|berhasil\s+dimuat)\b/iu.test(lowerExpected)
+    ) {
+      assertion = "entry_load";
+      expectedText = "";
+      scenarioId = STAGING_ENTRY_LOAD_SCENARIO_ID;
+    }
+  }
+
+  if (!assertion || !scenarioId) {
+    return {
+      translationStatus: "blocked",
+      scenarioId: null,
+      actionPlan: null,
+      stagingPlan: null,
+      actionSummary: "",
+      blockReason: "Expected Result terlalu umum/ambigu untuk diverifikasi secara baca-saja melalui cek judul atau teks halaman staging.",
+    };
+  }
+
+  const parsed = stagingReadonlyPlanSchema.safeParse({
+    kind: "staging_readonly",
+    routeKey,
+    assertion,
+    expectedText,
+  });
+  if (!parsed.success) {
+    return {
+      translationStatus: "blocked",
+      scenarioId: null,
+      actionPlan: null,
+      stagingPlan: null,
+      actionSummary: "",
+      blockReason: "Rencana pemeriksaan staging tidak lolos validasi skema baca-saja.",
+    };
+  }
+
+  const summary = assertion === "entry_load"
+    ? `staging_buka(${routeKey}) → cek_halaman_awal()`
+    : assertion === "page_title"
+      ? `staging_buka(${routeKey}) → cek_judul("${expectedText}")`
+      : `staging_buka(${routeKey}) → cek_teks("${expectedText}")`;
+
+  return {
+    translationStatus: "translated",
+    scenarioId,
+    actionPlan: null,
+    stagingPlan: parsed.data,
+    actionSummary: summary,
+    blockReason: "",
   };
 }

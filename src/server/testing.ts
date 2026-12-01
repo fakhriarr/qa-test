@@ -1,41 +1,92 @@
 import "./only";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   STRUCTURED_SCENARIO_ID,
+  SYNTHETIC_ENVIRONMENT_ID,
   TESTING_CSV_MAX_BYTES,
+  automationQaStructuredResultSchema,
+  createTestingEnvironmentSchema,
   createTestingRunFromJobVersionSchema,
   previewJobVersionSchema,
+  selectTestingEnvironmentSchema,
+  stagingReadonlyPlanSchema,
+  structuredFixturePlanSchema,
+  testingEnvironmentIdSchema,
   uploadedSelectedCasesSchema,
   type BugReportDraft,
+  type CheckTestingEnvironmentResponse,
+  type EnvironmentConnectionStatus,
   type ExistingTestCaseVersionOption,
+  type RegisteredTestEnvironment,
+  type StagingReadonlyPlan,
   type StructuredFixturePlan,
   type TestingCatalogResponse,
   type TestingCsvPreviewResponse,
+  type TestingEnvironmentId,
   type TestingRun,
   type TestingRunCase,
   type TestingSourceKind,
 } from "../contracts/testing";
-import type { TestRunCaseStatus, TestRunStatus } from "../contracts/test-runs";
-import { readVerifiedArtifactVersionBytes } from "./artifacts";
+import type { TestRunCaseStatus, TestRunEnvironment, TestRunMode, TestRunStatus } from "../contracts/test-runs";
 import { body, boundedBytes, parse } from "./boundary";
 import type { AppConfig } from "./config";
 import { databaseFault } from "./database-errors";
 import { assert, Fault } from "./errors";
 import type { VersionBytesLoader } from "./test-runs";
+
+const defaultVersionBytesLoader: VersionBytesLoader = async (...args) => {
+  const { readVerifiedArtifactVersionBytes } = await import("./artifacts");
+  return readVerifiedArtifactVersionBytes(...args);
+};
 import { getApprovedScenario, listApprovedScenarios } from "./test-scenarios";
 import {
-  REGISTERED_TEST_ENVIRONMENTS,
+  BUILT_IN_SYNTHETIC_ENVIRONMENT,
   buildResultExportCsv,
+  normalizeAutomationQaResults,
   validateAndPreviewCsv,
 } from "./testing-csv";
+import {
+  defaultStagingPageFetcher,
+  executeRegisteredStagingCases,
+  getApprovedStagingScenario,
+  listApprovedStagingScenarios,
+  performStagingConnectionCheck,
+  readStagingRegistryConfig,
+  resolveRegisteredStagingTarget,
+  type StagingPageFetcher,
+  type StagingRegistryConfig,
+} from "./testing-staging";
 
 const MULTIPART_TESTING_MAX_BYTES = TESTING_CSV_MAX_BYTES + 32_768;
+
+export type StagingRuntimeOptions = {
+  registry?: StagingRegistryConfig;
+  fetcher?: StagingPageFetcher;
+  runnerSecret?: string;
+};
+
+type TestEnvironmentRow = {
+  environment_id: string;
+  name: string;
+  base_url: string;
+  origin_url: string;
+  is_default: boolean;
+  last_check_status: EnvironmentConnectionStatus;
+  last_check_message: string;
+  last_checked_title: string;
+  last_checked_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
 
 type TestingRunRow = {
   run_id: string;
   source_kind: TestingSourceKind;
   csv_source_id: string | null;
+  test_environment_id?: string | null;
+  environment_name?: string;
+  environment_base_url?: string;
   job_id: string | null;
   execution_id: string | null;
   deliverable_id: string | null;
@@ -43,8 +94,8 @@ type TestingRunRow = {
   version_number: number;
   file_name: string;
   file_sha256: string;
-  mode: "limited_functional_fixture";
-  environment: "synthetic_fixture";
+  mode: TestRunMode;
+  environment: TestRunEnvironment;
   status: TestRunStatus;
   note: string;
   total_cases: number;
@@ -73,7 +124,7 @@ type TestingRunCaseRow = {
   evidence_summary?: string;
   block_reason: string;
   bug_draft_id?: string | null;
-  action_plan?: StructuredFixturePlan | null;
+  action_plan?: unknown;
   translation_reason?: string;
   duration_ms: number | null;
   started_at: string | null;
@@ -84,7 +135,8 @@ type BugReportDraftRow = {
   bug_draft_id: string;
   fingerprint: string;
   status: "draft";
-  environment: "synthetic_fixture";
+  environment: TestRunEnvironment;
+  test_environment_id?: string | null;
   case_key: string;
   scenario_id: string;
   title: string;
@@ -98,8 +150,15 @@ type BugReportDraftRow = {
   updated_at: string;
 };
 
+const environmentColumns = [
+  "environment_id", "name", "base_url", "origin_url", "is_default",
+  "last_check_status", "last_check_message", "last_checked_title", "last_checked_at",
+  "created_at", "updated_at",
+].join(",");
+
 const runColumns = [
-  "run_id", "source_kind", "csv_source_id", "job_id", "execution_id",
+  "run_id", "source_kind", "csv_source_id", "test_environment_id",
+  "environment_name", "environment_base_url", "job_id", "execution_id",
   "deliverable_id", "version_id", "version_number", "file_name", "file_sha256",
   "mode", "environment", "status", "note", "total_cases", "passed_cases",
   "failed_cases", "blocked_cases", "skipped_cases", "started_at", "finished_at",
@@ -114,10 +173,49 @@ const caseColumns = [
 ].join(",");
 
 const bugDraftColumns = [
-  "bug_draft_id", "fingerprint", "status", "environment", "case_key",
+  "bug_draft_id", "fingerprint", "status", "environment", "test_environment_id", "case_key",
   "scenario_id", "title", "expected_text", "actual_text", "evidence_summary",
   "first_run_id", "latest_run_id", "occurrence_count", "created_at", "updated_at",
 ].join(",");
+
+function environmentDto(
+  row: TestEnvironmentRow,
+  registry: StagingRegistryConfig,
+): RegisteredTestEnvironment {
+  const regTarget = resolveRegisteredStagingTarget(row.origin_url, registry);
+  const registryMatched = regTarget !== null;
+  const effectiveStatus: EnvironmentConnectionStatus = !registryMatched && row.last_check_status === "ready"
+    ? "unregistered_target"
+    : row.last_check_status;
+  const effectiveMessage = row.last_check_message || (
+    registryMatched
+      ? "Environment terdaftar di server. Klik Cek koneksi untuk memverifikasi halaman awal."
+      : "Origin belum diaktifkan pada registry deployment server (QA_STAGING_TARGET_ORIGIN)."
+  );
+
+  return {
+    environmentId: row.environment_id,
+    kind: "registered_staging",
+    name: row.name,
+    label: row.name,
+    description: `${row.base_url} · Runner staging baca-saja (navigasi rute tetap & cek judul/teks).`,
+    baseUrl: row.base_url,
+    originUrl: row.origin_url,
+    mode: "registered_staging_readonly",
+    isBuiltIn: false,
+    isRealTarget: true,
+    isDefault: Boolean(row.is_default),
+    ready: registryMatched && effectiveStatus === "ready",
+    registryMatched,
+    checkedEntryPath: regTarget ? regTarget.entryPath : null,
+    connectionStatus: effectiveStatus,
+    connectionMessage: effectiveMessage,
+    lastCheckedTitle: row.last_checked_title ?? "",
+    lastCheckedAt: row.last_checked_at ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
 
 function bugDraftDto(row: BugReportDraftRow, linkedRunIds?: string[]): BugReportDraft {
   const dto: BugReportDraft = {
@@ -125,6 +223,7 @@ function bugDraftDto(row: BugReportDraftRow, linkedRunIds?: string[]): BugReport
     fingerprint: row.fingerprint,
     status: row.status,
     environment: row.environment,
+    testEnvironmentId: row.test_environment_id ?? null,
     caseKey: row.case_key,
     scenarioId: row.scenario_id,
     title: row.title,
@@ -141,7 +240,26 @@ function bugDraftDto(row: BugReportDraftRow, linkedRunIds?: string[]): BugReport
   return dto;
 }
 
+function splitStoredPlan(raw: unknown): {
+  actionPlan: StructuredFixturePlan | null;
+  stagingPlan: StagingReadonlyPlan | null;
+} {
+  if (!raw || typeof raw !== "object") {
+    return { actionPlan: null, stagingPlan: null };
+  }
+  const stg = stagingReadonlyPlanSchema.safeParse(raw);
+  if (stg.success) {
+    return { actionPlan: null, stagingPlan: stg.data };
+  }
+  const fix = structuredFixturePlanSchema.safeParse(raw);
+  if (fix.success) {
+    return { actionPlan: fix.data, stagingPlan: null };
+  }
+  return { actionPlan: null, stagingPlan: null };
+}
+
 function runCaseDto(row: TestingRunCaseRow, bugDraftByCaseId?: Map<string, string>): TestingRunCase {
+  const { actionPlan, stagingPlan } = splitStoredPlan(row.action_plan);
   return {
     runCaseId: row.run_case_id,
     caseIndex: row.case_index,
@@ -157,7 +275,8 @@ function runCaseDto(row: TestingRunCaseRow, bugDraftByCaseId?: Map<string, strin
     evidenceSummary: row.evidence_summary ?? "",
     blockReason: row.block_reason,
     bugDraftId: row.bug_draft_id ?? bugDraftByCaseId?.get(row.run_case_id) ?? null,
-    actionPlan: row.action_plan ?? null,
+    actionPlan,
+    stagingPlan,
     translationReason: row.translation_reason ?? "",
     durationMs: row.duration_ms,
     startedAt: row.started_at,
@@ -175,6 +294,9 @@ function testingRunDto(
     runId: row.run_id,
     sourceKind: row.source_kind ?? "job_version",
     csvSourceId: row.csv_source_id ?? null,
+    testEnvironmentId: row.test_environment_id ?? null,
+    environmentName: row.environment_name ?? BUILT_IN_SYNTHETIC_ENVIRONMENT.name,
+    environmentBaseUrl: row.environment_base_url ?? BUILT_IN_SYNTHETIC_ENVIRONMENT.baseUrl,
     jobId: row.job_id ?? null,
     executionId: row.execution_id ?? null,
     deliverableId: row.deliverable_id ?? null,
@@ -217,8 +339,172 @@ function decodeUtf8Strict(bytes: Buffer): string {
   }
 }
 
-export async function getTestingCatalog(client: SupabaseClient): Promise<TestingCatalogResponse> {
-  const [{ data: artifacts, error: artError }, { data: versions, error: verError }, { data: jobs, error: jobError }] = await Promise.all([
+export async function listTestingEnvironments(
+  client: SupabaseClient,
+  runtime?: StagingRuntimeOptions,
+): Promise<{ selectedEnvironmentId: TestingEnvironmentId; environments: RegisteredTestEnvironment[] }> {
+  const registry = runtime?.registry ?? readStagingRegistryConfig();
+  const { data, error } = await client
+    .from("qa_test_environments")
+    .select(environmentColumns)
+    .order("created_at", { ascending: false })
+    .order("environment_id", { ascending: false })
+    .limit(20);
+  if (error) throw databaseFault(error);
+
+  const customRows = (data ?? []) as unknown as TestEnvironmentRow[];
+  const customEnvs = customRows.map(row => environmentDto(row, registry));
+  const defaultCustom = customEnvs.find(env => env.isDefault) ?? null;
+
+  const syntheticEnv: RegisteredTestEnvironment = {
+    ...BUILT_IN_SYNTHETIC_ENVIRONMENT,
+    isDefault: defaultCustom === null,
+  };
+
+  return {
+    selectedEnvironmentId: defaultCustom ? defaultCustom.environmentId : SYNTHETIC_ENVIRONMENT_ID,
+    environments: [syntheticEnv, ...customEnvs],
+  };
+}
+
+export async function createTestingEnvironment(
+  request: Request,
+  client: SupabaseClient,
+  idempotencyKey: string,
+  runtime?: StagingRuntimeOptions,
+): Promise<{
+  status: 200 | 201;
+  payload: {
+    environment: RegisteredTestEnvironment;
+    selectedEnvironmentId: TestingEnvironmentId;
+    environments: RegisteredTestEnvironment[];
+    replay: boolean;
+  };
+}> {
+  const registry = runtime?.registry ?? readStagingRegistryConfig();
+  const input = await body(request, createTestingEnvironmentSchema);
+  const originUrl = new URL(input.baseUrl).origin.toLowerCase();
+  const fingerprint = sha256Hex(JSON.stringify({
+    name: input.name,
+    baseUrl: input.baseUrl,
+    setDefault: input.setDefault,
+  }));
+
+  const created = await client.rpc("qa_create_test_environment", {
+    p_name: input.name,
+    p_base_url: input.baseUrl,
+    p_origin_url: originUrl,
+    p_set_default: input.setDefault,
+    p_idempotency_key: idempotencyKey,
+    p_fingerprint: fingerprint,
+  });
+  if (created.error) throw databaseFault(created.error);
+
+  const createdData = created.data as { environment: TestEnvironmentRow; replay: boolean };
+  const listed = await listTestingEnvironments(client, { registry, fetcher: runtime?.fetcher });
+  const env = listed.environments.find(e => e.environmentId === createdData.environment.environment_id)
+    ?? environmentDto(createdData.environment, registry);
+
+  return {
+    status: createdData.replay ? 200 : 201,
+    payload: {
+      environment: env,
+      selectedEnvironmentId: listed.selectedEnvironmentId,
+      environments: listed.environments,
+      replay: Boolean(createdData.replay),
+    },
+  };
+}
+
+export async function selectTestingEnvironment(
+  request: Request,
+  client: SupabaseClient,
+  runtime?: StagingRuntimeOptions,
+): Promise<{ selectedEnvironmentId: TestingEnvironmentId; environments: RegisteredTestEnvironment[] }> {
+  const input = await body(request, selectTestingEnvironmentSchema);
+  const selected = await client.rpc("qa_select_test_environment", {
+    p_environment_id: input.environmentId,
+  });
+  if (selected.error) throw databaseFault(selected.error);
+  return listTestingEnvironments(client, runtime);
+}
+
+export async function checkTestingEnvironmentConnection(
+  client: SupabaseClient,
+  environmentId: TestingEnvironmentId,
+  runtime?: StagingRuntimeOptions,
+): Promise<CheckTestingEnvironmentResponse> {
+  const parsedId = parse(testingEnvironmentIdSchema, environmentId);
+  const registry = runtime?.registry ?? readStagingRegistryConfig();
+  const fetcher = runtime?.fetcher ?? defaultStagingPageFetcher;
+
+  if (parsedId === SYNTHETIC_ENVIRONMENT_ID) {
+    const checkedAt = new Date().toISOString();
+    const listed = await listTestingEnvironments(client, { registry, fetcher });
+    const synth = listed.environments[0] ?? BUILT_IN_SYNTHETIC_ENVIRONMENT;
+    return {
+      environment: synth,
+      check: {
+        environmentId: SYNTHETIC_ENVIRONMENT_ID,
+        reachable: true,
+        registryMatched: true,
+        status: "ready",
+        checkedPath: "/",
+        httpStatus: 200,
+        pageTitle: "Beranda Fixture Proyek",
+        markerExpected: "Solusi Digital Terpadu",
+        markerMatched: true,
+        latencyMs: 0,
+        checkedAt,
+        message: "Fixture sintetis in-process siap dijalankan kapan saja.",
+      },
+    };
+  }
+
+  const { data: envRow, error: envError } = await client
+    .from("qa_test_environments")
+    .select(environmentColumns)
+    .eq("environment_id", parsedId)
+    .maybeSingle<TestEnvironmentRow>();
+  if (envError) throw databaseFault(envError);
+  assert(envRow, 404, "ENVIRONMENT_NOT_FOUND", "Environment pengujian tidak ditemukan.");
+
+  const checkResult = await performStagingConnectionCheck({
+    environmentId: envRow.environment_id,
+    originUrl: envRow.origin_url,
+    registry,
+    fetcher,
+  });
+
+  const recorded = await client.rpc("qa_record_environment_check", {
+    p_environment_id: envRow.environment_id,
+    p_status: checkResult.status,
+    p_message: checkResult.message,
+    p_title: checkResult.pageTitle ?? "",
+  });
+  if (recorded.error) throw databaseFault(recorded.error);
+
+  const updatedDto = environmentDto(recorded.data as TestEnvironmentRow, registry);
+  return {
+    environment: updatedDto,
+    check: {
+      environmentId: envRow.environment_id,
+      ...checkResult,
+    },
+  };
+}
+
+export async function getTestingCatalog(
+  client: SupabaseClient,
+  runtime?: StagingRuntimeOptions,
+): Promise<TestingCatalogResponse> {
+  const [
+    envList,
+    { data: artifacts, error: artError },
+    { data: versions, error: verError },
+    { data: jobs, error: jobError },
+  ] = await Promise.all([
+    listTestingEnvironments(client, runtime),
     client.from("qa_artifacts").select("deliverable_id,job_id,kind,active_version_id").eq("kind", "test_case").not("ready_at", "is", null),
     client.from("qa_artifact_versions")
       .select("version_id,deliverable_id,job_id,version_number,file_name,size_bytes,sha256,document_status,ready_at")
@@ -263,10 +549,24 @@ export async function getTestingCatalog(client: SupabaseClient): Promise<Testing
   }
 
   return {
-    environments: [...REGISTERED_TEST_ENVIRONMENTS],
+    selectedEnvironmentId: envList.selectedEnvironmentId,
+    environments: envList.environments,
     scenarios: listApprovedScenarios(),
+    stagingScenarios: listApprovedStagingScenarios(),
     existingSources,
   };
+}
+
+async function resolveTargetEnvironment(
+  client: SupabaseClient,
+  rawEnvironmentId: string,
+  runtime?: StagingRuntimeOptions,
+): Promise<{ targetEnv: RegisteredTestEnvironment; environments: RegisteredTestEnvironment[] }> {
+  const envId = parse(testingEnvironmentIdSchema, rawEnvironmentId);
+  const listed = await listTestingEnvironments(client, runtime);
+  const targetEnv = listed.environments.find(e => e.environmentId === envId);
+  assert(targetEnv, 404, "ENVIRONMENT_NOT_FOUND", "Environment pengujian tidak ditemukan.");
+  return { targetEnv, environments: listed.environments };
 }
 
 export async function previewTestingCsv(
@@ -274,7 +574,8 @@ export async function previewTestingCsv(
   client: SupabaseClient,
   config: AppConfig,
   ownerId: string,
-  loadVersionBytes: VersionBytesLoader = readVerifiedArtifactVersionBytes,
+  loadVersionBytes: VersionBytesLoader = defaultVersionBytesLoader,
+  runtime?: StagingRuntimeOptions,
 ): Promise<TestingCsvPreviewResponse> {
   const contentType = request.headers.get("content-type") ?? "";
   if (/^multipart\/form-data\s*;/i.test(contentType)) {
@@ -282,23 +583,39 @@ export async function previewTestingCsv(
     const form = await new Response(new Uint8Array(raw), { headers: { "Content-Type": contentType } }).formData()
       .catch(() => { throw new Fault(400, "INVALID_MULTIPART", "Form multipart tidak valid."); });
     const file = form.get("file");
+    const envRaw = form.get("environmentId");
     assert(file instanceof File, 400, "INVALID_MULTIPART", "Kirim satu file CSV pada field file.");
+    assert(envRaw === null || typeof envRaw === "string", 400, "INVALID_REQUEST", "environmentId tidak valid.");
     assert(file.size <= TESTING_CSV_MAX_BYTES, 413, "BODY_TOO_LARGE", "File CSV melebihi batas 512 KiB.");
     assert(file.size > 0, 400, "INVALID_ARTIFACT", "File CSV kosong.");
+
+    const { targetEnv, environments } = await resolveTargetEnvironment(
+      client,
+      envRaw ? envRaw.trim() : SYNTHETIC_ENVIRONMENT_ID,
+      runtime,
+    );
     const bytes = Buffer.from(await file.arrayBuffer());
     const csvText = decodeUtf8Strict(bytes);
-    return validateAndPreviewCsv(csvText, file.name, "uploaded_csv");
+    return validateAndPreviewCsv(csvText, file.name, "uploaded_csv", {
+      environment: targetEnv,
+      environments,
+    });
   }
 
   const input = await body(request, previewJobVersionSchema);
+  const { targetEnv, environments } = await resolveTargetEnvironment(client, input.environmentId, runtime);
   const artifact = await loadVersionBytes(client, config, ownerId, input.jobId, input.deliverableId, input.versionId);
   assert(artifact.kind === "test_case", 400, "INVALID_REQUEST", "Preview hanya mendukung deliverable Test Case (CSV).");
   const csvText = decodeUtf8Strict(artifact.bytes);
-  return validateAndPreviewCsv(csvText, artifact.fileName, "job_version");
+  return validateAndPreviewCsv(csvText, artifact.fileName, "job_version", {
+    environment: targetEnv,
+    environments,
+  });
 }
 
 function resolveCasesForRun(
   preview: TestingCsvPreviewResponse,
+  targetEnv: RegisteredTestEnvironment,
   customSelections?: Array<{ caseKey: string; scenarioId?: string | null; skip?: boolean }>,
 ) {
   const byKey = new Map(preview.cases.map(c => [c.caseKey, c]));
@@ -314,9 +631,19 @@ function resolveCasesForRun(
     const scenarioId = selection.scenarioId ?? null;
     let scenarioTitle = "";
     let actionPlan: StructuredFixturePlan | null = null;
+    let stagingPlan: StagingReadonlyPlan | null = null;
     let translationReason = ref.blockReason;
 
-    if (scenarioId === STRUCTURED_SCENARIO_ID) {
+    if (targetEnv.kind === "registered_staging") {
+      if (scenarioId !== null) {
+        const stgScenario = getApprovedStagingScenario(scenarioId);
+        assert(stgScenario, 400, "INVALID_REQUEST", `Skenario "${scenarioId}" tidak termasuk dalam katalog skenario staging terdaftar.`);
+        assert(ref.stagingPlan, 400, "INVALID_REQUEST", `Case "${selection.caseKey}" tidak memiliki rencana pemeriksaan staging baca-saja.`);
+        scenarioTitle = stgScenario.title;
+        stagingPlan = ref.stagingPlan;
+        translationReason = "";
+      }
+    } else if (scenarioId === STRUCTURED_SCENARIO_ID) {
       assert(ref.actionPlan, 400, "INVALID_REQUEST", `Case "${selection.caseKey}" tidak memiliki rencana tindakan fixture tervalidasi.`);
       scenarioTitle = "Eksekusi langkah fungsional terstruktur (fixture proyek)";
       actionPlan = ref.actionPlan;
@@ -327,6 +654,7 @@ function resolveCasesForRun(
       scenarioTitle = scenario.title;
       translationReason = "";
     }
+
     return {
       caseKey: ref.caseKey,
       caseTitle: ref.title,
@@ -334,6 +662,7 @@ function resolveCasesForRun(
       scenarioId,
       scenarioTitle,
       actionPlan,
+      stagingPlan,
       translationReason,
       skipRequested: Boolean(selection.skip),
     };
@@ -346,11 +675,16 @@ export async function createAndRunTestingSession(
   config: AppConfig,
   ownerId: string,
   idempotencyKey: string,
-  loadVersionBytes: VersionBytesLoader = readVerifiedArtifactVersionBytes,
+  loadVersionBytes: VersionBytesLoader = defaultVersionBytesLoader,
+  runtime?: StagingRuntimeOptions,
 ): Promise<{ status: 200 | 201; payload: { run: TestingRun; replay: boolean } }> {
+  const registry = runtime?.registry ?? readStagingRegistryConfig();
+  const fetcher = runtime?.fetcher ?? defaultStagingPageFetcher;
   const contentType = request.headers.get("content-type") ?? "";
+  const runnerSecret = runtime?.runnerSecret ?? process.env.QA_STAGING_RUNNER_SECRET;
   let createdRunId: string;
   let createdReplay: boolean;
+  let targetEnv: RegisteredTestEnvironment;
 
   if (/^multipart\/form-data\s*;/i.test(contentType)) {
     const raw = await boundedBytes(request, MULTIPART_TESTING_MAX_BYTES);
@@ -362,7 +696,7 @@ export async function createAndRunTestingSession(
     const selectedRaw = form.get("selectedCases");
 
     assert(file instanceof File, 400, "INVALID_MULTIPART", "Kirim satu file CSV pada field file.");
-    assert(envRaw === null || envRaw === "synthetic_fixture", 400, "INVALID_REQUEST", "Environment uji yang dipilih belum terdaftar.");
+    assert(envRaw === null || typeof envRaw === "string", 400, "INVALID_REQUEST", "environmentId tidak valid.");
     assert(noteRaw === null || (typeof noteRaw === "string" && noteRaw.length <= 500), 400, "INVALID_REQUEST", "Catatan sesi maksimal 500 karakter.");
     assert(file.size <= TESTING_CSV_MAX_BYTES, 413, "BODY_TOO_LARGE", "File CSV melebihi batas 512 KiB.");
     assert(file.size > 0, 400, "INVALID_ARTIFACT", "File CSV kosong.");
@@ -379,9 +713,22 @@ export async function createAndRunTestingSession(
       customSelections = parse(uploadedSelectedCasesSchema, parsedJson);
     }
 
+    const resolvedEnv = await resolveTargetEnvironment(
+      client,
+      envRaw && envRaw.trim().length > 0 ? envRaw.trim() : SYNTHETIC_ENVIRONMENT_ID,
+      { registry, fetcher },
+    );
+    targetEnv = resolvedEnv.targetEnv;
+    if (targetEnv.kind === "registered_staging") {
+      assert(runnerSecret && runnerSecret.length >= 32, 503, "RUNNER_UNAVAILABLE", "Kredensial runner staging belum dikonfigurasi.");
+    }
+
     const bytes = Buffer.from(await file.arrayBuffer());
     const csvText = decodeUtf8Strict(bytes);
-    const preview = validateAndPreviewCsv(csvText, file.name, "uploaded_csv");
+    const preview = validateAndPreviewCsv(csvText, file.name, "uploaded_csv", {
+      environment: targetEnv,
+      environments: resolvedEnv.environments,
+    });
     if (!preview.valid) {
       const first = preview.errors[0];
       throw new Fault(
@@ -391,17 +738,18 @@ export async function createAndRunTestingSession(
       );
     }
 
-    const resolvedCases = resolveCasesForRun(preview, customSelections);
+    const resolvedCases = resolveCasesForRun(preview, targetEnv, customSelections);
     const note = typeof noteRaw === "string" ? noteRaw.trim() : "";
     const fingerprint = sha256Hex(JSON.stringify({
       sourceKind: "uploaded_csv",
+      environmentId: targetEnv.environmentId,
       fileName: preview.fileName,
       fileSha256: preview.fileSha256,
       note,
       selectedCases: resolvedCases.map(c => ({ caseKey: c.caseKey, scenarioId: c.scenarioId, skip: c.skipRequested })),
     }));
 
-    const created = await client.rpc("qa_create_uploaded_test_run", {
+    const rpcArgs: Record<string, unknown> = {
       p_file_name: preview.fileName,
       p_size_bytes: preview.sizeBytes,
       p_sha256: preview.fileSha256,
@@ -410,17 +758,31 @@ export async function createAndRunTestingSession(
       p_fingerprint: fingerprint,
       p_note: note,
       p_cases: resolvedCases,
-    });
+    };
+    if (targetEnv.kind === "registered_staging") {
+      rpcArgs.p_test_environment_id = targetEnv.environmentId;
+    }
+
+    const created = await client.rpc("qa_create_uploaded_test_run", rpcArgs);
     if (created.error) throw databaseFault(created.error);
     const createdData = created.data as { run: TestingRunRow; replay: boolean };
     createdRunId = createdData.run.run_id;
     createdReplay = Boolean(createdData.replay);
   } else {
     const input = await body(request, createTestingRunFromJobVersionSchema);
+    const resolvedEnv = await resolveTargetEnvironment(client, input.environmentId, { registry, fetcher });
+    targetEnv = resolvedEnv.targetEnv;
+    if (targetEnv.kind === "registered_staging") {
+      assert(runnerSecret && runnerSecret.length >= 32, 503, "RUNNER_UNAVAILABLE", "Kredensial runner staging belum dikonfigurasi.");
+    }
+
     const artifact = await loadVersionBytes(client, config, ownerId, input.jobId, input.deliverableId, input.versionId);
     assert(artifact.kind === "test_case", 400, "INVALID_REQUEST", "Sesi pengujian hanya mendukung deliverable Test Case (CSV).");
     const csvText = decodeUtf8Strict(artifact.bytes);
-    const preview = validateAndPreviewCsv(csvText, artifact.fileName, "job_version");
+    const preview = validateAndPreviewCsv(csvText, artifact.fileName, "job_version", {
+      environment: targetEnv,
+      environments: resolvedEnv.environments,
+    });
     if (!preview.valid) {
       const first = preview.errors[0];
       throw new Fault(
@@ -429,9 +791,10 @@ export async function createAndRunTestingSession(
         first ? `${first.message} (baris ${first.row}, kolom ${first.column})` : "Struktur file CSV tidak valid.",
       );
     }
-    const resolvedCases = resolveCasesForRun(preview, input.selectedCases);
+    const resolvedCases = resolveCasesForRun(preview, targetEnv, input.selectedCases);
     const fingerprint = sha256Hex(JSON.stringify({
       sourceKind: "job_version",
+      environmentId: targetEnv.environmentId,
       jobId: input.jobId,
       deliverableId: input.deliverableId,
       versionId: input.versionId,
@@ -439,7 +802,7 @@ export async function createAndRunTestingSession(
       selectedCases: resolvedCases.map(c => ({ caseKey: c.caseKey, scenarioId: c.scenarioId, skip: c.skipRequested })),
     }));
 
-    const created = await client.rpc("qa_create_test_run", {
+    const rpcArgs: Record<string, unknown> = {
       p_job: input.jobId,
       p_deliverable: input.deliverableId,
       p_version: input.versionId,
@@ -447,15 +810,100 @@ export async function createAndRunTestingSession(
       p_fingerprint: fingerprint,
       p_note: input.note,
       p_cases: resolvedCases,
-    });
+    };
+    if (targetEnv.kind === "registered_staging") {
+      rpcArgs.p_test_environment_id = targetEnv.environmentId;
+    }
+
+    const created = await client.rpc("qa_create_test_run", rpcArgs);
     if (created.error) throw databaseFault(created.error);
     const createdData = created.data as { run: TestingRunRow; replay: boolean };
     createdRunId = createdData.run.run_id;
     createdReplay = Boolean(createdData.replay);
   }
 
-  // Trigger trusted DB-boundary runner immediately (one-click "Unggah & jalankan").
-  // No client-supplied outcomes are ever sent; re-executing a completed run is idempotent.
+  if (targetEnv.kind === "registered_staging") {
+    const runnerToken = randomBytes(32).toString("hex");
+    const runnerTokenHash = sha256Hex(runnerToken);
+
+    const claimed = await client.rpc("qa_claim_staging_testing_run", {
+      p_run: createdRunId,
+      p_runner_token_hash: runnerTokenHash,
+      p_runner_secret: runnerSecret,
+    });
+    if (claimed.error) throw databaseFault(claimed.error);
+
+    const claimData = claimed.data as {
+      run: TestingRunRow;
+      environment?: TestEnvironmentRow;
+      cases: TestingRunCaseRow[];
+      bugDrafts?: BugReportDraftRow[];
+      replay: boolean;
+      claimed: boolean;
+    };
+
+    if (claimData.replay || !claimData.claimed) {
+      return {
+        status: 200,
+        payload: {
+          run: testingRunDto(claimData.run, claimData.cases, claimData.bugDrafts ?? []),
+          replay: true,
+        },
+      };
+    }
+
+    const originUrl = claimData.environment?.origin_url ?? targetEnv.originUrl;
+    const stagingInputs = claimData.cases.map(c => {
+      const { stagingPlan } = splitStoredPlan(c.action_plan);
+      return {
+        caseKey: c.case_key,
+        scenarioId: c.scenario_id,
+        skipRequested: c.skip_requested,
+        referenceExpected: c.reference_expected,
+        stagingPlan,
+        translationReason: c.translation_reason ?? "",
+      };
+    });
+
+    const rawResults = await executeRegisteredStagingCases({
+      originUrl,
+      cases: stagingInputs,
+      registry,
+      fetcher,
+    });
+
+    const validatedBatch = automationQaStructuredResultSchema.parse({
+      schemaVersion: 1,
+      runId: createdRunId,
+      environmentId: targetEnv.environmentId,
+      results: rawResults,
+    });
+    const normalized = normalizeAutomationQaResults(validatedBatch);
+
+    const completed = await client.rpc("qa_complete_staging_testing_run", {
+      p_run: createdRunId,
+      p_runner_token: runnerToken,
+      p_results: normalized,
+    });
+    if (completed.error) throw databaseFault(completed.error);
+
+    const compData = completed.data as {
+      run: TestingRunRow;
+      cases: TestingRunCaseRow[];
+      bugDrafts?: BugReportDraftRow[];
+      replay: boolean;
+    };
+    const replay = createdReplay || Boolean(compData.replay);
+    return {
+      status: replay ? 200 : 201,
+      payload: {
+        run: testingRunDto(compData.run, compData.cases, compData.bugDrafts ?? []),
+        replay,
+      },
+    };
+  }
+
+  // Jalur fixture sintetis in-process (dipertahankan utuh).
   const executed = await client.rpc("qa_execute_testing_run", { p_run: createdRunId });
   if (executed.error) throw databaseFault(executed.error);
   const execData = executed.data as {
@@ -474,17 +922,25 @@ export async function createAndRunTestingSession(
   };
 }
 
-export async function listTestingRuns(client: SupabaseClient) {
-  const { data, error } = await client.from("qa_test_runs")
-    .select(runColumns)
-    .order("created_at", { ascending: false })
-    .order("run_id", { ascending: false })
-    .limit(50);
+export async function listTestingRuns(
+  client: SupabaseClient,
+  runtime?: StagingRuntimeOptions,
+) {
+  const [envList, { data, error }] = await Promise.all([
+    listTestingEnvironments(client, runtime),
+    client.from("qa_test_runs")
+      .select(runColumns)
+      .order("created_at", { ascending: false })
+      .order("run_id", { ascending: false })
+      .limit(50),
+  ]);
   if (error) throw databaseFault(error);
   return {
     runs: ((data ?? []) as unknown as TestingRunRow[]).map(row => testingRunDto(row)),
-    environments: [...REGISTERED_TEST_ENVIRONMENTS],
+    selectedEnvironmentId: envList.selectedEnvironmentId,
+    environments: envList.environments,
     scenarios: listApprovedScenarios(),
+    stagingScenarios: listApprovedStagingScenarios(),
   };
 }
 
@@ -553,7 +1009,7 @@ export async function exportTestingRunCsv(
   config: AppConfig,
   ownerId: string,
   runId: string,
-  loadVersionBytes: VersionBytesLoader = readVerifiedArtifactVersionBytes,
+  loadVersionBytes: VersionBytesLoader = defaultVersionBytesLoader,
 ): Promise<Response> {
   const { run } = await getTestingRun(client, runId);
   const { fileName, csvText } = await loadSourceCsvForRun(client, config, ownerId, run, loadVersionBytes);
@@ -588,7 +1044,7 @@ export async function downloadTestingRunSourceCsv(
   config: AppConfig,
   ownerId: string,
   runId: string,
-  loadVersionBytes: VersionBytesLoader = readVerifiedArtifactVersionBytes,
+  loadVersionBytes: VersionBytesLoader = defaultVersionBytesLoader,
 ): Promise<Response> {
   const { run } = await getTestingRun(client, runId);
   const { fileName, csvText } = await loadSourceCsvForRun(client, config, ownerId, run, loadVersionBytes);

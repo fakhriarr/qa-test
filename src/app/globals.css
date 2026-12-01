@@ -513,6 +513,35 @@ p.sub-note{margin:6px 0 0;font-size:.8rem;line-height:1.55}
 .bug-summary-list{margin-top:14px}
 .linked-runs-list{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:10px}
 
+/* ---------- Pengelola Environment & Cek Koneksi Testing ---------- */
+.env-manager-box{display:flex;flex-direction:column;gap:10px;margin:0 0 18px}
+.env-selector-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.env-selector-head .field-label{margin:0}
+.env-selector-row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.env-selector-row .select{flex:1 1 260px;min-width:0}
+.env-selector-row .button{flex:none;min-height:42px}
+.env-connection-card{
+  padding:12px 14px;border:1px solid var(--line);border-radius:11px;background:var(--paper-2);
+}
+.env-connection-card[data-status=ready]{border-color:#b9d7c1;background:#f4faf5}
+.env-connection-card[data-status=unregistered_target]{border-color:#e6d3a6;background:var(--amber-soft)}
+.env-connection-card[data-status=connection_blocked]{border-color:#e7c3b4;background:#fff8f5}
+.env-connection-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.env-connection-top strong{font-size:.81rem;color:var(--ink)}
+.env-checked-time{color:var(--muted);font-size:.72rem}
+.env-connection-meta{margin:6px 0 0;color:var(--ink-soft);font-size:.75rem;line-height:1.45}
+.env-connection-marker{margin:4px 0 0;color:var(--ink);font-size:.76rem}
+.env-connection-detail{margin:4px 0 0;color:var(--muted);font-size:.75rem;line-height:1.45}
+.env-inline-banner{margin:0}
+.env-add-panel{
+  padding:14px 16px;border:1px solid var(--line-strong);border-radius:12px;background:#fff;
+  display:flex;flex-direction:column;gap:10px;
+}
+.env-add-panel>strong{font-size:.85rem;color:var(--ink)}
+.env-add-panel>.help{margin:0}
+.env-add-grid{margin-top:2px}
+.env-add-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px}
+
 /* ---------- Autentikasi ---------- */
 .auth-shell{min-height:100vh;display:flex;flex-direction:column;justify-content:center}
 .auth-panel{width:100%;max-width:500px;margin:0 auto;padding:clamp(24px,4vw,40px)}
@@ -582,6 +611,7 @@ p.sub-note{margin:6px 0 0;font-size:.8rem;line-height:1.55}
   .run-row-actions .button,.runner-submit-bar .button{width:100%}
   .run-case-dl>div{grid-template-columns:1fr;gap:3px}
   .source-tabs{grid-template-columns:1fr}
+  .env-selector-row .button,.env-add-actions .button{width:100%}
   .topbar-nav{order:3;width:100%}
   .wizard-foot{flex-direction:column;align-items:stretch}
   .foot-right{justify-content:stretch}

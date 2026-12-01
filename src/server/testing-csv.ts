@@ -2,6 +2,7 @@ import "./only";
 import { createHash } from "node:crypto";
 import {
   STRUCTURED_SCENARIO_ID,
+  SYNTHETIC_ENVIRONMENT_ID,
   TESTING_MAX_CASES_PER_RUN,
   type AutomationQaStructuredResult,
   type CsvValidationError,
@@ -14,17 +15,40 @@ import {
   getApprovedScenario,
   listApprovedScenarios,
 } from "./test-scenarios";
-import { translateCsvCaseToFixturePlan } from "./testing-translator";
+import {
+  getApprovedStagingScenario,
+  listApprovedStagingScenarios,
+} from "./testing-staging";
+import {
+  translateCsvCaseForStaging,
+  translateCsvCaseToFixturePlan,
+} from "./testing-translator";
+
+export const BUILT_IN_SYNTHETIC_ENVIRONMENT: RegisteredTestEnvironment = {
+  environmentId: SYNTHETIC_ENVIRONMENT_ID,
+  kind: "synthetic_fixture",
+  name: "Fixture Sintetis (Proyek)",
+  label: "Fixture Sintetis (Proyek)",
+  description: "Lingkungan uji fungsional sintetis in-process (*.example.invalid). Belum terhubung ke target aplikasi nyata.",
+  baseUrl: "https://fixture.example.invalid",
+  originUrl: "https://fixture.example.invalid",
+  mode: "limited_functional_fixture",
+  isBuiltIn: true,
+  isRealTarget: false,
+  isDefault: true,
+  ready: true,
+  registryMatched: true,
+  checkedEntryPath: "/",
+  connectionStatus: "ready",
+  connectionMessage: "Fixture sintetis in-process siap dijalankan kapan saja.",
+  lastCheckedTitle: "Beranda Fixture Proyek",
+  lastCheckedAt: null,
+  createdAt: null,
+  updatedAt: null,
+};
 
 export const REGISTERED_TEST_ENVIRONMENTS: readonly RegisteredTestEnvironment[] = [
-  {
-    environmentId: "synthetic_fixture",
-    label: "Fixture Sintetis (Proyek)",
-    description: "Lingkungan uji fungsional sintetis in-process (*.example.invalid). Belum terhubung ke target aplikasi nyata.",
-    mode: "limited_functional_fixture",
-    isRealTarget: false,
-    ready: true,
-  },
+  BUILT_IN_SYNTHETIC_ENVIRONMENT,
 ];
 
 type ParsedGridRow = {
@@ -139,7 +163,15 @@ export function validateAndPreviewCsv(
   csvText: string,
   fileName: string,
   sourceKind: TestingSourceKind,
+  options?: {
+    environment?: RegisteredTestEnvironment;
+    environments?: readonly RegisteredTestEnvironment[];
+  },
 ): TestingCsvPreviewResponse {
+  const targetEnv = options?.environment ?? BUILT_IN_SYNTHETIC_ENVIRONMENT;
+  const allEnvs = options?.environments ?? REGISTERED_TEST_ENVIRONMENTS;
+  const isStaging = targetEnv.kind === "registered_staging";
+
   const bytes = Buffer.from(csvText, "utf8");
   const fileSha256 = createHash("sha256").update(bytes).digest("hex");
   const errors: CsvValidationError[] = [];
@@ -251,13 +283,17 @@ export function validateAndPreviewCsv(
       const rawExpected = (expectedIdx >= 0 ? row.cells[expectedIdx] : "")?.trim() || "";
       const rawModule = (moduleIdx >= 0 ? row.cells[moduleIdx] : "")?.trim() || "";
       const rawPriority = (priorityIdx >= 0 ? row.cells[priorityIdx] : "")?.trim() || "";
-      const translation = translateCsvCaseToFixturePlan({
+
+      const rowInput = {
         caseKey,
         module: rawModule,
         title: rawTitle,
         steps: rawSteps,
         expected: rawExpected,
-      });
+      };
+      const translation = isStaging
+        ? translateCsvCaseForStaging(rowInput, targetEnv.originUrl)
+        : translateCsvCaseToFixturePlan(rowInput);
 
       cases.push({
         rowIndex: i,
@@ -273,6 +309,7 @@ export function validateAndPreviewCsv(
         actionSummary: translation.actionSummary,
         blockReason: translation.blockReason,
         actionPlan: translation.actionPlan,
+        stagingPlan: translation.stagingPlan ?? null,
       });
     }
   }
@@ -284,6 +321,11 @@ export function validateAndPreviewCsv(
   return {
     valid: errors.length === 0 && cases.length > 0,
     hasRunnableCases: mappedCount > 0,
+    environmentId: targetEnv.environmentId,
+    environmentKind: targetEnv.kind,
+    environmentName: targetEnv.name,
+    registryMatched: targetEnv.registryMatched,
+    connectionStatus: targetEnv.connectionStatus,
     sourceKind,
     fileName,
     sizeBytes: bytes.length,
@@ -295,8 +337,8 @@ export function validateAndPreviewCsv(
     blockedCount,
     errors,
     cases,
-    scenarios: listApprovedScenarios(),
-    environments: [...REGISTERED_TEST_ENVIRONMENTS],
+    scenarios: isStaging ? listApprovedStagingScenarios() : listApprovedScenarios(),
+    environments: [...allEnvs],
   };
 }
 
@@ -384,14 +426,13 @@ export function buildResultExportCsv(sourceCsv: string, results: ExportableCaseR
   return outLines.join("\r\n") + "\r\n";
 }
 
-// Defensive normalization for future trusted Automation QA structured results:
-// - Runner/environment errors or unapproved scenarioIds are forced to 'blocked' (never false 'failed').
-// - Only confirmed 'failed' assertions carrying non-empty evidenceSummary are eligible for Bug Report drafts.
 export function normalizeAutomationQaResults(payload: AutomationQaStructuredResult) {
   return payload.results.map(item => {
     const isStructured = item.scenarioId === STRUCTURED_SCENARIO_ID;
     const approved = item.scenarioId
-      ? (isStructured ? { scenarioId: STRUCTURED_SCENARIO_ID } : getApprovedScenario(item.scenarioId))
+      ? (isStructured
+          ? { scenarioId: STRUCTURED_SCENARIO_ID }
+          : (getApprovedScenario(item.scenarioId) ?? getApprovedStagingScenario(item.scenarioId)))
       : null;
     if (item.runnerError && item.runnerError.trim().length > 0) {
       return {

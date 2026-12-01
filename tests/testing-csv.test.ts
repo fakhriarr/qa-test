@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   automationQaStructuredResultSchema,
+  createTestingEnvironmentSchema,
   createTestingRunFromJobVersionSchema,
+  type RegisteredTestEnvironment,
 } from "../src/contracts/testing";
 import {
   buildResultExportCsv,
@@ -12,7 +14,14 @@ import {
   validateAndPreviewCsv,
 } from "../src/server/testing-csv";
 import {
+  executeRegisteredStagingCases,
+  performStagingConnectionCheck,
+  readStagingRegistryConfig,
+  type StagingPageFetcher,
+} from "../src/server/testing-staging";
+import {
   executeStructuredFixturePlan,
+  translateCsvCaseForStaging,
   translateCsvCaseToFixturePlan,
 } from "../src/server/testing-translator";
 
@@ -349,4 +358,270 @@ test("migration 010 enforces server-side structured fixture execution without cl
   assert.match(sql, /REVOKE ALL ON FUNCTION public\.qa_execute_structured_fixture_plan\(jsonb, boolean, text, text\)/);
   assert.equal(/GRANT\s+EXECUTE\s+ON\s+FUNCTION[^;]*qa_execute_structured_fixture_plan/i.test(sql), false);
   assert.match(sql, /'fixture_structured_steps'/);
+});
+
+test("createTestingEnvironmentSchema normalizes public HTTPS base URLs and rejects unsafe or local targets", () => {
+  const valid = createTestingEnvironmentSchema.safeParse({
+    name: "  Unity Staging  ",
+    baseUrl: "https://staging.unity-portal.net/app/",
+  });
+  assert.equal(valid.success, true);
+  if (valid.success) {
+    assert.equal(valid.data.name, "Unity Staging");
+    assert.equal(valid.data.baseUrl, "https://staging.unity-portal.net/app");
+    assert.equal(valid.data.setDefault, true);
+  }
+
+  for (const unsafeUrl of [
+    "http://staging.unity-portal.net",
+    "https://127.0.0.1",
+    "https://192.168.1.50/app",
+    "https://staging.localhost",
+    "https://unity.internal",
+    "https://fixture.example.invalid",
+    "https://staging.unity-portal.net:8443",
+    "https://user:secret@staging.unity-portal.net",
+    "https://staging.unity-portal.net?token=abc",
+    "https://staging.unity-portal.net#frag",
+    "https://staging.unity-portal.net/../admin",
+  ]) {
+    assert.equal(
+      createTestingEnvironmentSchema.safeParse({ name: "Bad", baseUrl: unsafeUrl }).success,
+      false,
+      `must reject ${unsafeUrl}`,
+    );
+  }
+});
+
+test("server staging registry governs connection check entry point, blocks unregistered origins without network, and rejects redirects", async () => {
+  const calls: Array<{ origin: string; path: string }> = [];
+  const mockFetcher: StagingPageFetcher = async (origin, path) => {
+    calls.push({ origin, path });
+    if (path === "/portal") {
+      return {
+        ok: true,
+        statusCode: 200,
+        html: "<!doctype html><html><head><title>Unity Staging Portal</title></head><body><h1>Welcome Unity QA</h1></body></html>",
+        durationMs: 14,
+      };
+    }
+    return {
+      ok: false,
+      reason: "redirect_blocked",
+      statusCode: 302,
+      message: "Target mengembalikan redirect HTTP 302; redirect diblokir sesuai kebijakan keamanan.",
+      durationMs: 8,
+    };
+  };
+
+  // 1. Unconfigured registry -> unregistered_target, 0 network calls.
+  const emptyRegistry = readStagingRegistryConfig({});
+  assert.equal(emptyRegistry.enabled, false);
+  const unregCheck = await performStagingConnectionCheck({
+    environmentId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+    originUrl: "https://staging.unity-portal.net",
+    registry: emptyRegistry,
+    fetcher: mockFetcher,
+  });
+  assert.equal(unregCheck.status, "unregistered_target");
+  assert.equal(unregCheck.reachable, false);
+  assert.equal(unregCheck.registryMatched, false);
+  assert.equal(calls.length, 0);
+
+  // 2. Configured registry with fixed entryPath="/portal" and marker="Unity".
+  const configuredRegistry = readStagingRegistryConfig({
+    QA_STAGING_TARGET_ORIGIN: "https://staging.unity-portal.net",
+    QA_STAGING_ENTRY_PATH: "/portal",
+    QA_STAGING_ENTRY_MARKER: "Unity",
+  });
+  assert.equal(configuredRegistry.enabled, true);
+
+  // Different saved origin -> blocked without calling fetcher!
+  const mismatchCheck = await performStagingConnectionCheck({
+    environmentId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
+    originUrl: "https://other.unity-portal.net",
+    registry: configuredRegistry,
+    fetcher: mockFetcher,
+  });
+  assert.equal(mismatchCheck.status, "unregistered_target");
+  assert.equal(calls.length, 0);
+
+  // Matched origin -> calls ONLY server-configured ("https://staging.unity-portal.net", "/portal")
+  const readyCheck = await performStagingConnectionCheck({
+    environmentId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+    originUrl: "https://staging.unity-portal.net",
+    registry: configuredRegistry,
+    fetcher: mockFetcher,
+  });
+  assert.equal(readyCheck.status, "ready");
+  assert.equal(readyCheck.reachable, true);
+  assert.equal(readyCheck.registryMatched, true);
+  assert.equal(readyCheck.checkedPath, "/portal");
+  assert.equal(readyCheck.pageTitle, "Unity Staging Portal");
+  assert.equal(readyCheck.markerMatched, true);
+  assert.deepEqual(calls, [{ origin: "https://staging.unity-portal.net", path: "/portal" }]);
+
+  // Redirect on entry path -> connection_blocked
+  const redirectRegistry = readStagingRegistryConfig({
+    QA_STAGING_TARGET_ORIGIN: "https://staging.unity-portal.net",
+    QA_STAGING_ENTRY_PATH: "/redirect-me",
+  });
+  const redirectCheck = await performStagingConnectionCheck({
+    environmentId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+    originUrl: "https://staging.unity-portal.net",
+    registry: redirectRegistry,
+    fetcher: mockFetcher,
+  });
+  assert.equal(redirectCheck.status, "connection_blocked");
+  assert.equal(redirectCheck.reachable, false);
+  assert.equal(redirectCheck.httpStatus, 302);
+});
+
+test("staging translator and runner execute fixed read-only checks, deduplicate route GETs, and mark connection faults as blocked", async () => {
+  const stagingEnv: RegisteredTestEnvironment = {
+    environmentId: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001",
+    kind: "registered_staging",
+    name: "Unity Staging",
+    label: "Unity Staging",
+    description: "Unity Staging read-only",
+    baseUrl: "https://staging.unity-portal.net/ignored-ui-subpath",
+    originUrl: "https://staging.unity-portal.net",
+    mode: "registered_staging_readonly",
+    isBuiltIn: false,
+    isRealTarget: true,
+    isDefault: true,
+    ready: true,
+    registryMatched: true,
+    checkedEntryPath: "/",
+    connectionStatus: "ready",
+    connectionMessage: "Ready",
+    lastCheckedTitle: "Unity Staging Home",
+    lastCheckedAt: "2026-11-30T10:00:00.000Z",
+    createdAt: "2026-11-30T10:00:00.000Z",
+    updatedAt: "2026-11-30T10:00:00.000Z",
+  };
+
+  // Foreign origin, interactive WebGL/login, security probing, and unmapped path are all blocked in preview.
+  assert.equal(translateCsvCaseForStaging({
+    caseKey: "U-SEC",
+    module: "Auth",
+    title: "SQL injection test",
+    steps: "Kirim SQL injection",
+    expected: "Ditolak",
+  }, stagingEnv.originUrl).translationStatus, "blocked");
+
+  assert.equal(translateCsvCaseForStaging({
+    caseKey: "U-FOREIGN",
+    module: "External",
+    title: "Buka domain pihak ketiga",
+    steps: "Buka https://evil.other-domain.org/pricing",
+    expected: 'Menampilkan judul "Pricing"',
+  }, stagingEnv.originUrl).translationStatus, "blocked");
+
+  assert.equal(translateCsvCaseForStaging({
+    caseKey: "U-PATH",
+    module: "Admin",
+    title: "Buka rute admin tak terdaftar",
+    steps: "Buka /secret-admin-panel",
+    expected: 'Menampilkan judul "Admin"',
+  }, stagingEnv.originUrl).translationStatus, "blocked");
+
+  const stagingCsv = [
+    "Case ID,Module,Title,Steps,Expected Result",
+    'STG-HOME-01,Home,"Halaman utama terbuka","Buka halaman utama","Halaman utama terbuka"',
+    'STG-PRICE-01,Pricing,"Judul halaman pricing","Buka halaman /pricing","Menampilkan judul ""Unity Plans & Pricing"""',
+    'STG-PRICE-02,Pricing,"Copy paket Enterprise Plus (mismatch)","Buka halaman /pricing","Menampilkan teks ""Enterprise Plus Unlimited"""',
+    'STG-CART-TIMEOUT,Cart,"Halaman keranjang saat timeout","Buka halaman /cart","Menampilkan teks ""Your Cart"""',
+    'STG-WEBGL-01,Editor,"Klik tombol WebGL 3D","Klik tombol Play pada WebGL 3D canvas","Scene tampil"',
+  ].join("\n") + "\n";
+
+  const preview = validateAndPreviewCsv(stagingCsv, "unity-staging.csv", "uploaded_csv", {
+    environment: stagingEnv,
+    environments: [stagingEnv],
+  });
+  assert.equal(preview.valid, true);
+  assert.equal(preview.environmentKind, "registered_staging");
+  assert.equal(preview.mappedCount, 4);
+  assert.equal(preview.translatedCount, 4);
+  assert.equal(preview.blockedCount, 1);
+  assert.equal(preview.cases[4].translationStatus, "blocked");
+
+  const fetchCalls: string[] = [];
+  const mockFetcher: StagingPageFetcher = async (origin, path) => {
+    // Verify UI subpath ("/ignored-ui-subpath") is NEVER used; only server registry origin + fixed route!
+    assert.equal(origin, "https://staging.unity-portal.net");
+    fetchCalls.push(path);
+    if (path === "/") {
+      return {
+        ok: true,
+        statusCode: 200,
+        html: "<html><head><title>Unity Staging Home</title></head><body><h1>Build Together</h1></body></html>",
+        durationMs: 10,
+      };
+    }
+    if (path === "/pricing") {
+      return {
+        ok: true,
+        statusCode: 200,
+        html: "<html><head><title>Unity Plans &amp; Pricing</title></head><body><h1>Choose Plan</h1><p>Unity Pro and Personal</p></body></html>",
+        durationMs: 12,
+      };
+    }
+    return {
+      ok: false,
+      reason: "timeout_or_network",
+      statusCode: null,
+      message: "Target staging tidak dapat dijangkau dalam batas waktu 4 detik.",
+      durationMs: 4000,
+    };
+  };
+
+  const registry = readStagingRegistryConfig({
+    QA_STAGING_TARGET_ORIGIN: "https://staging.unity-portal.net",
+  });
+  const executed = await executeRegisteredStagingCases({
+    originUrl: stagingEnv.originUrl,
+    registry,
+    fetcher: mockFetcher,
+    cases: preview.cases.map(c => ({
+      caseKey: c.caseKey,
+      scenarioId: c.suggestedScenarioId,
+      skipRequested: false,
+      referenceExpected: c.expected,
+      stagingPlan: c.stagingPlan ?? null,
+      translationReason: c.blockReason,
+    })),
+  });
+
+  // /pricing was used by 2 cases, but fetched only ONCE!
+  assert.deepEqual(fetchCalls, ["/", "/pricing", "/cart"]);
+
+  assert.equal(executed[0].status, "passed");
+  assert.equal(executed[1].status, "passed");
+
+  // Assertion mismatch on HTTP 200 -> failed WITH evidence (eligible for Bug Report draft)
+  assert.equal(executed[2].status, "failed");
+  assert.ok(executed[2].evidenceSummary.length > 0);
+
+  // Network timeout on /cart -> blocked WITHOUT evidence (never creates false Bug Report draft!)
+  assert.equal(executed[3].status, "blocked");
+  assert.equal(executed[3].evidenceSummary, "");
+  assert.match(executed[3].blockReason, /Gangguan koneksi/i);
+
+  // Unsupported WebGL case -> blocked
+  assert.equal(executed[4].status, "blocked");
+  assert.equal(executed[4].evidenceSummary, "");
+});
+
+test("migration 011 enforces owner-scoped environments, closed staging lease table, and zero service_role references", () => {
+  const sql = readFileSync(new URL("../supabase/migrations/011_qa_testing_environments_staging.sql", import.meta.url), "utf8");
+  assert.equal(/service_role/i.test(sql), false, "must not reference service_role");
+  assert.match(sql, /ALTER TABLE public\.qa_test_environments ENABLE ROW LEVEL SECURITY;/);
+  assert.match(sql, /GRANT SELECT ON public\.qa_test_environments TO authenticated;/);
+  assert.equal(/GRANT\s+(?:INSERT|UPDATE|DELETE)\s+ON\s+public\.qa_test_environments/i.test(sql), false);
+  assert.match(sql, /ALTER TABLE public\.qa_staging_run_leases ENABLE ROW LEVEL SECURITY;/);
+  assert.match(sql, /REVOKE ALL ON public\.qa_staging_run_leases FROM PUBLIC, anon, authenticated;/);
+  assert.equal(/GRANT\s+(?:SELECT|INSERT|UPDATE|DELETE|ALL)\s+ON\s+public\.qa_staging_run_leases/i.test(sql), false);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.qa_claim_staging_testing_run\(/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.qa_complete_staging_testing_run\(/);
 });

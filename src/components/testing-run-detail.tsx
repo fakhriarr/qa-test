@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TestRunCaseStatus, TestRunStatus } from "@/contracts/test-runs";
-import type { StructuredFixturePlan, TestingRun } from "@/contracts/testing";
+import type { StagingReadonlyPlan, StructuredFixturePlan, TestingRun } from "@/contracts/testing";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import type { SessionContext } from "@/components/session-gate";
 import { StatusChip, formatDateTime, shortId, type Tone } from "@/components/ui";
@@ -49,7 +49,18 @@ function formatDuration(durationMs: number | null | undefined): string {
   return `${(durationMs / 1000).toFixed(2)} dtk`;
 }
 
-function summarizeActionPlan(plan: StructuredFixturePlan | null | undefined): string | null {
+function summarizeActionPlan(
+  plan: StructuredFixturePlan | null | undefined,
+  stagingPlan?: StagingReadonlyPlan | null,
+): string | null {
+  if (stagingPlan) {
+    const check = stagingPlan.assertion === "entry_load"
+      ? "cek halaman awal"
+      : stagingPlan.assertion === "page_title"
+        ? `cek judul "${stagingPlan.expectedText}"`
+        : `cek teks "${stagingPlan.expectedText}"`;
+    return `rute /${stagingPlan.routeKey} → ${check}`;
+  }
   if (!plan || !Array.isArray(plan.steps) || plan.steps.length === 0) return null;
   return plan.steps.map(step => {
     if (step.action === "navigate_fixture_page") return `buka /${step.pageId}`;
@@ -159,6 +170,8 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
   const cases = run.cases ?? [];
   const bugDrafts = run.bugDrafts ?? [];
   const visibleCases = caseFilter === "all" ? cases : cases.filter(item => item.status === caseFilter);
+  const isFixtureRun = run.environment === "synthetic_fixture";
+  const envLabel = run.environmentName || (isFixtureRun ? "Fixture sintetis" : "Staging HTTPS terdaftar");
 
   return (
     <main className="shell">
@@ -188,6 +201,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
           <h1 id="run-title" className="detail-url">{run.fileName}</h1>
           <p className="page-lede">
             {run.sourceKind === "uploaded_csv" ? "Sumber: CSV unggahan immutable (Draft)" : `Sumber: Versi Test Case v${run.versionNumber}`}
+            {run.environmentBaseUrl && <> · Target terdaftar: <span className="mono">{run.environmentBaseUrl}</span></>}
             {" · "}SHA-256 <span className="mono">{run.fileSha256.slice(0, 12)}…</span>
             {" · "}Mulai {formatDateTime(run.startedAt ?? run.createdAt)}
             {run.finishedAt && <> · Selesai {formatDateTime(run.finishedAt)}</>}
@@ -201,17 +215,28 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
           </div>
           <div className="status-line">
             <span>Lingkungan</span>
-            <span className="artifact-badge artifact-badge-draft">Fixture sintetis</span>
+            <span className={`artifact-badge ${isFixtureRun ? "artifact-badge-draft" : "artifact-badge-version"}`}>
+              {envLabel}
+            </span>
           </div>
         </div>
       </section>
 
-      <div className="banner banner-warn fixture-banner" role="note">
-        <strong>Hasil fixture sintetis — bukan hasil pengujian situs target asli.</strong>
-        <p>
-          Halaman ini dapat ditinggalkan dan dibuka kembali kapan saja. File CSV sumber tetap tersimpan utuh dan terpisah dari file hasil unduhan.
-        </p>
-      </div>
+      {isFixtureRun ? (
+        <div className="banner banner-warn fixture-banner" role="note">
+          <strong>Hasil fixture sintetis — bukan hasil pengujian situs target asli.</strong>
+          <p>
+            Halaman ini dapat ditinggalkan dan dibuka kembali kapan saja. File CSV sumber tetap tersimpan utuh dan terpisah dari file hasil unduhan.
+          </p>
+        </div>
+      ) : (
+        <div className="banner banner-info fixture-banner" role="note">
+          <strong>Hasil skenario tetap baca-saja pada environment terdaftar ({envLabel}).</strong>
+          <p>
+            Gangguan koneksi atau target yang belum terdaftar pada registry server dicatat sebagai <strong>Terblokir</strong> (terpisah dari kegagalan assertion aplikasi). File CSV sumber tetap utuh dan terpisah dari file hasil unduhan.
+          </p>
+        </div>
+      )}
 
       <section className="panel" aria-labelledby="run-results-title">
         <div className="panel-head">
@@ -295,10 +320,10 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                 </p>
 
                 <dl className="run-case-dl">
-                  {summarizeActionPlan(item.actionPlan) && (
+                  {summarizeActionPlan(item.actionPlan, item.stagingPlan) && (
                     <div>
-                      <dt>Aksi fixture</dt>
-                      <dd className="mono">{summarizeActionPlan(item.actionPlan)}</dd>
+                      <dt>Skenario tetap</dt>
+                      <dd className="mono">{summarizeActionPlan(item.actionPlan, item.stagingPlan)}</dd>
                     </div>
                   )}
                   <div>
