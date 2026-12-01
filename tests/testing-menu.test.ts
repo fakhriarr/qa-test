@@ -6,6 +6,7 @@ import {
   checkTestingEnvironmentConnection,
   createAndRunTestingSession,
   createTestingEnvironment,
+  deleteTestingEnvironment,
   downloadTestingRunSourceCsv,
   exportTestingRunCsv,
   getBugReportDraft,
@@ -16,11 +17,11 @@ import {
   listTestingRuns,
   previewTestingCsv,
   selectTestingEnvironment,
+  updateTestingEnvironment,
 } from "../src/server/testing";
 import { executeApprovedScenario } from "../src/server/test-scenarios";
-import {
-  readStagingRegistryConfig,
-  type StagingPageFetcher,
+import type {
+  StagingPageFetcher,
 } from "../src/server/testing-staging";
 import { executeStructuredFixturePlan } from "../src/server/testing-translator";
 import type {
@@ -57,6 +58,9 @@ type StoredEnvironment = {
   name: string;
   base_url: string;
   origin_url: string;
+  entry_path: string;
+  entry_marker: string;
+  routes_json: Record<string, string>;
   is_default: boolean;
   last_check_status: EnvironmentConnectionStatus;
   last_check_message: string;
@@ -172,6 +176,7 @@ type StoredBugLink = {
 
 type FakeState = {
   environments: StoredEnvironment[];
+  checkEvents: Array<{ owner_id: string; created_at: string }>;
   stagingLeases: StoredStagingLease[];
   csvSources: StoredCsvSource[];
   runs: StoredRun[];
@@ -184,6 +189,7 @@ type FakeState = {
 function makeFakeSupabase(ownerId: string, shared?: FakeState) {
   const state: FakeState = shared ?? {
     environments: [],
+    checkEvents: [],
     stagingLeases: [],
     csvSources: [],
     runs: [],
@@ -201,7 +207,7 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
     qa_jobs: new Set(["job_id", "execution_id", "owner_id", "input", "result", "last_error", "delivery_status", "execution_status", "last_sequence", "version", "active_attempt_id", "lease_expires_at", "created_at", "updated_at"]),
     qa_artifacts: new Set(["deliverable_id", "owner_id", "job_id", "execution_id", "kind", "file_name", "size_bytes", "sha256", "ready_at", "object_name", "active_version_id", "active_version_number", "document_status"]),
     qa_artifact_versions: new Set(["version_id", "deliverable_id", "owner_id", "job_id", "execution_id", "version_number", "file_name", "size_bytes", "sha256", "document_status", "revision_note", "object_name", "ready_at", "created_at"]),
-    qa_test_environments: new Set(["environment_id", "owner_id", "name", "base_url", "origin_url", "is_default", "last_check_status", "last_check_message", "last_checked_title", "last_checked_at", "idempotency_key", "request_fingerprint", "created_at", "updated_at"]),
+    qa_test_environments: new Set(["environment_id", "owner_id", "name", "base_url", "origin_url", "entry_path", "entry_marker", "routes_json", "is_default", "last_check_status", "last_check_message", "last_checked_title", "last_checked_at", "idempotency_key", "request_fingerprint", "created_at", "updated_at"]),
     qa_test_runs: new Set(["run_id", "owner_id", "source_kind", "csv_source_id", "test_environment_id", "environment_name", "environment_base_url", "job_id", "execution_id", "deliverable_id", "version_id", "version_number", "file_name", "file_sha256", "mode", "environment", "status", "note", "total_cases", "passed_cases", "failed_cases", "blocked_cases", "skipped_cases", "started_at", "finished_at", "created_at", "updated_at"]),
     qa_test_run_cases: new Set(["run_case_id", "run_id", "owner_id", "case_index", "case_key", "case_title", "reference_expected", "scenario_id", "scenario_title", "skip_requested", "status", "expected_text", "actual_text", "evidence_summary", "block_reason", "action_plan", "translation_reason", "duration_ms", "started_at", "finished_at"]),
     qa_testing_csv_sources: new Set(["source_id", "owner_id", "file_name", "size_bytes", "sha256", "row_count", "raw_csv", "document_status", "created_at"]),
@@ -421,6 +427,12 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
           name,
           base_url: baseUrl,
           origin_url: originUrl,
+          entry_path: String(args.p_entry_path ?? "/"),
+          entry_marker: String(args.p_entry_marker ?? ""),
+          routes_json: {
+            ...((args.p_routes_json as Record<string, string> | undefined) ?? {}),
+            home: String(args.p_entry_path ?? "/"),
+          },
           is_default: setDefault,
           last_check_status: "unchecked",
           last_check_message: "",
@@ -465,6 +477,74 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
         target.last_checked_at = now;
         target.updated_at = now;
         return { data: { ...target }, error: null };
+      }
+
+      if (fn === "qa_update_test_environment") {
+        const envId = String(args.p_environment_id);
+        const target = state.environments.find(e => e.owner_id === ownerId && e.environment_id === envId);
+        if (!target) {
+          return { data: null, error: { code: "PT404", message: "ENVIRONMENT_NOT_FOUND" } };
+        }
+        const name = args.p_name === null || args.p_name === undefined ? target.name : String(args.p_name).trim();
+        const baseUrl = args.p_base_url === null || args.p_base_url === undefined ? target.base_url : String(args.p_base_url);
+        const originUrl = args.p_origin_url === null || args.p_origin_url === undefined
+          ? target.origin_url
+          : String(args.p_origin_url).toLowerCase();
+        if (state.environments.some(e => e.owner_id === ownerId && e.environment_id !== envId && (e.name.toLowerCase() === name.toLowerCase() || e.base_url === baseUrl))) {
+          return { data: null, error: { code: "PT409", message: "ENVIRONMENT_CONFLICT" } };
+        }
+        const entryPath = args.p_entry_path === null || args.p_entry_path === undefined
+          ? target.entry_path
+          : String(args.p_entry_path);
+        const entryMarker = args.p_entry_marker === null || args.p_entry_marker === undefined
+          ? target.entry_marker
+          : String(args.p_entry_marker);
+        const routes = args.p_routes_json === null || args.p_routes_json === undefined
+          ? target.routes_json
+          : (args.p_routes_json as Record<string, string>);
+        Object.assign(target, {
+          name,
+          base_url: baseUrl,
+          origin_url: originUrl,
+          entry_path: entryPath,
+          entry_marker: entryMarker,
+          routes_json: { ...routes, home: entryPath },
+          last_check_status: "unchecked",
+          last_check_message: "",
+          last_checked_title: "",
+          last_checked_at: null,
+          updated_at: now,
+        });
+        return { data: { ...target }, error: null };
+      }
+
+      if (fn === "qa_delete_test_environment") {
+        const envId = String(args.p_environment_id);
+        const index = state.environments.findIndex(e => e.owner_id === ownerId && e.environment_id === envId);
+        if (index === -1) {
+          return { data: null, error: { code: "PT404", message: "ENVIRONMENT_NOT_FOUND" } };
+        }
+        const inUse = state.runs.some(r => r.owner_id === ownerId && r.test_environment_id === envId)
+          || state.bugDrafts.some(d => d.owner_id === ownerId && d.test_environment_id === envId);
+        if (inUse) {
+          return { data: null, error: { code: "PT409", message: "ENVIRONMENT_IN_USE" } };
+        }
+        state.environments.splice(index, 1);
+        return { data: { deletedEnvironmentId: envId, selectedEnvironmentId: "synthetic_fixture" }, error: null };
+      }
+
+      if (fn === "qa_reserve_environment_check") {
+        const envId = String(args.p_environment_id);
+        const env = state.environments.find(e => e.owner_id === ownerId && e.environment_id === envId);
+        if (!env) {
+          return { data: null, error: { code: "PT404", message: "ENVIRONMENT_NOT_FOUND" } };
+        }
+        const count = state.checkEvents.filter(e => e.owner_id === ownerId).length;
+        if (count >= 10) {
+          return { data: null, error: { code: "PT429", message: "RATE_LIMITED" } };
+        }
+        state.checkEvents.push({ owner_id: ownerId, created_at: now });
+        return { data: count + 1, error: null };
       }
 
       if (fn === "qa_create_uploaded_test_run") {
@@ -1210,14 +1290,17 @@ test("Testing menu registered staging E2E: owner-scoped saved environment, saved
   };
 
   // 1. Owner A adds "Unity Staging" environment (idempotent + becomes saved default selection).
+  //    Entry path and expected marker are now stored per environment; no Vercel env var is needed.
   const createEnvKey = "44444444-4444-4444-8444-444444444401";
-  const unconfiguredRuntime = { registry: readStagingRegistryConfig({}), fetcher: mockFetcher };
+  const unconfiguredRuntime = { fetcher: mockFetcher };
   const createReq = new Request("https://app.example.invalid/api/v1/testing/environments", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       name: "Unity Staging",
       baseUrl: "https://staging.unity-portal.net/custom-subpath/",
+      entryPath: "/portal",
+      entryMarker: "Unity",
     }),
   });
   const createdEnv = await createTestingEnvironment(createReq, ownerA.client, createEnvKey, unconfiguredRuntime);
@@ -1226,7 +1309,9 @@ test("Testing menu registered staging E2E: owner-scoped saved environment, saved
   assert.equal(createdEnv.payload.environment.name, "Unity Staging");
   assert.equal(createdEnv.payload.environment.baseUrl, "https://staging.unity-portal.net/custom-subpath");
   assert.equal(createdEnv.payload.environment.originUrl, "https://staging.unity-portal.net");
-  assert.equal(createdEnv.payload.environment.registryMatched, false);
+  assert.equal(createdEnv.payload.environment.entryPath, "/portal");
+  assert.equal(createdEnv.payload.environment.entryMarker, "Unity");
+  assert.equal(createdEnv.payload.environment.registryMatched, true);
   assert.equal(createdEnv.payload.selectedEnvironmentId, createdEnv.payload.environment.environmentId);
 
   const envId = createdEnv.payload.environment.environmentId;
@@ -1238,6 +1323,8 @@ test("Testing menu registered staging E2E: owner-scoped saved environment, saved
     body: JSON.stringify({
       name: "Unity Staging",
       baseUrl: "https://staging.unity-portal.net/custom-subpath/",
+      entryPath: "/portal",
+      entryMarker: "Unity",
     }),
   });
   const replayedEnv = await createTestingEnvironment(replayCreateReq, ownerA.client, createEnvKey, unconfiguredRuntime);
@@ -1253,33 +1340,61 @@ test("Testing menu registered staging E2E: owner-scoped saved environment, saved
     () => checkTestingEnvironmentConnection(ownerB.client, envId, unconfiguredRuntime),
     (err: unknown) => err instanceof Fault && err.status === 404 && err.code === "ENVIRONMENT_NOT_FOUND",
   );
+  await assert.rejects(
+    () => updateTestingEnvironment(new Request(`https://app.example.invalid/api/v1/testing/environments/${envId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ entryPath: "/hijack" }),
+    }), ownerB.client, envId, unconfiguredRuntime),
+    (err: unknown) => err instanceof Fault && err.status === 404 && err.code === "ENVIRONMENT_NOT_FOUND",
+  );
+  await assert.rejects(
+    () => deleteTestingEnvironment(ownerB.client, envId, unconfiguredRuntime),
+    (err: unknown) => err instanceof Fault && err.status === 404 && err.code === "ENVIRONMENT_NOT_FOUND",
+  );
 
-  // 3. Before QA_STAGING_TARGET_ORIGIN is configured, connection check reports unregistered_target with 0 network calls.
-  const unregCheck = await checkTestingEnvironmentConnection(ownerA.client, envId, unconfiguredRuntime);
-  assert.equal(unregCheck.check.status, "unregistered_target");
-  assert.equal(unregCheck.check.reachable, false);
-  assert.equal(fetchCalls.length, 0);
-
-  // 4. Operator configures QA_STAGING_TARGET_ORIGIN + QA_STAGING_ENTRY_PATH="/portal" + QA_STAGING_ENTRY_MARKER="Unity".
-  const activeRuntime = {
-    runnerSecret: "mock-only-staging-runner-credential",
-    registry: readStagingRegistryConfig({
-      QA_STAGING_TARGET_ORIGIN: "https://staging.unity-portal.net",
-      QA_STAGING_ENTRY_PATH: "/portal",
-      QA_STAGING_ENTRY_MARKER: "Unity",
-    }),
-    fetcher: mockFetcher,
-  };
-
-  const readyCheck = await checkTestingEnvironmentConnection(ownerA.client, envId, activeRuntime);
+  // 3. Without any deployment registry env var, the saved environment is checked directly
+  //    using its stored origin and entry path.
+  const readyCheck = await checkTestingEnvironmentConnection(ownerA.client, envId, unconfiguredRuntime);
   assert.equal(readyCheck.check.status, "ready");
   assert.equal(readyCheck.check.reachable, true);
+  assert.equal(readyCheck.check.registryMatched, true);
   assert.equal(readyCheck.check.checkedPath, "/portal");
   assert.equal(readyCheck.check.pageTitle, "Unity Staging Portal");
   assert.equal(readyCheck.environment.ready, true);
-  // Proof UI subpath "/custom-subpath" was NOT used: server registry entry "/portal" was fetched!
+  // Proof the UI subpath "/custom-subpath" was NOT used: only the stored entry path was fetched.
   assert.deepEqual(fetchCalls, [{ origin: "https://staging.unity-portal.net", path: "/portal" }]);
   fetchCalls.length = 0;
+
+  // 3b. PATCH changes path and expected text from the dashboard; the check resets and uses the new path.
+  const patchReq = new Request(`https://app.example.invalid/api/v1/testing/environments/${envId}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ entryPath: "/", entryMarker: "Unity QA Entry" }),
+  });
+  const patched = await updateTestingEnvironment(patchReq, ownerA.client, envId, unconfiguredRuntime);
+  assert.equal(patched.environment.entryPath, "/");
+  assert.equal(patched.environment.entryMarker, "Unity QA Entry");
+  assert.equal(patched.environment.connectionStatus, "unchecked");
+  const homeCheck = await checkTestingEnvironmentConnection(ownerA.client, envId, unconfiguredRuntime);
+  assert.equal(homeCheck.check.status, "ready");
+  assert.equal(homeCheck.check.checkedPath, "/");
+  assert.equal(homeCheck.check.markerExpected, "Unity QA Entry");
+  assert.deepEqual(fetchCalls, [{ origin: "https://staging.unity-portal.net", path: "/" }]);
+  fetchCalls.length = 0;
+
+  // Restore the entry path used by the run scenarios below.
+  const patchBackReq = new Request(`https://app.example.invalid/api/v1/testing/environments/${envId}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ entryPath: "/portal", entryMarker: "Unity" }),
+  });
+  await updateTestingEnvironment(patchBackReq, ownerA.client, envId, unconfiguredRuntime);
+
+  const activeRuntime = {
+    runnerSecret: "mock-only-staging-runner-credential",
+    fetcher: mockFetcher,
+  };
 
   // 5. Preview CSV against Unity Staging maps 4 read-only checks and blocks 1 interactive WebGL case.
   const stgPreviewReq = buildMultipartRequest(
@@ -1405,4 +1520,58 @@ test("Testing menu registered staging E2E: owner-scoped saved environment, saved
   });
   const switched = await selectTestingEnvironment(selectReq, ownerA.client, activeRuntime);
   assert.equal(switched.selectedEnvironmentId, "synthetic_fixture");
+
+  // 11. Delete is owner-only and refuses environments already referenced by runs/bug drafts.
+  await assert.rejects(
+    () => deleteTestingEnvironment(ownerA.client, envId, activeRuntime),
+    (err: unknown) => err instanceof Fault && err.status === 409 && err.code === "ENVIRONMENT_IN_USE",
+  );
+
+  const tempKey = "44444444-4444-4444-8444-444444444404";
+  const tempReq = new Request("https://app.example.invalid/api/v1/testing/environments", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Temp Staging",
+      baseUrl: "https://temp.unity-portal.net",
+      entryPath: "/temp",
+    }),
+  });
+  const tempEnv = await createTestingEnvironment(tempReq, ownerA.client, tempKey, activeRuntime);
+  const removed = await deleteTestingEnvironment(ownerA.client, tempEnv.payload.environment.environmentId, activeRuntime);
+  assert.equal(removed.deletedEnvironmentId, tempEnv.payload.environment.environmentId);
+  assert.equal(removed.selectedEnvironmentId, "synthetic_fixture");
+  assert.equal((await listTestingEnvironments(ownerA.client, activeRuntime)).environments.length, 2);
+});
+
+test("Testing menu connection check is rate limited per owner after 10 checks per minute", async () => {
+  const owner = makeFakeSupabase("owner-rate");
+  const runtime = {
+    fetcher: (async () => ({
+      ok: true,
+      statusCode: 200,
+      html: "<html><head><title>Rate Limited Target</title></head><body>ok</body></html>",
+      durationMs: 3,
+    })) as StagingPageFetcher,
+  };
+  const createReq = new Request("https://app.example.invalid/api/v1/testing/environments", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Rate Target",
+      baseUrl: "https://rate.unity-portal.net",
+      entryPath: "/ok",
+    }),
+  });
+  const created = await createTestingEnvironment(createReq, owner.client, "44444444-4444-4444-8444-444444444501", runtime);
+  const envId = created.payload.environment.environmentId;
+
+  for (let i = 0; i < 10; i++) {
+    const check = await checkTestingEnvironmentConnection(owner.client, envId, runtime);
+    assert.equal(check.check.status, "ready", `check ${i + 1} should be allowed`);
+  }
+  await assert.rejects(
+    () => checkTestingEnvironmentConnection(owner.client, envId, runtime),
+    (err: unknown) => err instanceof Fault && err.status === 429 && err.code === "RATE_LIMITED",
+  );
 });

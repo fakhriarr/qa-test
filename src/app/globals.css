@@ -533,6 +533,30 @@ p.sub-note{margin:6px 0 0;font-size:.8rem;line-height:1.55}
 .env-connection-marker{margin:4px 0 0;color:var(--ink);font-size:.76rem}
 .env-connection-detail{margin:4px 0 0;color:var(--muted);font-size:.75rem;line-height:1.45}
 .env-inline-banner{margin:0}
+.env-check-rows{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px 16px;
+  margin:10px 0 0;padding:10px 0 0;border-top:1px dashed var(--line);
+}
+.env-check-rows>div{min-width:0}
+.env-check-rows>div:last-child{grid-column:1 / -1}
+.env-check-rows dt{margin:0 0 2px;color:var(--muted);font-size:.65rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
+.env-check-rows dd{margin:0;color:var(--ink);font-size:.78rem;line-height:1.45;overflow-wrap:anywhere}
+.env-check-guidance{
+  margin:9px 0 0;padding:8px 10px;border:1px solid #e6d3a6;border-radius:8px;
+  background:var(--amber-soft);color:var(--amber);font-size:.75rem;line-height:1.5;
+}
+.env-item-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.env-item-actions .button{min-height:36px;padding:7px 12px;font-size:.76rem}
+.button-danger{border-color:#e3b7a8;background:#fff;color:var(--red)}
+.button-danger:not(:disabled):hover{background:var(--red-soft);border-color:#d19a86}
+.env-delete-confirm{
+  margin-top:10px;padding:11px 13px;border:1px solid #e7c3b4;border-radius:10px;
+  background:#fff8f5;display:flex;flex-direction:column;gap:8px;
+}
+.env-delete-confirm p{margin:0;color:var(--ink-soft);font-size:.77rem;line-height:1.5}
+.env-delete-confirm .button.button-danger{border-color:var(--red);background:var(--red);color:#fff}
+.env-delete-confirm .button.button-danger:not(:disabled):hover{background:#832f1e;border-color:#832f1e}
+.env-edit-panel{margin-top:10px;background:var(--paper-2)}
 .env-add-panel{
   padding:14px 16px;border:1px solid var(--line-strong);border-radius:12px;background:#fff;
   display:flex;flex-direction:column;gap:10px;
@@ -612,6 +636,7 @@ p.sub-note{margin:6px 0 0;font-size:.8rem;line-height:1.55}
   .run-case-dl>div{grid-template-columns:1fr;gap:3px}
   .source-tabs{grid-template-columns:1fr}
   .env-selector-row .button,.env-add-actions .button{width:100%}
+  .env-item-actions .button{flex:1 1 auto}
   .topbar-nav{order:3;width:100%}
   .wizard-foot{flex-direction:column;align-items:stretch}
   .foot-right{justify-content:stretch}

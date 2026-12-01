@@ -6,7 +6,7 @@ const known = new Set([
   "ATTEMPT_NOT_FOUND", "EXECUTION_MISMATCH", "RECEIVER_CONFLICT", "DISPATCH_REQUIRED", "EXECUTION_NOT_FOUND",
   "DRAFT_NOT_FOUND", "DRAFT_CONFLICT", "ARTIFACT_NOT_FOUND", "ARTIFACT_CONFLICT", "ARTIFACT_VERSION_CONFLICT", "ARTIFACT_NOT_READY", "ARTIFACT_EXECUTION_INACTIVE", "ARTIFACT_STORAGE_UNAVAILABLE",
   "TEST_RUN_NOT_FOUND", "TEST_RUN_IN_PROGRESS", "TEST_RUN_NOT_RUNNING", "BUG_DRAFT_NOT_FOUND",
-  "ENVIRONMENT_NOT_FOUND", "ENVIRONMENT_CONFLICT", "ENVIRONMENT_LIMIT_REACHED", "UNAUTHORIZED_RUNNER",
+  "ENVIRONMENT_NOT_FOUND", "ENVIRONMENT_CONFLICT", "ENVIRONMENT_IN_USE", "ENVIRONMENT_LIMIT_REACHED", "UNAUTHORIZED_RUNNER",
   "EVENT_CONFLICT", "EVENT_NOT_FOUND", "TERMINAL_CONFLICT", "RECEIPT_REQUIRED",
 ]);
 export function databaseFault(error: { code?: string; message?: string }): Fault {
@@ -25,6 +25,7 @@ export function databaseFault(error: { code?: string; message?: string }): Fault
     BUG_DRAFT_NOT_FOUND: "Draf Bug Report tidak ditemukan.",
     ENVIRONMENT_NOT_FOUND: "Environment pengujian tidak ditemukan.",
     ENVIRONMENT_CONFLICT: "Nama atau URL dasar environment sudah terdaftar pada akunmu.",
+    ENVIRONMENT_IN_USE: "Environment sudah dipakai oleh sesi pengujian atau draf bug sehingga tidak dapat dihapus. Nonaktifkan saja dengan tidak memilihnya.",
     ENVIRONMENT_LIMIT_REACHED: "Jumlah environment tersimpan sudah mencapai batas maksimal (20).",
     UNAUTHORIZED_RUNNER: "Bukti eksekusi runner staging tidak valid atau sudah kedaluwarsa.",
   };

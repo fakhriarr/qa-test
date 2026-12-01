@@ -11,6 +11,7 @@ import {
   type CaseTranslationStatus,
   type CheckTestingEnvironmentResponse,
   type CsvValidationError,
+  type DeleteTestingEnvironmentResponse,
   type ExistingTestCaseVersionOption,
   type RegisteredTestEnvironment,
   type TestingCatalogResponse,
@@ -20,10 +21,20 @@ import {
   type TestingPreviewCase,
   type TestingRun,
   type TestingSourceKind,
+  type UpdateTestingEnvironmentResponse,
 } from "@/contracts/testing";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import type { SessionContext } from "@/components/session-gate";
-import TestingEnvironmentsCard, { type CreateEnvironmentFormValues } from "@/components/testing-environments-card";
+import TestingEnvironmentsCard from "@/components/testing-environments-card";
+import {
+  checkEnvironmentRequest,
+  createEnvironmentRequest,
+  deleteEnvironmentRequest,
+  parseCreateEnvironmentForm,
+  parseUpdateEnvironmentForm,
+  updateEnvironmentRequest,
+  type EnvironmentFormValues,
+} from "@/components/testing-environment-form";
 import { StatusChip, formatBytes, formatDateTime, shortId, type Tone } from "@/components/ui";
 
 const runStatusLabel: Record<TestRunStatus, string> = {
@@ -118,11 +129,15 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   const [showCasesPreview, setShowCasesPreview] = useState(false);
 
   const [creatingEnv, setCreatingEnv] = useState(false);
+  const [updatingEnv, setUpdatingEnv] = useState(false);
+  const [deletingEnv, setDeletingEnv] = useState(false);
   const [selectingEnv, setSelectingEnv] = useState(false);
   const [checkingEnv, setCheckingEnv] = useState(false);
   const [createEnvError, setCreateEnvError] = useState("");
+  const [updateEnvError, setUpdateEnvError] = useState("");
+  const [deleteEnvError, setDeleteEnvError] = useState("");
   const [checkEnvError, setCheckEnvError] = useState("");
-  const [latestCheck, setLatestCheck] = useState<TestingEnvironmentConnectionCheck | null>(null);
+  const [checksByEnvironment, setChecksByEnvironment] = useState<Record<string, TestingEnvironmentConnectionCheck>>({});
 
   const [preview, setPreview] = useState<TestingCsvPreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -314,29 +329,31 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     }
   }
 
-  async function handleCreateEnvironment(values: CreateEnvironmentFormValues): Promise<boolean> {
+  async function handleCreateEnvironment(values: EnvironmentFormValues): Promise<boolean> {
     if (creatingEnv) return false;
-    const signature = `${values.name}::${values.baseUrl}`;
+    const parsed = parseCreateEnvironmentForm(values);
+    if (!parsed.ok) {
+      setCreateEnvError(parsed.message);
+      return false;
+    }
+    const signature = JSON.stringify(parsed.data);
     const key = envCreateKeyRef.current?.signature === signature
       ? envCreateKeyRef.current.key
       : makeUuid();
     envCreateKeyRef.current = { signature, key };
+    const request = createEnvironmentRequest(parsed.data, key);
 
     setCreatingEnv(true);
     setCreateEnvError("");
     setCheckEnvError("");
     try {
-      const res = await apiRequest<CreateEnvironmentResponse>("/testing/environments", {
-        method: "POST",
+      const res = await apiRequest<CreateEnvironmentResponse>(request.path, {
+        method: request.method,
         headers: {
           "Content-Type": "application/json",
-          "Idempotency-Key": key,
+          "Idempotency-Key": request.idempotencyKey ?? key,
         },
-        body: JSON.stringify({
-          name: values.name,
-          baseUrl: values.baseUrl,
-          setDefault: true,
-        }),
+        body: JSON.stringify(request.json),
         signal,
       });
       envCreateKeyRef.current = null;
@@ -356,19 +373,88 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     }
   }
 
+  async function handleUpdateEnvironment(environmentId: string, values: EnvironmentFormValues): Promise<boolean> {
+    if (updatingEnv) return false;
+    const current = environments.find(env => env.environmentId === environmentId);
+    if (!current || current.isBuiltIn) {
+      setUpdateEnvError("Environment tidak ditemukan pada daftar terbaru. Muat ulang lalu coba lagi.");
+      return false;
+    }
+    const parsed = parseUpdateEnvironmentForm(current, values);
+    if (!parsed.ok) {
+      setUpdateEnvError(parsed.message);
+      return false;
+    }
+    const request = updateEnvironmentRequest(environmentId, parsed.data);
+
+    setUpdatingEnv(true);
+    setUpdateEnvError("");
+    setCheckEnvError("");
+    try {
+      const res = await apiRequest<UpdateTestingEnvironmentResponse>(request.path, {
+        method: request.method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request.json),
+        signal,
+      });
+      setEnvironments(res.environments);
+      setEnvironmentId(res.selectedEnvironmentId);
+      setChecksByEnvironment(currentChecks => {
+        const next = { ...currentChecks };
+        delete next[environmentId];
+        return next;
+      });
+      resetSubmissionKey();
+      return true;
+    } catch (caught) {
+      if (signal.aborted || onAuthFailure(caught)) return false;
+      setUpdateEnvError(errorText(caught));
+      return false;
+    } finally {
+      setUpdatingEnv(false);
+    }
+  }
+
+  async function handleDeleteEnvironment(environmentId: string): Promise<boolean> {
+    if (deletingEnv) return false;
+    const request = deleteEnvironmentRequest(environmentId);
+    setDeletingEnv(true);
+    setDeleteEnvError("");
+    setCheckEnvError("");
+    try {
+      const res = await apiRequest<DeleteTestingEnvironmentResponse>(request.path, {
+        method: request.method,
+        signal,
+      });
+      setEnvironments(res.environments);
+      setEnvironmentId(res.selectedEnvironmentId);
+      setChecksByEnvironment(currentChecks => {
+        const next = { ...currentChecks };
+        delete next[environmentId];
+        return next;
+      });
+      resetSubmissionKey();
+      return true;
+    } catch (caught) {
+      if (signal.aborted || onAuthFailure(caught)) return false;
+      setDeleteEnvError(errorText(caught));
+      return false;
+    } finally {
+      setDeletingEnv(false);
+    }
+  }
+
   async function handleCheckConnection(targetEnvId: TestingEnvironmentId) {
     if (checkingEnv) return;
+    const request = checkEnvironmentRequest(targetEnvId);
     setCheckingEnv(true);
     setCheckEnvError("");
     try {
-      const res = await apiRequest<CheckTestingEnvironmentResponse>(
-        `/testing/environments/${encodeURIComponent(targetEnvId)}/check`,
-        {
-          method: "POST",
-          signal,
-        },
-      );
-      setLatestCheck(res.check);
+      const res = await apiRequest<CheckTestingEnvironmentResponse>(request.path, {
+        method: request.method,
+        signal,
+      });
+      setChecksByEnvironment(current => ({ ...current, [res.check.environmentId]: res.check }));
       setEnvironments(current =>
         current.map(env => (env.environmentId === res.environment.environmentId ? res.environment : env)),
       );
@@ -581,14 +667,20 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             <TestingEnvironmentsCard
               environments={environments}
               selectedEnvironmentId={environmentId}
-              latestCheck={latestCheck}
+              checks={checksByEnvironment}
               onSelectEnvironment={nextId => void handleSelectEnvironment(nextId)}
               onCreateEnvironment={handleCreateEnvironment}
+              onUpdateEnvironment={handleUpdateEnvironment}
+              onDeleteEnvironment={handleDeleteEnvironment}
               onCheckConnection={handleCheckConnection}
               creating={creatingEnv}
+              updating={updatingEnv}
+              deleting={deletingEnv}
               checking={checkingEnv}
               selecting={selectingEnv}
               createError={createEnvError}
+              updateError={updateEnvError}
+              deleteError={deleteEnvError}
               checkError={checkEnvError}
               disabled={submitting}
             />
@@ -756,7 +848,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 {!preview.hasRunnableCases ? (
                   <p className="preview-warning-note">
                     {isRealEnvSelected && !preview.registryMatched
-                      ? `Struktur CSV sah (${preview.totalCases} case), tetapi origin environment "${preview.environmentName}" belum terdaftar pada konfigurasi deployment server sehingga seluruh case ditandai Terblokir demi keamanan.`
+                      ? `Struktur CSV sah (${preview.totalCases} case), tetapi target "${preview.environmentName}" belum siap dipakai sehingga seluruh case ditandai Terblokir. Jalankan Cek koneksi, periksa path halaman awal dan teks harapan, lalu coba lagi.`
                       : `Struktur CSV sah dan ${preview.totalCases} case terbaca, tetapi belum ada case yang cocok dengan skenario tetap pada environment "${preview.environmentName}". Jika tetap dijalankan, seluruh case akan tercatat Terblokir beserta alasannya tanpa membuat draf Bug Report palsu.`}
                   </p>
                 ) : preview.blockedCount > 0 ? (

@@ -17,6 +17,8 @@ import {
   executeRegisteredStagingCases,
   performStagingConnectionCheck,
   readStagingRegistryConfig,
+  resolveEnvironmentStagingTarget,
+  type RegisteredStagingTarget,
   type StagingPageFetcher,
 } from "../src/server/testing-staging";
 import {
@@ -369,7 +371,35 @@ test("createTestingEnvironmentSchema normalizes public HTTPS base URLs and rejec
   if (valid.success) {
     assert.equal(valid.data.name, "Unity Staging");
     assert.equal(valid.data.baseUrl, "https://staging.unity-portal.net/app");
+    assert.equal(valid.data.entryPath, "/");
+    assert.equal(valid.data.entryMarker, "");
     assert.equal(valid.data.setDefault, true);
+  }
+
+  const withTarget = createTestingEnvironmentSchema.safeParse({
+    name: "Unity Staging",
+    baseUrl: "https://staging.unity-portal.net",
+    entryPath: "/portal/",
+    entryMarker: "  Unity QA  ",
+    routes: { pricing: "/plans", home: "/ignored" },
+  });
+  assert.equal(withTarget.success, true);
+  if (withTarget.success) {
+    assert.equal(withTarget.data.entryPath, "/portal");
+    assert.equal(withTarget.data.entryMarker, "Unity QA");
+    assert.equal(withTarget.data.routes?.pricing, "/plans");
+  }
+
+  for (const unsafePath of ["portal", "//evil.example", "/a/../b", "/a?x=1", "/a#frag", "/a\\b", "/a b"]) {
+    assert.equal(
+      createTestingEnvironmentSchema.safeParse({
+        name: "Bad",
+        baseUrl: "https://staging.unity-portal.net",
+        entryPath: unsafePath,
+      }).success,
+      false,
+      `must reject entry path ${unsafePath}`,
+    );
   }
 
   for (const unsafeUrl of [
@@ -393,7 +423,7 @@ test("createTestingEnvironmentSchema normalizes public HTTPS base URLs and rejec
   }
 });
 
-test("server staging registry governs connection check entry point, blocks unregistered origins without network, and rejects redirects", async () => {
+test("environment-scoped staging target uses stored entry path without deployment env vars, rejects unsafe paths, and keeps redirects blocked", async () => {
   const calls: Array<{ origin: string; path: string }> = [];
   const mockFetcher: StagingPageFetcher = async (origin, path) => {
     calls.push({ origin, path });
@@ -414,43 +444,25 @@ test("server staging registry governs connection check entry point, blocks unreg
     };
   };
 
-  // 1. Unconfigured registry -> unregistered_target, 0 network calls.
-  const emptyRegistry = readStagingRegistryConfig({});
-  assert.equal(emptyRegistry.enabled, false);
-  const unregCheck = await performStagingConnectionCheck({
-    environmentId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+  // 1. The saved row alone (no QA_STAGING_TARGET_ORIGIN) is a valid target.
+  const resolution = resolveEnvironmentStagingTarget({
     originUrl: "https://staging.unity-portal.net",
-    registry: emptyRegistry,
-    fetcher: mockFetcher,
+    entryPath: "/portal",
+    entryMarker: "Unity",
+    routes: { pricing: "/pricing" },
   });
-  assert.equal(unregCheck.status, "unregistered_target");
-  assert.equal(unregCheck.reachable, false);
-  assert.equal(unregCheck.registryMatched, false);
-  assert.equal(calls.length, 0);
+  assert.equal(resolution.allowlistBlocked, false);
+  assert.ok(resolution.target);
+  assert.equal(resolution.target?.targetOrigin, "https://staging.unity-portal.net");
+  assert.equal(resolution.target?.entryPath, "/portal");
+  assert.equal(resolution.target?.entryMarker, "Unity");
+  assert.equal(resolution.target?.routes.home, "/portal");
+  assert.equal(resolution.target?.routes.pricing, "/pricing");
+  assert.equal(resolution.target?.routes.cart, "/cart");
 
-  // 2. Configured registry with fixed entryPath="/portal" and marker="Unity".
-  const configuredRegistry = readStagingRegistryConfig({
-    QA_STAGING_TARGET_ORIGIN: "https://staging.unity-portal.net",
-    QA_STAGING_ENTRY_PATH: "/portal",
-    QA_STAGING_ENTRY_MARKER: "Unity",
-  });
-  assert.equal(configuredRegistry.enabled, true);
-
-  // Different saved origin -> blocked without calling fetcher!
-  const mismatchCheck = await performStagingConnectionCheck({
-    environmentId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
-    originUrl: "https://other.unity-portal.net",
-    registry: configuredRegistry,
-    fetcher: mockFetcher,
-  });
-  assert.equal(mismatchCheck.status, "unregistered_target");
-  assert.equal(calls.length, 0);
-
-  // Matched origin -> calls ONLY server-configured ("https://staging.unity-portal.net", "/portal")
   const readyCheck = await performStagingConnectionCheck({
     environmentId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
-    originUrl: "https://staging.unity-portal.net",
-    registry: configuredRegistry,
+    target: resolution.target,
     fetcher: mockFetcher,
   });
   assert.equal(readyCheck.status, "ready");
@@ -460,21 +472,102 @@ test("server staging registry governs connection check entry point, blocks unreg
   assert.equal(readyCheck.pageTitle, "Unity Staging Portal");
   assert.equal(readyCheck.markerMatched, true);
   assert.deepEqual(calls, [{ origin: "https://staging.unity-portal.net", path: "/portal" }]);
+  calls.length = 0;
 
-  // Redirect on entry path -> connection_blocked
-  const redirectRegistry = readStagingRegistryConfig({
-    QA_STAGING_TARGET_ORIGIN: "https://staging.unity-portal.net",
-    QA_STAGING_ENTRY_PATH: "/redirect-me",
+  // 2. Unsafe stored paths produce no target and no network call; status is connection_blocked,
+  //    never unregistered_target.
+  for (const unsafePath of ["/../admin", "//evil.example", "/a?x=1", "/a#frag", "relative"]) {
+    const unsafe = resolveEnvironmentStagingTarget({
+      originUrl: "https://staging.unity-portal.net",
+      entryPath: unsafePath,
+    });
+    assert.equal(unsafe.target, null, `must reject ${unsafePath}`);
+    assert.equal(unsafe.allowlistBlocked, false);
+    const unsafeCheck = await performStagingConnectionCheck({
+      environmentId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+      target: unsafe.target,
+      allowlistBlocked: unsafe.allowlistBlocked,
+      invalidMessage: unsafe.message,
+      fetcher: mockFetcher,
+    });
+    assert.equal(unsafeCheck.status, "connection_blocked");
+    assert.equal(unsafeCheck.reachable, false);
+  }
+  assert.equal(calls.length, 0);
+
+  // 3. An optional deployment allowlist can only narrow origins; a mismatch stays unregistered_target.
+  const allowlist = readStagingRegistryConfig({
+    QA_STAGING_TARGET_ORIGIN: "https://other.unity-portal.net",
+  });
+  const blocked = resolveEnvironmentStagingTarget({
+    originUrl: "https://staging.unity-portal.net",
+    entryPath: "/portal",
+  }, allowlist);
+  assert.equal(blocked.allowlistBlocked, true);
+  assert.equal(blocked.target, null);
+  const allowlistCheck = await performStagingConnectionCheck({
+    environmentId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000002",
+    target: blocked.target,
+    allowlistBlocked: blocked.allowlistBlocked,
+    invalidMessage: blocked.message,
+    fetcher: mockFetcher,
+  });
+  assert.equal(allowlistCheck.status, "unregistered_target");
+  assert.equal(calls.length, 0);
+
+  // 4. Redirect on the stored entry path -> connection_blocked with the upstream status.
+  const redirectTarget = resolveEnvironmentStagingTarget({
+    originUrl: "https://staging.unity-portal.net",
+    entryPath: "/redirect-me",
   });
   const redirectCheck = await performStagingConnectionCheck({
     environmentId: "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
-    originUrl: "https://staging.unity-portal.net",
-    registry: redirectRegistry,
+    target: redirectTarget.target,
     fetcher: mockFetcher,
   });
   assert.equal(redirectCheck.status, "connection_blocked");
   assert.equal(redirectCheck.reachable, false);
   assert.equal(redirectCheck.httpStatus, 302);
+});
+
+test("staging runner maps redirect, timeout, and oversize responses to blocked without evidence or bug drafts", async () => {
+  const mockFetcher: StagingPageFetcher = async (_origin, path) => {
+    if (path === "/pricing") {
+      return { ok: false, reason: "redirect_blocked", statusCode: 302, message: "Redirect diblokir.", durationMs: 4 };
+    }
+    if (path === "/docs") {
+      return { ok: false, reason: "body_too_large", statusCode: 200, message: "Ukuran halaman melebihi batas aman 256 KiB.", durationMs: 6 };
+    }
+    return { ok: false, reason: "timeout_or_network", statusCode: null, message: "Target tidak dapat dijangkau dalam batas waktu 4 detik.", durationMs: 4000 };
+  };
+  const target: RegisteredStagingTarget = {
+    targetOrigin: "https://staging.unity-portal.net",
+    entryPath: "/",
+    entryMarker: null,
+    routes: {
+      home: "/",
+      pricing: "/pricing",
+      docs: "/docs",
+      download: "/download",
+      cart: "/cart",
+      contact: "/contact",
+      about: "/about",
+      catalog: "/catalog",
+    },
+  };
+  const cases = [
+    { caseKey: "R-1", scenarioId: "staging_entry_page_load", skipRequested: false, referenceExpected: "redirect", stagingPlan: { kind: "staging_readonly", routeKey: "pricing", assertion: "page_title", expectedText: "Pricing" }, translationReason: "" },
+    { caseKey: "R-2", scenarioId: "staging_page_visible_text", skipRequested: false, referenceExpected: "oversize", stagingPlan: { kind: "staging_readonly", routeKey: "docs", assertion: "text_visible", expectedText: "Docs" }, translationReason: "" },
+    { caseKey: "R-3", scenarioId: "staging_page_visible_text", skipRequested: false, referenceExpected: "timeout", stagingPlan: { kind: "staging_readonly", routeKey: "cart", assertion: "text_visible", expectedText: "Cart" }, translationReason: "" },
+  ] as const;
+
+  const results = await executeRegisteredStagingCases({ target, cases: [...cases], fetcher: mockFetcher });
+  assert.equal(results.length, 3);
+  for (const result of results) {
+    assert.equal(result.status, "blocked");
+    assert.equal(result.evidenceSummary, "", "connection faults must not produce bug-report evidence");
+    assert.match(result.blockReason, /Gangguan koneksi/);
+  }
 });
 
 test("staging translator and runner execute fixed read-only checks, deduplicate route GETs, and mark connection faults as blocked", async () => {
@@ -486,6 +579,9 @@ test("staging translator and runner execute fixed read-only checks, deduplicate 
     description: "Unity Staging read-only",
     baseUrl: "https://staging.unity-portal.net/ignored-ui-subpath",
     originUrl: "https://staging.unity-portal.net",
+    entryPath: "/",
+    entryMarker: "Build Together",
+    routes: { home: "/", pricing: "/pricing", cart: "/cart" },
     mode: "registered_staging_readonly",
     isBuiltIn: false,
     isRealTarget: true,
@@ -576,12 +672,15 @@ test("staging translator and runner execute fixed read-only checks, deduplicate 
     };
   };
 
-  const registry = readStagingRegistryConfig({
-    QA_STAGING_TARGET_ORIGIN: "https://staging.unity-portal.net",
-  });
-  const executed = await executeRegisteredStagingCases({
+  const target = resolveEnvironmentStagingTarget({
     originUrl: stagingEnv.originUrl,
-    registry,
+    entryPath: stagingEnv.entryPath,
+    entryMarker: stagingEnv.entryMarker,
+    routes: stagingEnv.routes,
+  }).target;
+  assert.ok(target);
+  const executed = await executeRegisteredStagingCases({
+    target,
     fetcher: mockFetcher,
     cases: preview.cases.map(c => ({
       caseKey: c.caseKey,
@@ -624,4 +723,23 @@ test("migration 011 enforces owner-scoped environments, closed staging lease tab
   assert.equal(/GRANT\s+(?:SELECT|INSERT|UPDATE|DELETE|ALL)\s+ON\s+public\.qa_staging_run_leases/i.test(sql), false);
   assert.match(sql, /CREATE OR REPLACE FUNCTION public\.qa_claim_staging_testing_run\(/);
   assert.match(sql, /CREATE OR REPLACE FUNCTION public\.qa_complete_staging_testing_run\(/);
+});
+
+test("migration 012 stores per-environment targets, backfills safely, and keeps owner-only RLS with RPC-only writes", () => {
+  const sql = readFileSync(new URL("../supabase/migrations/012_qa_testing_environment_targets.sql", import.meta.url), "utf8");
+  assert.equal(/service_role/i.test(sql), false, "must not reference service_role");
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS entry_path text NOT NULL DEFAULT '\//);
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS entry_marker text NOT NULL DEFAULT ''/);
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS routes_json jsonb NOT NULL DEFAULT '\{\}'::jsonb/);
+  assert.match(sql, /last_check_status = 'unchecked'[\s\S]*?WHERE last_check_status = 'unregistered_target'/);
+  for (const policy of ["insert_owner", "update_owner", "delete_owner"]) {
+    assert.match(sql, new RegExp(`CREATE POLICY qa_test_environments_${policy}`));
+  }
+  assert.match(sql, /GRANT SELECT ON public\.qa_test_environments TO authenticated;/);
+  assert.equal(/GRANT\s+(?:INSERT|UPDATE|DELETE)\s+ON\s+public\.qa_test_environments/i.test(sql), false);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.qa_update_test_environment\(/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.qa_delete_test_environment\(/);
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.qa_environment_check_events/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.qa_reserve_environment_check\(/);
+  assert.match(sql, /v_count >= 10/);
 });

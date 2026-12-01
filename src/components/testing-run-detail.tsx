@@ -233,7 +233,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
         <div className="banner banner-info fixture-banner" role="note">
           <strong>Hasil skenario tetap baca-saja pada environment terdaftar ({envLabel}).</strong>
           <p>
-            Gangguan koneksi atau target yang belum terdaftar pada registry server dicatat sebagai <strong>Terblokir</strong> (terpisah dari kegagalan assertion aplikasi). File CSV sumber tetap utuh dan terpisah dari file hasil unduhan.
+            Gangguan koneksi atau target yang belum siap diperiksa dicatat sebagai <strong>Terblokir</strong> (terpisah dari kegagalan assertion aplikasi). Periksa path halaman awal dan teks harapan lewat Cek koneksi pada environment terkait. File CSV sumber tetap utuh dan terpisah dari file hasil unduhan.
           </p>
         </div>
       )}

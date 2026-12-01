@@ -86,9 +86,38 @@ export type RegisteredStagingTarget = {
   readonly routes: Readonly<Record<StagingRouteKey, string>>;
 };
 
+/**
+ * Optional deployment-level allowlist. It only narrows which saved origins may run;
+ * it is never the source of the request origin, entry path, or marker.
+ */
 export type StagingRegistryConfig = {
   readonly enabled: boolean;
   readonly target: RegisteredStagingTarget | null;
+};
+
+export type StagingEnvironmentRecord = {
+  originUrl: string;
+  entryPath?: string | null;
+  entryMarker?: string | null;
+  routes?: unknown;
+};
+
+export type StagingTargetResolution = {
+  target: RegisteredStagingTarget | null;
+  /** True only when an operator configured a deployment allowlist that excludes this origin. */
+  allowlistBlocked: boolean;
+  message: string | null;
+};
+
+const DEFAULT_STAGING_ROUTES: Readonly<Record<StagingRouteKey, string>> = {
+  home: "/",
+  pricing: "/pricing",
+  docs: "/docs",
+  download: "/download",
+  cart: "/cart",
+  contact: "/contact",
+  about: "/about",
+  catalog: "/catalog",
 };
 
 function sanitizeRegistryOrigin(raw: string | undefined): string | null {
@@ -121,6 +150,39 @@ function sanitizeFixedPath(raw: string | undefined, fallback: string): string {
   return trimmed === "/" ? "/" : trimmed.replace(/\/+$/u, "");
 }
 
+/** Strict version for stored environment fields: unsafe input yields null instead of a silent fallback. */
+export function sanitizeStoredStagingPath(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const sanitized = sanitizeFixedPath(trimmed, "");
+  return sanitized === "" ? null : sanitized;
+}
+
+function sanitizeEntryMarker(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().replace(/\s+/gu, " ");
+  if (!trimmed) return null;
+  return trimmed.slice(0, 200);
+}
+
+export function buildStagingRoutes(
+  entryPath: string,
+  rawRoutes: unknown,
+): Record<StagingRouteKey, string> {
+  const routes: Record<StagingRouteKey, string> = { ...DEFAULT_STAGING_ROUTES };
+  if (rawRoutes && typeof rawRoutes === "object" && !Array.isArray(rawRoutes)) {
+    for (const [key, value] of Object.entries(rawRoutes as Record<string, unknown>)) {
+      const checkedKey = stagingRouteKeySchema.safeParse(key);
+      const safePath = sanitizeStoredStagingPath(value);
+      if (checkedKey.success && safePath) routes[checkedKey.data] = safePath;
+    }
+  }
+  // The entry page is always the saved entry_path, never a route-map override.
+  routes.home = entryPath;
+  return routes;
+}
+
 export function readStagingRegistryConfig(
   env: Record<string, string | undefined> = process.env,
 ): StagingRegistryConfig {
@@ -134,31 +196,13 @@ export function readStagingRegistryConfig(
   const rawMarker = (env.QA_STAGING_ENTRY_MARKER ?? "").trim();
   const entryMarker = rawMarker.length > 0 ? rawMarker.slice(0, 200) : null;
 
-  const defaultRoutes: Record<StagingRouteKey, string> = {
-    home: entryPath,
-    pricing: "/pricing",
-    docs: "/docs",
-    download: "/download",
-    cart: "/cart",
-    contact: "/contact",
-    about: "/about",
-    catalog: "/catalog",
-  };
-
-  const rawRoutesJson = env.QA_STAGING_ROUTES_JSON?.trim();
-  if (rawRoutesJson) {
+  const routesJson = env.QA_STAGING_ROUTES_JSON?.trim();
+  let rawRoutes: unknown = {};
+  if (routesJson) {
     try {
-      const parsed = JSON.parse(rawRoutesJson) as Record<string, unknown>;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        for (const [k, v] of Object.entries(parsed)) {
-          const keyCheck = stagingRouteKeySchema.safeParse(k);
-          if (keyCheck.success && typeof v === "string") {
-            defaultRoutes[keyCheck.data] = sanitizeFixedPath(v, defaultRoutes[keyCheck.data]);
-          }
-        }
-      }
+      rawRoutes = JSON.parse(routesJson);
     } catch {
-      // Abaikan JSON rute yang tidak valid; tetap gunakan peta rute tetap default yang aman.
+      rawRoutes = {};
     }
   }
 
@@ -168,13 +212,61 @@ export function readStagingRegistryConfig(
       targetOrigin,
       entryPath,
       entryMarker,
-      routes: defaultRoutes,
+      routes: buildStagingRoutes(entryPath, rawRoutes),
     },
   };
 }
 
-// Pencocokan ketat: UI/DB origin hanya dipakai sebagai kunci pencocokan terhadap registry server.
-// URL tujuan request selalu dibangun dari RegisteredStagingTarget milik server, tidak pernah dari input user/CSV.
+/**
+ * Builds the only request target used for an environment from stored owner-scoped data
+ * plus the fixed route catalog. User/CSV input is never used directly as a request URL.
+ */
+export function resolveEnvironmentStagingTarget(
+  record: StagingEnvironmentRecord,
+  allowlist?: StagingRegistryConfig,
+): StagingTargetResolution {
+  const targetOrigin = sanitizeRegistryOrigin(record.originUrl);
+  if (!targetOrigin) {
+    return {
+      target: null,
+      allowlistBlocked: false,
+      message: "URL dasar environment tidak memenuhi syarat HTTPS publik. Perbarui URL environment.",
+    };
+  }
+
+  if (allowlist?.enabled && allowlist.target && targetOrigin !== allowlist.target.targetOrigin) {
+    return {
+      target: null,
+      allowlistBlocked: true,
+      message: "Origin environment tidak termasuk allowlist deployment (QA_STAGING_TARGET_ORIGIN). Hapus allowlist atau gunakan origin yang diizinkan operator.",
+    };
+  }
+
+  const entryPath = sanitizeStoredStagingPath(record.entryPath ?? "/");
+  if (!entryPath) {
+    return {
+      target: null,
+      allowlistBlocked: false,
+      message: "Path halaman awal tersimpan tidak valid. Perbaiki path (mulai '/', tanpa '..', query, atau fragmen).",
+    };
+  }
+
+  return {
+    target: {
+      targetOrigin,
+      entryPath,
+      entryMarker: sanitizeEntryMarker(record.entryMarker),
+      routes: buildStagingRoutes(entryPath, record.routes),
+    },
+    allowlistBlocked: false,
+    message: null,
+  };
+}
+
+/**
+ * @deprecated Kept only for callers that still hold a deployment allowlist target.
+ * New code must use resolveEnvironmentStagingTarget with stored environment data.
+ */
 export function resolveRegisteredStagingTarget(
   environmentOriginUrl: string,
   registry: StagingRegistryConfig,
@@ -437,8 +529,9 @@ export function extractSafeHtmlSnapshot(html: string): SafeHtmlSnapshot {
 
 export async function performStagingConnectionCheck(params: {
   environmentId: string;
-  originUrl: string;
-  registry: StagingRegistryConfig;
+  target: RegisteredStagingTarget | null;
+  allowlistBlocked?: boolean;
+  invalidMessage?: string | null;
   fetcher?: StagingPageFetcher;
 }): Promise<{
   reachable: boolean;
@@ -454,12 +547,28 @@ export async function performStagingConnectionCheck(params: {
   message: string;
 }> {
   const checkedAt = new Date().toISOString();
-  const target = resolveRegisteredStagingTarget(params.originUrl, params.registry);
+  const target = params.target;
   if (!target) {
+    if (params.allowlistBlocked) {
+      return {
+        reachable: false,
+        registryMatched: false,
+        status: "unregistered_target",
+        checkedPath: null,
+        httpStatus: null,
+        pageTitle: null,
+        markerExpected: null,
+        markerMatched: false,
+        latencyMs: 0,
+        checkedAt,
+        message: params.invalidMessage
+          ?? "Origin environment tidak termasuk allowlist deployment (QA_STAGING_TARGET_ORIGIN). Hapus allowlist atau gunakan origin yang diizinkan operator.",
+      };
+    }
     return {
       reachable: false,
       registryMatched: false,
-      status: "unregistered_target",
+      status: "connection_blocked",
       checkedPath: null,
       httpStatus: null,
       pageTitle: null,
@@ -467,7 +576,8 @@ export async function performStagingConnectionCheck(params: {
       markerMatched: false,
       latencyMs: 0,
       checkedAt,
-      message: "Environment tersimpan, tetapi origin belum terdaftar pada konfigurasi deployment server (QA_STAGING_TARGET_ORIGIN). Request jaringan diblokir sampai operator mendaftarkan URL staging.",
+      message: params.invalidMessage
+        ?? "Environment belum memiliki URL/path target yang valid. Perbarui environment dari dashboard.",
     };
   }
 
@@ -564,12 +674,12 @@ export type ExecutedStagingCaseResult = {
 };
 
 export async function executeRegisteredStagingCases(params: {
-  originUrl: string;
+  target: RegisteredStagingTarget | null;
   cases: readonly StagingCaseInput[];
-  registry: StagingRegistryConfig;
   fetcher?: StagingPageFetcher;
+  invalidMessage?: string | null;
 }): Promise<ExecutedStagingCaseResult[]> {
-  const target = resolveRegisteredStagingTarget(params.originUrl, params.registry);
+  const target = params.target;
   const fetcher = params.fetcher ?? defaultStagingPageFetcher;
   const pageCache = new Map<StagingRouteKey, StagingPageFetchOutcome>();
   const runStart = Date.now();
@@ -622,9 +732,9 @@ export async function executeRegisteredStagingCases(params: {
         scenarioId,
         status: "blocked",
         expected: item.referenceExpected,
-        actual: "Tidak dijalankan karena origin staging belum diaktifkan di registry deployment server.",
+        actual: "Tidak dijalankan karena environment belum memiliki URL/path target yang valid.",
         evidenceSummary: "",
-        blockReason: "Origin environment belum terdaftar pada QA_STAGING_TARGET_ORIGIN di server; koneksi tidak dijalankan.",
+        blockReason: params.invalidMessage ?? "Environment belum memiliki URL/path target yang valid; koneksi tidak dijalankan.",
         durationMs: 0,
         startedAt,
         finishedAt: new Date().toISOString(),

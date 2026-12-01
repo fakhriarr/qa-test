@@ -13,9 +13,11 @@ import {
   stagingReadonlyPlanSchema,
   structuredFixturePlanSchema,
   testingEnvironmentIdSchema,
+  updateTestingEnvironmentSchema,
   uploadedSelectedCasesSchema,
   type BugReportDraft,
   type CheckTestingEnvironmentResponse,
+  type DeleteTestingEnvironmentResponse,
   type EnvironmentConnectionStatus,
   type ExistingTestCaseVersionOption,
   type RegisteredTestEnvironment,
@@ -27,7 +29,9 @@ import {
   type TestingRun,
   type TestingRunCase,
   type TestingSourceKind,
+  type UpdateTestingEnvironmentResponse,
 } from "../contracts/testing";
+import { uuidSchema } from "../contracts";
 import type { TestRunCaseStatus, TestRunEnvironment, TestRunMode, TestRunStatus } from "../contracts/test-runs";
 import { body, boundedBytes, parse } from "./boundary";
 import type { AppConfig } from "./config";
@@ -53,9 +57,10 @@ import {
   listApprovedStagingScenarios,
   performStagingConnectionCheck,
   readStagingRegistryConfig,
-  resolveRegisteredStagingTarget,
+  resolveEnvironmentStagingTarget,
   type StagingPageFetcher,
   type StagingRegistryConfig,
+  type StagingTargetResolution,
 } from "./testing-staging";
 
 const MULTIPART_TESTING_MAX_BYTES = TESTING_CSV_MAX_BYTES + 32_768;
@@ -71,6 +76,9 @@ type TestEnvironmentRow = {
   name: string;
   base_url: string;
   origin_url: string;
+  entry_path: string;
+  entry_marker: string;
+  routes_json: unknown;
   is_default: boolean;
   last_check_status: EnvironmentConnectionStatus;
   last_check_message: string;
@@ -151,8 +159,8 @@ type BugReportDraftRow = {
 };
 
 const environmentColumns = [
-  "environment_id", "name", "base_url", "origin_url", "is_default",
-  "last_check_status", "last_check_message", "last_checked_title", "last_checked_at",
+  "environment_id", "name", "base_url", "origin_url", "entry_path", "entry_marker", "routes_json",
+  "is_default", "last_check_status", "last_check_message", "last_checked_title", "last_checked_at",
   "created_at", "updated_at",
 ].join(",");
 
@@ -178,19 +186,34 @@ const bugDraftColumns = [
   "first_run_id", "latest_run_id", "occurrence_count", "created_at", "updated_at",
 ].join(",");
 
+function environmentTargetResolution(
+  row: TestEnvironmentRow,
+  registry: StagingRegistryConfig,
+): StagingTargetResolution {
+  return resolveEnvironmentStagingTarget({
+    originUrl: row.origin_url,
+    entryPath: row.entry_path,
+    entryMarker: row.entry_marker,
+    routes: row.routes_json,
+  }, registry);
+}
+
 function environmentDto(
   row: TestEnvironmentRow,
   registry: StagingRegistryConfig,
 ): RegisteredTestEnvironment {
-  const regTarget = resolveRegisteredStagingTarget(row.origin_url, registry);
-  const registryMatched = regTarget !== null;
-  const effectiveStatus: EnvironmentConnectionStatus = !registryMatched && row.last_check_status === "ready"
+  const resolution = environmentTargetResolution(row, registry);
+  const registryMatched = resolution.target !== null;
+  const staleUnregistered = row.last_check_status === "unregistered_target";
+  const effectiveStatus: EnvironmentConnectionStatus = resolution.allowlistBlocked
     ? "unregistered_target"
-    : row.last_check_status;
+    : registryMatched
+      ? (staleUnregistered ? "unchecked" : row.last_check_status)
+      : "connection_blocked";
   const effectiveMessage = row.last_check_message || (
     registryMatched
-      ? "Environment terdaftar di server. Klik Cek koneksi untuk memverifikasi halaman awal."
-      : "Origin belum diaktifkan pada registry deployment server (QA_STAGING_TARGET_ORIGIN)."
+      ? "Environment siap diperiksa. Klik Cek koneksi untuk memverifikasi halaman awal."
+      : (resolution.message ?? "Environment belum memiliki URL/path target yang valid.")
   );
 
   return {
@@ -201,13 +224,16 @@ function environmentDto(
     description: `${row.base_url} · Runner staging baca-saja (navigasi rute tetap & cek judul/teks).`,
     baseUrl: row.base_url,
     originUrl: row.origin_url,
+    entryPath: resolution.target?.entryPath ?? row.entry_path ?? "/",
+    entryMarker: resolution.target?.entryMarker ?? row.entry_marker ?? "",
+    routes: resolution.target?.routes ?? {},
     mode: "registered_staging_readonly",
     isBuiltIn: false,
     isRealTarget: true,
     isDefault: Boolean(row.is_default),
     ready: registryMatched && effectiveStatus === "ready",
-    registryMatched,
-    checkedEntryPath: regTarget ? regTarget.entryPath : null,
+    registryMatched: registryMatched && !resolution.allowlistBlocked,
+    checkedEntryPath: resolution.target?.entryPath ?? null,
     connectionStatus: effectiveStatus,
     connectionMessage: effectiveMessage,
     lastCheckedTitle: row.last_checked_title ?? "",
@@ -387,6 +413,9 @@ export async function createTestingEnvironment(
   const fingerprint = sha256Hex(JSON.stringify({
     name: input.name,
     baseUrl: input.baseUrl,
+    entryPath: input.entryPath,
+    entryMarker: input.entryMarker,
+    routes: input.routes ?? {},
     setDefault: input.setDefault,
   }));
 
@@ -397,6 +426,9 @@ export async function createTestingEnvironment(
     p_set_default: input.setDefault,
     p_idempotency_key: idempotencyKey,
     p_fingerprint: fingerprint,
+    p_entry_path: input.entryPath,
+    p_entry_marker: input.entryMarker,
+    p_routes_json: input.routes ?? {},
   });
   if (created.error) throw databaseFault(created.error);
 
@@ -413,6 +445,57 @@ export async function createTestingEnvironment(
       environments: listed.environments,
       replay: Boolean(createdData.replay),
     },
+  };
+}
+
+export async function updateTestingEnvironment(
+  request: Request,
+  client: SupabaseClient,
+  environmentId: string,
+  runtime?: StagingRuntimeOptions,
+): Promise<UpdateTestingEnvironmentResponse> {
+  const registry = runtime?.registry ?? readStagingRegistryConfig();
+  const parsedId = parse(uuidSchema, environmentId);
+  const input = await body(request, updateTestingEnvironmentSchema);
+  const originUrl = input.baseUrl === undefined ? null : new URL(input.baseUrl).origin.toLowerCase();
+
+  const updated = await client.rpc("qa_update_test_environment", {
+    p_environment_id: parsedId,
+    p_name: input.name ?? null,
+    p_base_url: input.baseUrl ?? null,
+    p_origin_url: originUrl,
+    p_entry_path: input.entryPath ?? null,
+    p_entry_marker: input.entryMarker ?? null,
+    p_routes_json: input.routes ?? null,
+  });
+  if (updated.error) throw databaseFault(updated.error);
+
+  const listed = await listTestingEnvironments(client, { registry, fetcher: runtime?.fetcher });
+  const row = updated.data as TestEnvironmentRow;
+  const env = listed.environments.find(e => e.environmentId === row.environment_id)
+    ?? environmentDto(row, registry);
+  return {
+    environment: env,
+    selectedEnvironmentId: listed.selectedEnvironmentId,
+    environments: listed.environments,
+  };
+}
+
+export async function deleteTestingEnvironment(
+  client: SupabaseClient,
+  environmentId: string,
+  runtime?: StagingRuntimeOptions,
+): Promise<DeleteTestingEnvironmentResponse> {
+  const parsedId = parse(uuidSchema, environmentId);
+  const deleted = await client.rpc("qa_delete_test_environment", {
+    p_environment_id: parsedId,
+  });
+  if (deleted.error) throw databaseFault(deleted.error);
+  const listed = await listTestingEnvironments(client, runtime);
+  return {
+    deletedEnvironmentId: parsedId,
+    selectedEnvironmentId: listed.selectedEnvironmentId,
+    environments: listed.environments,
   };
 }
 
@@ -469,10 +552,22 @@ export async function checkTestingEnvironmentConnection(
   if (envError) throw databaseFault(envError);
   assert(envRow, 404, "ENVIRONMENT_NOT_FOUND", "Environment pengujian tidak ditemukan.");
 
+  const reserved = await client.rpc("qa_reserve_environment_check", {
+    p_environment_id: envRow.environment_id,
+  });
+  if (reserved.error) {
+    if (reserved.error.message === "RATE_LIMITED") {
+      throw new Fault(429, "RATE_LIMITED", "Terlalu banyak cek koneksi (maksimal 10 per menit). Tunggu sebentar lalu coba lagi.");
+    }
+    throw databaseFault(reserved.error);
+  }
+
+  const resolution = environmentTargetResolution(envRow, registry);
   const checkResult = await performStagingConnectionCheck({
     environmentId: envRow.environment_id,
-    originUrl: envRow.origin_url,
-    registry,
+    target: resolution.target,
+    allowlistBlocked: resolution.allowlistBlocked,
+    invalidMessage: resolution.message,
     fetcher,
   });
 
@@ -852,7 +947,13 @@ export async function createAndRunTestingSession(
       };
     }
 
-    const originUrl = claimData.environment?.origin_url ?? targetEnv.originUrl;
+    const claimEnv = claimData.environment ?? null;
+    const resolution = resolveEnvironmentStagingTarget({
+      originUrl: claimEnv?.origin_url ?? targetEnv.originUrl,
+      entryPath: claimEnv?.entry_path ?? targetEnv.entryPath,
+      entryMarker: claimEnv?.entry_marker ?? targetEnv.entryMarker,
+      routes: claimEnv?.routes_json ?? targetEnv.routes,
+    }, registry);
     const stagingInputs = claimData.cases.map(c => {
       const { stagingPlan } = splitStoredPlan(c.action_plan);
       return {
@@ -866,9 +967,9 @@ export async function createAndRunTestingSession(
     });
 
     const rawResults = await executeRegisteredStagingCases({
-      originUrl,
+      target: resolution.target,
+      invalidMessage: resolution.message,
       cases: stagingInputs,
-      registry,
       fetcher,
     });
 

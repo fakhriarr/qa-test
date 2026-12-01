@@ -23,9 +23,9 @@ import {
 } from "./test-runs";
 import {
   checkTestingEnvironmentConnection, createAndRunTestingSession, createTestingEnvironment,
-  downloadTestingRunSourceCsv, exportTestingRunCsv, getBugReportDraft, getTestingCatalog,
-  getTestingRun, listBugReportDrafts, listTestingEnvironments, listTestingRuns,
-  previewTestingCsv, selectTestingEnvironment,
+  deleteTestingEnvironment, downloadTestingRunSourceCsv, exportTestingRunCsv, getBugReportDraft,
+  getTestingCatalog, getTestingRun, listBugReportDrafts, listTestingEnvironments, listTestingRuns,
+  previewTestingCsv, selectTestingEnvironment, updateTestingEnvironment,
 } from "./testing";
 
 const empty = z.strictObject({});
@@ -136,6 +136,24 @@ export async function handleRequest(request: Request): Promise<Response> {
     if (url.pathname === "/api/v1/testing/environments/select") {
       assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
       return send(await selectTestingEnvironment(request, session.client), 200);
+    }
+    const envItemMatch = url.pathname.match(/^\/api\/v1\/testing\/environments\/([^/]+)$/);
+    if (envItemMatch) {
+      const envId = parse(uuidSchema, decodeURIComponent(envItemMatch[1]));
+      if (request.method === "PATCH") {
+        return send(await updateTestingEnvironment(request, session.client, envId), 200);
+      }
+      if (request.method === "DELETE") {
+        const rawContentType = request.headers.get("content-type") ?? "";
+        if (rawContentType.trim().length > 0) {
+          await body(request, empty);
+        } else {
+          const rawBytes = await request.arrayBuffer();
+          assert(rawBytes.byteLength === 0, 415, "UNSUPPORTED_MEDIA_TYPE", "Gunakan Content-Type application/json.");
+        }
+        return send(await deleteTestingEnvironment(session.client, envId), 200);
+      }
+      throw new Fault(405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
     }
     const envCheckMatch = url.pathname.match(/^\/api\/v1\/testing\/environments\/([^/]+)\/check$/);
     if (envCheckMatch) {

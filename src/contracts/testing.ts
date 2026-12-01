@@ -143,6 +143,46 @@ export function normalizePublicHttpsBaseUrl(raw: string): string | null {
   }
 }
 
+export const STAGING_ENTRY_PATH_MAX = 200;
+export const STAGING_ENTRY_MARKER_MAX = 200;
+
+export function normalizeStagingEntryPath(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > STAGING_ENTRY_PATH_MAX) return null;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return null;
+  if (/[?#\\\u0000-\u001f\u007f\s]/u.test(trimmed)) return null;
+  if (/(?:^|\/)\.\.?(?:\/|$)/u.test(trimmed)) return null;
+  return trimmed === "/" ? "/" : trimmed.replace(/\/+$/u, "");
+}
+
+export const stagingEntryPathSchema = z.string()
+  .trim()
+  .min(1, "Path halaman awal wajib diawali '/'.")
+  .max(STAGING_ENTRY_PATH_MAX, "Path halaman awal maksimal 200 karakter.")
+  .refine(value => normalizeStagingEntryPath(value) !== null, {
+    message: "Path halaman awal harus same-origin, diawali '/', tanpa '..', query, fragmen, atau backslash.",
+  })
+  .transform(value => normalizeStagingEntryPath(value)!);
+
+export const stagingEntryMarkerSchema = z.string()
+  .trim()
+  .max(STAGING_ENTRY_MARKER_MAX, "Teks harapan maksimal 200 karakter.")
+  .refine(value => !/[\u0000-\u001f\u007f]/u.test(value), {
+    message: "Teks harapan tidak boleh memuat karakter kontrol.",
+  });
+
+export const stagingRouteMapSchema = z.strictObject({
+  home: stagingEntryPathSchema.optional(),
+  pricing: stagingEntryPathSchema.optional(),
+  docs: stagingEntryPathSchema.optional(),
+  download: stagingEntryPathSchema.optional(),
+  cart: stagingEntryPathSchema.optional(),
+  contact: stagingEntryPathSchema.optional(),
+  about: stagingEntryPathSchema.optional(),
+  catalog: stagingEntryPathSchema.optional(),
+});
+export type StagingRouteMap = z.infer<typeof stagingRouteMapSchema>;
+
 export const environmentHttpsBaseUrlSchema = z.string()
   .trim()
   .min(8)
@@ -155,9 +195,23 @@ export const environmentHttpsBaseUrlSchema = z.string()
 export const createTestingEnvironmentSchema = z.strictObject({
   name: z.string().trim().min(1, "Nama environment wajib diisi.").max(80, "Nama environment maksimal 80 karakter."),
   baseUrl: environmentHttpsBaseUrlSchema,
+  entryPath: stagingEntryPathSchema.optional().default("/"),
+  entryMarker: stagingEntryMarkerSchema.optional().default(""),
+  routes: stagingRouteMapSchema.optional(),
   setDefault: z.boolean().optional().default(true),
 });
 export type CreateTestingEnvironmentInput = z.infer<typeof createTestingEnvironmentSchema>;
+
+export const updateTestingEnvironmentSchema = z.strictObject({
+  name: z.string().trim().min(1, "Nama environment wajib diisi.").max(80, "Nama environment maksimal 80 karakter.").optional(),
+  baseUrl: environmentHttpsBaseUrlSchema.optional(),
+  entryPath: stagingEntryPathSchema.optional(),
+  entryMarker: stagingEntryMarkerSchema.optional(),
+  routes: stagingRouteMapSchema.optional(),
+}).refine(value => Object.keys(value).length > 0, {
+  message: "Isi minimal satu field yang ingin diubah.",
+});
+export type UpdateTestingEnvironmentInput = z.infer<typeof updateTestingEnvironmentSchema>;
 
 export const selectTestingEnvironmentSchema = z.strictObject({
   environmentId: testingEnvironmentIdSchema,
@@ -172,6 +226,9 @@ export type RegisteredTestEnvironment = {
   description: string;
   baseUrl: string;
   originUrl: string;
+  entryPath: string;
+  entryMarker: string;
+  routes: Partial<Record<StagingRouteKey, string>>;
   mode: TestRunMode;
   isBuiltIn: boolean;
   isRealTarget: boolean;
@@ -205,6 +262,18 @@ export type TestingEnvironmentConnectionCheck = {
 export type CheckTestingEnvironmentResponse = {
   environment: RegisteredTestEnvironment;
   check: TestingEnvironmentConnectionCheck;
+};
+
+export type UpdateTestingEnvironmentResponse = {
+  environment: RegisteredTestEnvironment;
+  selectedEnvironmentId: TestingEnvironmentId;
+  environments: RegisteredTestEnvironment[];
+};
+
+export type DeleteTestingEnvironmentResponse = {
+  deletedEnvironmentId: TestingEnvironmentId;
+  selectedEnvironmentId: TestingEnvironmentId;
+  environments: RegisteredTestEnvironment[];
 };
 
 export type CsvValidationError = {
