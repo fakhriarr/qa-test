@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { uploadPrivateRequirement } from "../src/server/requirements";
 
@@ -26,4 +27,16 @@ test("ekstensi dan signature tidak valid ditolak sebelum penyimpanan", async () 
   await assert.rejects(uploadPrivateRequirement(request(new File(["not pdf"], "file.pdf", { type: "application/pdf" })), client, owner));
   await assert.rejects(uploadPrivateRequirement(request(new File(["data"], "file.txt", { type: "text/plain" })), client, owner));
   assert.equal(calls, 0);
+});
+
+
+test("fence requirement tidak meminta izin baca qa_members dari role Storage", () => {
+  const sql = readFileSync(new URL("../supabase/migrations/016_requirements_storage_policy_permissions.sql", import.meta.url), "utf8");
+  assert.match(sql, /SECURITY DEFINER SET search_path = ''/u);
+  assert.match(sql, /FROM public\.qa_members\s+WHERE user_id = \(SELECT auth\.uid\(\)\) AND active/u);
+  const fences = sql.slice(sql.indexOf("ALTER POLICY"));
+  assert.doesNotMatch(fences, /qa_members/u);
+  assert.equal(fences.match(/public\.qa_current_storage_member_active\(\)/gu)?.length, 2);
+  assert.equal(fences.match(/bucket_id <> 'qa-requirements'/gu)?.length, 2);
+  assert.equal(fences.match(/storage\.foldername\(name\)/gu)?.length, 2);
 });

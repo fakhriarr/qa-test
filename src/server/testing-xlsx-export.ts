@@ -105,7 +105,7 @@ export async function exportTestingRunXlsx(client: SupabaseClient, config: AppCo
   assert(source.kind === "test_case" && source.fileName.toLowerCase().endsWith(".xlsx"), 409, "XLSX_SOURCE_UNAVAILABLE", "Sumber run bukan workbook XLSX.");
   assert(source.sha256 === run.fileSha256, 409, "SOURCE_CHANGED", "Hash sumber tidak cocok dengan run.");
 
-  const rendered = await renderResult(source.bytes, source.sha256, results);
+  const rendered = await renderResult(source.bytes, source.sha256, results, new Date(run.finishedAt ?? run.createdAt));
   const fileName = resultName(run);
   const { grant } = await issueArtifactRevisionGrant(client, config, jobId, deliverableId);
   const form = new FormData();

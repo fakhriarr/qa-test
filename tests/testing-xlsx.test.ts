@@ -19,7 +19,12 @@ test("preview dan hasil XLSX mempertahankan sumber dan TC ID kosong", async () =
   const preview = await previewXlsx(source);
   assert.equal(preview.cases.length, 1);
   assert.equal(preview.cases[0].tcId, "");
-  const output = await renderXlsxResults(source, preview.fileHash, [{ key: preview.cases[0].key, status: "passed", actual: "Judul tersedia", evidence: "run-evidence" }]);
+  const results = [{ key: preview.cases[0].key, status: "passed" as const, actual: "Judul tersedia", evidence: "run-evidence" }];
+  const finishedAt = new Date("2026-11-30T06:00:00.000Z");
+  const output = await renderXlsxResults(source, preview.fileHash, results, finishedAt);
+  const retry = await renderXlsxResults(source, preview.fileHash, results, finishedAt);
+  assert.equal(retry.sha256, output.sha256);
+  assert.deepEqual(retry.bytes, output.bytes);
   assert.deepEqual(source, snapshot);
   const wb = new ExcelJS.Workbook(); await wb.xlsx.load(output.bytes as unknown as Parameters<typeof wb.xlsx.load>[0]);
   assert.equal(wb.getWorksheet("Staging")!.getCell(14, 1).value, null);
