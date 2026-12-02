@@ -598,6 +598,12 @@ test("staging translator and runner execute fixed read-only checks, deduplicate 
   };
 
   // Foreign origin, interactive WebGL/login, security probing, and unmapped path are all blocked in preview.
+  for (const step of ["Klik ikon di halaman utama", "Tap menu pada halaman utama", "Press the control on home"]) {
+    assert.equal(translateCsvCaseForStaging({
+      caseKey: "INTERACTIVE", module: "Home", title: "Pemeriksaan halaman utama",
+      steps: step, expected: 'Menampilkan teks "Beranda"',
+    }, stagingEnv.originUrl).translationStatus, "blocked");
+  }
   assert.equal(translateCsvCaseForStaging({
     caseKey: "U-SEC",
     module: "Auth",
@@ -629,6 +635,7 @@ test("staging translator and runner execute fixed read-only checks, deduplicate 
     'STG-PRICE-02,Pricing,"Copy paket Enterprise Plus (mismatch)","Buka halaman /pricing","Menampilkan teks ""Enterprise Plus Unlimited"""',
     'STG-CART-TIMEOUT,Cart,"Halaman keranjang saat timeout","Buka halaman /cart","Menampilkan teks ""Your Cart"""',
     'STG-WEBGL-01,Editor,"Klik tombol WebGL 3D","Klik tombol Play pada WebGL 3D canvas","Scene tampil"',
+    'STG-CLICK-01,About,"Buka detail","Buka /about lalu klik tombol ""Detail""","Menampilkan teks ""Profil lengkap"""',
   ].join("\n") + "\n";
 
   const preview = validateAndPreviewCsv(stagingCsv, "unity-staging.csv", "uploaded_csv", {
@@ -639,7 +646,9 @@ test("staging translator and runner execute fixed read-only checks, deduplicate 
   assert.equal(preview.environmentKind, "registered_staging");
   assert.equal(preview.mappedCount, 4);
   assert.equal(preview.translatedCount, 4);
-  assert.equal(preview.blockedCount, 1);
+  assert.equal(preview.blockedCount, 2);
+  assert.equal(preview.cases[5].suggestedScenarioId, null);
+  assert.equal(preview.cases[5].stagingPlan, null);
   assert.equal(preview.cases[4].translationStatus, "blocked");
 
   const fetchCalls: string[] = [];
@@ -710,6 +719,9 @@ test("staging translator and runner execute fixed read-only checks, deduplicate 
   // Unsupported WebGL case -> blocked
   assert.equal(executed[4].status, "blocked");
   assert.equal(executed[4].evidenceSummary, "");
+  assert.equal(executed[5].status, "blocked");
+  assert.equal(executed[5].evidenceSummary, "");
+  assert.match(executed[5].blockReason, /runner browser terisolasi/u);
 });
 
 test("migration 011 enforces owner-scoped environments, closed staging lease table, and zero service_role references", () => {

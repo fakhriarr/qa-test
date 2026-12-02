@@ -110,6 +110,7 @@ test("targetUrl stays fragment-free while scopeUrls preserve distinct anchors th
     },
     callbackToken: "0".repeat(64),
     requestDetails: {
+      ...{ requirementContent: "PRIVATE_REQUIREMENT_SENTINEL" },
       environment: parsed.environment,
       accessRequiresLogin: parsed.accessRequiresLogin,
       accessNotes: parsed.accessNotes,
@@ -122,6 +123,7 @@ test("targetUrl stays fragment-free while scopeUrls preserve distinct anchors th
   });
   assert.equal(dispatched.payload.data.targetUrl, "https://shop.example/");
   assert.deepEqual(dispatched.payload.data.request?.scopeUrls, anchored.scopeUrls);
+  assert.equal(dispatched.rawBody.includes("PRIVATE_REQUIREMENT_SENTINEL"), false);
 });
 
 test("artifact format gates accept inert Markdown, CSV and a single-entry ZIP", () => {

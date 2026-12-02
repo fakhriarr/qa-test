@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createJobSchema, loginSchema, passwordSchema, uuidSchema } from "../contracts";
 import { createPublicClient, createSession, type Session } from "./auth";
 import { readConfig, readWebhookConfig } from "./config";
-import { body, parse, rawJsonBody, trustedHost, trustedRequest } from "./boundary";
+import { body, boundedBytes, parse, rawJsonBody, trustedHost, trustedRequest } from "./boundary";
 import { Fault, assert } from "./errors";
 import { Store } from "./store";
 import { Service } from "./service";
@@ -14,9 +14,13 @@ import { requestUrl, revisionGrantRequestSchema } from "../contracts/requests";
 import { createTestRunSchema } from "../contracts/test-runs";
 import {
   artifactPath, artifactToken, bindArtifactUploads, deliverableProgress, downloadArtifact,
-  issueArtifactRevisionGrant, jobArtifacts, uploadArtifact, uploadArtifactRevision,
+  issueArtifactRevisionGrant, jobArtifacts, readVerifiedArtifactVersionBytes, uploadArtifact, uploadArtifactRevision,
 } from "./artifacts";
 import { discoverLinks } from "./discovery";
+import { uploadPrivateRequirement } from "./requirements";
+import { previewXlsx } from "./testing-xlsx";
+import { generateWorkbookForJob, generateWorkbookSchema } from "./testing-generator";
+import { downloadTestingRunXlsx, downloadUploadedTestingWorkbook, exportTestingRunXlsx } from "./testing-xlsx-export";
 import { handleDrafts, REQUEST_SCOPE_MARKER, submittedRequest } from "./requests";
 import {
   createJobTestRun, executeJobTestRun, getJobTestRun, listJobTestRuns, listVersionCsvCases,
@@ -107,6 +111,10 @@ export async function handleRequest(request: Request): Promise<Response> {
       return session.apply(new Response(null, { status: 303, headers: { ...headers, Location: config.origin + "/login?invited=1", "Referrer-Policy": "no-referrer" } }));
     }
     const user = await session.requireUser();
+    if (url.pathname === "/api/v1/requirements") {
+      assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      return send(await uploadPrivateRequirement(request, session.client, user.id), 201);
+    }
     if (url.pathname === "/api/v1/auth/session" && request.method === "GET") return send({ user, mode: "simulation", storage: "supabase" });
     if (url.pathname === "/api/v1/auth/password" && request.method === "POST") {
       const input = await body(request, passwordSchema);
@@ -115,6 +123,31 @@ export async function handleRequest(request: Request): Promise<Response> {
       return send({ updated: true });
     }
     const store = new Store(session.client);
+    if (url.pathname === "/api/v1/testing/workbooks/preview") {
+      assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      const contentType = request.headers.get("content-type") ?? "";
+      if (/^application\/json(?:\s*;|\s*$)/i.test(contentType)) {
+        const source = await body(request, z.strictObject({
+          sourceKind: z.literal("job_version"), jobId: uuidSchema, deliverableId: uuidSchema, versionId: uuidSchema,
+        }));
+        const version = await readVerifiedArtifactVersionBytes(session.client, config, user.id, source.jobId, source.deliverableId, source.versionId);
+        assert(version.kind === "test_case" && version.fileName.toLowerCase().endsWith(".xlsx"), 400, "INVALID_FILE", "Versi harus berupa workbook Test Case XLSX.");
+        let result: Awaited<ReturnType<typeof previewXlsx>>;
+        try { result = await previewXlsx(version.bytes); }
+        catch { throw new Fault(400, "INVALID_WORKBOOK", "Workbook tidak valid atau tidak didukung."); }
+        return send({ ...result, sourceKind: "job_version", jobId: source.jobId, deliverableId: source.deliverableId, versionId: source.versionId });
+      }
+      assert(/^multipart\/form-data\s*;/i.test(contentType), 415, "MULTIPART_REQUIRED", "Gunakan multipart/form-data.");
+      const raw = await boundedBytes(request, 3 * 1024 * 1024 + 65536);
+      const form = await new Response(new Uint8Array(raw), { headers: { "Content-Type": contentType } }).formData()
+        .catch(() => { throw new Fault(400, "INVALID_MULTIPART", "Form multipart tidak valid."); });
+      const file = form.get("file");
+      assert([...form.keys()].length === 1 && file instanceof File && file.name.toLowerCase().endsWith(".xlsx"), 400, "INVALID_FILE", "Kirim satu file XLSX pada field file.");
+      let result: Awaited<ReturnType<typeof previewXlsx>>;
+      try { result = await previewXlsx(Buffer.from(await file.arrayBuffer())); }
+      catch { throw new Fault(400, "INVALID_WORKBOOK", "Workbook tidak valid atau tidak didukung."); }
+      return send(result);
+    }
     if (url.pathname === "/api/v1/discovery") {
       assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
       const { targetUrl } = await body(request, z.strictObject({ targetUrl: requestUrl }));
@@ -170,6 +203,29 @@ export async function handleRequest(request: Request): Promise<Response> {
     if (url.pathname === "/api/v1/testing/preview") {
       assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
       return send(await previewTestingCsv(request, session.client, config, user.id));
+    }
+    if (url.pathname === "/api/v1/generator/workbooks") {
+      assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      const key = parse(uuidSchema, request.headers.get("idempotency-key"));
+      const input = await body(request, generateWorkbookSchema);
+      const result = await generateWorkbookForJob(session.client, config, user.id, key, input);
+      return send(result.payload, result.status);
+    }
+    const testingXlsxSourceMatch = url.pathname.match(/^\/api\/v1\/testing\/runs\/([^/]+)\/source\.xlsx$/);
+    if (testingXlsxSourceMatch) {
+      assert(request.method === "GET", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      return session.apply(await downloadUploadedTestingWorkbook(session.client, user.id, parse(uuidSchema, testingXlsxSourceMatch[1])));
+    }
+    const testingXlsxMatch = url.pathname.match(/^\/api\/v1\/testing\/runs\/([^/]+)\/export\.xlsx$/);
+    if (testingXlsxMatch) {
+      const runId = parse(uuidSchema, testingXlsxMatch[1]);
+      if (request.method === "POST") {
+        assert(!url.search && !request.headers.get("content-length")?.replace(/^0$/, ""), 400, "INVALID_REQUEST", "Permintaan ekspor tidak boleh berisi data.");
+        const result = await exportTestingRunXlsx(session.client, config, user.id, runId);
+        return send(result.payload, result.status);
+      }
+      assert(request.method === "GET", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      return session.apply(await downloadTestingRunXlsx(session.client, config, user.id, runId));
     }
     const testingExportMatch = url.pathname.match(/^\/api\/v1\/testing\/runs\/([^/]+)\/(export|source)\.csv$/);
     if (testingExportMatch) {

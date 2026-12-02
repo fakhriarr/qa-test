@@ -1,4 +1,5 @@
 import { deliverableCatalog, type DeliverableKind } from "../contracts/requests";
+import { checkXlsxArchive } from "./testing-xlsx";
 
 function validZip(bytes: Buffer): boolean {
   // Accept a bounded, single-disk ZIP with a central directory. Never extract or execute content.
@@ -45,7 +46,11 @@ function validCsv(value: string): boolean {
 
 export function validArtifact(kind: DeliverableKind, fileName: string, bytes: Buffer): boolean {
   const { extension } = deliverableCatalog[kind];
-  if (!/^[A-Za-z0-9][A-Za-z0-9_. -]{0,119}$/.test(fileName) || !fileName.toLowerCase().endsWith("." + extension)) return false;
+  if (!/^[A-Za-z0-9][A-Za-z0-9_. -]{0,119}$/.test(fileName)) return false;
+  if (kind === "test_case" && fileName.toLowerCase().endsWith(".xlsx")) {
+    try { checkXlsxArchive(bytes); return true; } catch { return false; }
+  }
+  if (!fileName.toLowerCase().endsWith("." + extension)) return false;
   if (extension === "zip") return validZip(bytes);
   try {
     const value = new TextDecoder("utf-8", { fatal: true }).decode(bytes);

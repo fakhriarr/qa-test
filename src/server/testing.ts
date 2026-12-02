@@ -37,6 +37,8 @@ import { body, boundedBytes, parse } from "./boundary";
 import type { AppConfig } from "./config";
 import { databaseFault } from "./database-errors";
 import { assert, Fault } from "./errors";
+import { TESTING_XLSX_MAX_BYTES, workbookReferenceCsv } from "./testing-xlsx";
+import { sourceWorkbookPath, storePrivateTestingWorkbook } from "./testing-xlsx-storage";
 import type { VersionBytesLoader } from "./test-runs";
 
 const defaultVersionBytesLoader: VersionBytesLoader = async (...args) => {
@@ -63,7 +65,7 @@ import {
   type StagingTargetResolution,
 } from "./testing-staging";
 
-const MULTIPART_TESTING_MAX_BYTES = TESTING_CSV_MAX_BYTES + 32_768;
+const MULTIPART_TESTING_MAX_BYTES = TESTING_XLSX_MAX_BYTES + 65_536;
 
 export type StagingRuntimeOptions = {
   registry?: StagingRegistryConfig;
@@ -221,7 +223,7 @@ function environmentDto(
     kind: "registered_staging",
     name: row.name,
     label: row.name,
-    description: `${row.base_url} · Runner staging baca-saja (navigasi rute tetap & cek judul/teks).`,
+    description: `${row.base_url} · Runner staging baca-saja + klik navigasi non-submit terisolasi.`,
     baseUrl: row.base_url,
     originUrl: row.origin_url,
     entryPath: resolution.target?.entryPath ?? row.entry_path ?? "/",
@@ -664,6 +666,48 @@ async function resolveTargetEnvironment(
   return { targetEnv, environments: listed.environments };
 }
 
+// XLSX versions are projected to an internal CSV (never executed, never stored); CSV versions pass through unchanged.
+async function versionCsv(artifact: { fileName: string; bytes: Buffer }): Promise<{ fileName: string; csvText: string }> {
+  if (!artifact.fileName.toLowerCase().endsWith(".xlsx")) return { fileName: artifact.fileName, csvText: decodeUtf8Strict(artifact.bytes) };
+  try {
+    return { fileName: artifact.fileName.replace(/\.xlsx$/i, ".csv"), csvText: (await workbookReferenceCsv(artifact.bytes)).csvText };
+  } catch {
+    throw new Fault(422, "INVALID_WORKBOOK", "Workbook tidak valid atau tidak didukung.");
+  }
+}
+
+async function previewUploadedTestingFile(
+  file: File,
+  bytes: Buffer,
+  targetEnv: RegisteredTestEnvironment,
+  environments: readonly RegisteredTestEnvironment[],
+) {
+  const isXlsx = file.name.toLowerCase().endsWith(".xlsx");
+  const source = await versionCsv({ fileName: file.name, bytes });
+  const preview = validateAndPreviewCsv(source.csvText, source.fileName, isXlsx ? "uploaded_xlsx" : "uploaded_csv", {
+    environment: targetEnv,
+    environments,
+  });
+  return {
+    csvText: source.csvText,
+    preview: isXlsx ? { ...preview, fileName: file.name, fileSha256: sha256Hex(bytes), sizeBytes: bytes.length } : preview,
+  };
+}
+
+function validateUploadedTestingFile(file: File, form: FormData) {
+  const isXlsx = file.name.toLowerCase().endsWith(".xlsx");
+  if (isXlsx) {
+    assert(/^[A-Za-z0-9][A-Za-z0-9_. -]{0,119}$/.test(file.name), 400, "INVALID_FILE", "Nama file XLSX tidak valid.");
+    const fields = [...form.keys()];
+    assert(new Set(fields).size === fields.length && fields.every(field => ["file", "environmentId", "note", "selectedCases"].includes(field)),
+      400, "INVALID_MULTIPART", "Field unggahan XLSX tidak valid atau berulang.");
+  }
+  const limit = isXlsx ? TESTING_XLSX_MAX_BYTES : TESTING_CSV_MAX_BYTES;
+  assert(file.size <= limit, 413, "BODY_TOO_LARGE", isXlsx ? "File XLSX melebihi batas 3 MiB." : "File CSV melebihi batas 512 KiB.");
+  assert(file.size > 0, 400, "INVALID_ARTIFACT", "File sumber kosong.");
+  return isXlsx;
+}
+
 export async function previewTestingCsv(
   request: Request,
   client: SupabaseClient,
@@ -679,10 +723,9 @@ export async function previewTestingCsv(
       .catch(() => { throw new Fault(400, "INVALID_MULTIPART", "Form multipart tidak valid."); });
     const file = form.get("file");
     const envRaw = form.get("environmentId");
-    assert(file instanceof File, 400, "INVALID_MULTIPART", "Kirim satu file CSV pada field file.");
+    assert(file instanceof File, 400, "INVALID_MULTIPART", "Kirim satu file CSV atau XLSX pada field file.");
     assert(envRaw === null || typeof envRaw === "string", 400, "INVALID_REQUEST", "environmentId tidak valid.");
-    assert(file.size <= TESTING_CSV_MAX_BYTES, 413, "BODY_TOO_LARGE", "File CSV melebihi batas 512 KiB.");
-    assert(file.size > 0, 400, "INVALID_ARTIFACT", "File CSV kosong.");
+    validateUploadedTestingFile(file, form);
 
     const { targetEnv, environments } = await resolveTargetEnvironment(
       client,
@@ -690,19 +733,15 @@ export async function previewTestingCsv(
       runtime,
     );
     const bytes = Buffer.from(await file.arrayBuffer());
-    const csvText = decodeUtf8Strict(bytes);
-    return validateAndPreviewCsv(csvText, file.name, "uploaded_csv", {
-      environment: targetEnv,
-      environments,
-    });
+    return (await previewUploadedTestingFile(file, bytes, targetEnv, environments)).preview;
   }
 
   const input = await body(request, previewJobVersionSchema);
   const { targetEnv, environments } = await resolveTargetEnvironment(client, input.environmentId, runtime);
   const artifact = await loadVersionBytes(client, config, ownerId, input.jobId, input.deliverableId, input.versionId);
-  assert(artifact.kind === "test_case", 400, "INVALID_REQUEST", "Preview hanya mendukung deliverable Test Case (CSV).");
-  const csvText = decodeUtf8Strict(artifact.bytes);
-  return validateAndPreviewCsv(csvText, artifact.fileName, "job_version", {
+  assert(artifact.kind === "test_case", 400, "INVALID_REQUEST", "Preview hanya mendukung deliverable Test Case (CSV/XLSX).");
+  const source = await versionCsv(artifact);
+  return validateAndPreviewCsv(source.csvText, source.fileName, "job_version", {
     environment: targetEnv,
     environments,
   });
@@ -790,11 +829,10 @@ export async function createAndRunTestingSession(
     const noteRaw = form.get("note");
     const selectedRaw = form.get("selectedCases");
 
-    assert(file instanceof File, 400, "INVALID_MULTIPART", "Kirim satu file CSV pada field file.");
+    assert(file instanceof File, 400, "INVALID_MULTIPART", "Kirim satu file CSV atau XLSX pada field file.");
     assert(envRaw === null || typeof envRaw === "string", 400, "INVALID_REQUEST", "environmentId tidak valid.");
     assert(noteRaw === null || (typeof noteRaw === "string" && noteRaw.length <= 500), 400, "INVALID_REQUEST", "Catatan sesi maksimal 500 karakter.");
-    assert(file.size <= TESTING_CSV_MAX_BYTES, 413, "BODY_TOO_LARGE", "File CSV melebihi batas 512 KiB.");
-    assert(file.size > 0, 400, "INVALID_ARTIFACT", "File CSV kosong.");
+    const isXlsx = validateUploadedTestingFile(file, form);
 
     let customSelections: Array<{ caseKey: string; scenarioId?: string | null; skip?: boolean }> | undefined;
     if (selectedRaw !== null) {
@@ -819,11 +857,7 @@ export async function createAndRunTestingSession(
     }
 
     const bytes = Buffer.from(await file.arrayBuffer());
-    const csvText = decodeUtf8Strict(bytes);
-    const preview = validateAndPreviewCsv(csvText, file.name, "uploaded_csv", {
-      environment: targetEnv,
-      environments: resolvedEnv.environments,
-    });
+    const { csvText, preview } = await previewUploadedTestingFile(file, bytes, targetEnv, resolvedEnv.environments);
     if (!preview.valid) {
       const first = preview.errors[0];
       throw new Fault(
@@ -836,7 +870,7 @@ export async function createAndRunTestingSession(
     const resolvedCases = resolveCasesForRun(preview, targetEnv, customSelections);
     const note = typeof noteRaw === "string" ? noteRaw.trim() : "";
     const fingerprint = sha256Hex(JSON.stringify({
-      sourceKind: "uploaded_csv",
+      sourceKind: preview.sourceKind,
       environmentId: targetEnv.environmentId,
       fileName: preview.fileName,
       fileSha256: preview.fileSha256,
@@ -848,7 +882,6 @@ export async function createAndRunTestingSession(
       p_file_name: preview.fileName,
       p_size_bytes: preview.sizeBytes,
       p_sha256: preview.fileSha256,
-      p_raw_csv: csvText,
       p_idempotency_key: idempotencyKey,
       p_fingerprint: fingerprint,
       p_note: note,
@@ -858,7 +891,12 @@ export async function createAndRunTestingSession(
       rpcArgs.p_test_environment_id = targetEnv.environmentId;
     }
 
-    const created = await client.rpc("qa_create_uploaded_test_run", rpcArgs);
+    if (isXlsx) {
+      await storePrivateTestingWorkbook(client, sourceWorkbookPath(ownerId, preview.fileSha256), bytes, preview.fileSha256);
+    } else {
+      rpcArgs.p_raw_csv = csvText;
+    }
+    const created = await client.rpc(isXlsx ? "qa_create_uploaded_xlsx_test_run" : "qa_create_uploaded_test_run", rpcArgs);
     if (created.error) throw databaseFault(created.error);
     const createdData = created.data as { run: TestingRunRow; replay: boolean };
     createdRunId = createdData.run.run_id;
@@ -872,9 +910,9 @@ export async function createAndRunTestingSession(
     }
 
     const artifact = await loadVersionBytes(client, config, ownerId, input.jobId, input.deliverableId, input.versionId);
-    assert(artifact.kind === "test_case", 400, "INVALID_REQUEST", "Sesi pengujian hanya mendukung deliverable Test Case (CSV).");
-    const csvText = decodeUtf8Strict(artifact.bytes);
-    const preview = validateAndPreviewCsv(csvText, artifact.fileName, "job_version", {
+    assert(artifact.kind === "test_case", 400, "INVALID_REQUEST", "Sesi pengujian hanya mendukung deliverable Test Case (CSV/XLSX).");
+    const source = await versionCsv(artifact);
+    const preview = validateAndPreviewCsv(source.csvText, source.fileName, "job_version", {
       environment: targetEnv,
       environments: resolvedEnv.environments,
     });
@@ -1091,6 +1129,7 @@ async function loadSourceCsvForRun(
   run: TestingRun,
   loadVersionBytes: VersionBytesLoader,
 ): Promise<{ fileName: string; csvText: string }> {
+  assert(!run.fileName.toLowerCase().endsWith(".xlsx"), 409, "CSV_SOURCE_UNAVAILABLE", "Sumber sesi berupa workbook XLSX.");
   if (run.sourceKind === "uploaded_csv" && run.csvSourceId) {
     const { data, error } = await client.from("qa_testing_csv_sources")
       .select("file_name,raw_csv")

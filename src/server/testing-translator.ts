@@ -441,7 +441,7 @@ export function executeStructuredFixturePlan(
   };
 }
 
-const DISALLOWED_STAGING_INTERACTIVE_RE = /\b(login|log\s*in|sign\s*in|masuk\s+akun|logout|register|registrasi|daftar\s+akun|password|kata\s+sandi|oauth|sso|submit|kirim\s+form|kirim\s+pesan|isi\s+kolom|ketik|type\s+into|upload|unggah\s+file|hapus|delete|checkout|bayar|payment|kartu\s+kredit|credit\s+card|webgl|3d\s*render|unity\s+editor|canvas|drag\s+and\s+drop|klik\s+tombol|click\s+button|tekan\s+tombol|press\s+button|recaptcha|captcha|websocket)\b/i;
+const DISALLOWED_STAGING_INTERACTIVE_RE = /\b(login|log\s*in|sign\s*in|masuk\s+akun|logout|register|registrasi|daftar\s+akun|password|kata\s+sandi|oauth|sso|submit|kirim\s+form|kirim\s+pesan|isi\s+kolom|ketik|type\s+into|upload|unggah\s+file|hapus|delete|checkout|bayar|payment|kartu\s+kredit|credit\s+card|webgl|3d\s*render|unity\s+editor|canvas|drag\s+and\s+drop|recaptcha|captcha|websocket)\b/i;
 
 const KNOWN_STAGING_PATH_TO_KEY: Readonly<Record<string, StagingRouteKey>> = {
   "/": "home",
@@ -548,7 +548,18 @@ export function translateCsvCaseForStaging(
       actionPlan: null,
       stagingPlan: null,
       actionSummary: "",
-      blockReason: "Runner staging tahap awal bersifat baca-saja (navigasi rute tetap & cek judul/teks); interaksi klik tombol, form, autentikasi, atau rendering WebGL belum didukung.",
+      blockReason: "Autentikasi, submit form, pembayaran, upload, mutasi data, atau rendering khusus tidak didukung runner staging baca-saja.",
+    };
+  }
+
+  if (/\b(?:klik|click|tap|ketuk|tekan|press)\b/iu.test(`${input.title} ${input.steps}`)) {
+    return {
+      translationStatus: "blocked",
+      scenarioId: null,
+      actionPlan: null,
+      stagingPlan: null,
+      actionSummary: "",
+      blockReason: "Klik membutuhkan runner browser terisolasi dengan egress ditutup. Environment staging saat ini hanya mendukung pemeriksaan HTTP baca-saja.",
     };
   }
 

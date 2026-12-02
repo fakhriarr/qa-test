@@ -55,7 +55,17 @@ export function buildOpenBotDispatchRequest(params: {
       scope: params.job.scope,
       acceptanceCriteria: params.job.acceptanceCriteria,
       deliverables: ["summary", "checks", "findings"] as const,
-      ...(params.requestDetails ? { request: params.requestDetails } : {}),
+      ...(params.requestDetails ? { request: {
+        environment: params.requestDetails.environment,
+        accessRequiresLogin: params.requestDetails.accessRequiresLogin,
+        accessNotes: params.requestDetails.accessNotes,
+        scopeUrls: params.requestDetails.scopeUrls,
+        suggestions: params.requestDetails.suggestions,
+        prohibitions: params.requestDetails.prohibitions,
+        securityPolicy: params.requestDetails.securityPolicy,
+        deliverables: params.requestDetails.deliverables.map(({ deliverableId, kind, uploadUrl, uploadToken }) =>
+          ({ deliverableId, kind, uploadUrl, uploadToken })),
+      } } : {}),
       callback: {
         url: `${params.appOrigin}/api/v1/callbacks/qa`,
         token: params.callbackToken,

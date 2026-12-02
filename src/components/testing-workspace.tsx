@@ -24,6 +24,17 @@ import {
   type UpdateTestingEnvironmentResponse,
 } from "@/contracts/testing";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
+import { formatSharePercent } from "@/components/dashboard-metrics";
+import DashboardShell from "@/components/dashboard-shell";
+import {
+  IconBolt,
+  IconDownload,
+  IconPlus,
+  IconRefresh,
+  IconSearch,
+  IconSpreadsheet,
+  IconUpload,
+} from "@/components/icons";
 import type { SessionContext } from "@/components/session-gate";
 import TestingEnvironmentsCard from "@/components/testing-environments-card";
 import {
@@ -35,10 +46,22 @@ import {
   updateEnvironmentRequest,
   type EnvironmentFormValues,
 } from "@/components/testing-environment-form";
-import { StatusChip, formatBytes, formatDateTime, shortId, type Tone } from "@/components/ui";
+import {
+  TESTING_XLSX_MAX_BYTES,
+  buildUploadedXlsxPreviewForm,
+  buildUploadedXlsxRunForm,
+  buildWorkbookJobVersionPreviewRequest,
+  buildWorkbookUploadPreviewForm,
+  explainXlsxError,
+  isLegacyXlsFileName,
+  isXlsxFileName,
+  isXlsxRunEligibleForExport,
+  type WorkbookPreviewResponse,
+} from "@/components/testing-xlsx-client";
+import { KpiCard, StatusChip, formatBytes, formatDateTime, shortId, type Tone } from "@/components/ui";
 
 const runStatusLabel: Record<TestRunStatus, string> = {
-  created: "Dibuat",
+  created: "Antrean",
   running: "Berjalan",
   completed: "Selesai",
   failed: "Gagal",
@@ -121,12 +144,15 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState("");
 
-  const [sourceKind, setSourceKind] = useState<TestingSourceKind>("uploaded_csv");
+  const [sourceKind, setSourceKind] = useState<TestingSourceKind>("job_version");
   const [environmentId, setEnvironmentId] = useState<TestingEnvironmentId>(SYNTHETIC_ENVIRONMENT_ID);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileNotice, setFileNotice] = useState("");
   const [selectedExistingKey, setSelectedExistingKey] = useState<string>("");
   const [note, setNote] = useState("");
   const [showCasesPreview, setShowCasesPreview] = useState(false);
+  const [showWorkbookCases, setShowWorkbookCases] = useState(false);
+  const [runQuery, setRunQuery] = useState("");
 
   const [creatingEnv, setCreatingEnv] = useState(false);
   const [updatingEnv, setUpdatingEnv] = useState(false);
@@ -140,6 +166,8 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   const [checksByEnvironment, setChecksByEnvironment] = useState<Record<string, TestingEnvironmentConnectionCheck>>({});
 
   const [preview, setPreview] = useState<TestingCsvPreviewResponse | null>(null);
+  const [workbookPreview, setWorkbookPreview] = useState<WorkbookPreviewResponse | null>(null);
+  const [workbookPreviewError, setWorkbookPreviewError] = useState("");
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState("");
   const [submitErrors, setSubmitErrors] = useState<CsvValidationError[]>([]);
@@ -216,6 +244,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     if (existingSources.length > 0) {
       const active = existingSources.find(item => item.isActive) ?? existingSources[0];
       setSelectedExistingKey(optionKey(active));
+      setSourceKind("job_version");
+    } else {
+      setSourceKind("uploaded_csv");
     }
   }, [catalog, existingSources]);
 
@@ -224,16 +255,122 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     [existingSources, selectedExistingKey],
   );
 
+  const selectedExistingIsXlsx = Boolean(selectedExisting && isXlsxFileName(selectedExisting.fileName));
+  const selectedUploadIsXlsx = Boolean(selectedFile && isXlsxFileName(selectedFile.name));
+
+  const workbookCaseByKey = useMemo(() => {
+    const map = new Map<string, WorkbookPreviewResponse["cases"][number]>();
+    for (const item of workbookPreview?.cases ?? []) {
+      map.set(item.key, item);
+    }
+    return map;
+  }, [workbookPreview]);
+
+  const workbookSheetCount = useMemo(() => {
+    if (!workbookPreview) return 0;
+    return new Set(workbookPreview.cases.map(item => item.sheet)).size;
+  }, [workbookPreview]);
+
   const selectedEnv = useMemo(
     () => environments.find(env => env.environmentId === environmentId) ?? environments[0] ?? null,
     [environments, environmentId],
   );
 
+  const metrics = useMemo(() => {
+    let passed = 0;
+    let failed = 0;
+    let blocked = 0;
+    let totalCases = 0;
+    let activeRuns = 0;
+    const completedTimes: string[] = [];
+    const activeTimes: string[] = [];
+    const problemTimes: string[] = [];
+    const allTimes: string[] = [];
+
+    for (const run of runs) {
+      const stamp = run.finishedAt ?? run.startedAt ?? run.createdAt;
+      allTimes.push(stamp);
+      passed += run.counts.passed;
+      failed += run.counts.failed;
+      blocked += run.counts.blocked;
+      totalCases += run.counts.total;
+      if (run.status === "running" || run.status === "created") {
+        activeRuns += 1;
+        activeTimes.push(stamp);
+      }
+      if (run.status === "completed") completedTimes.push(stamp);
+      if (run.status === "failed" || run.counts.failed > 0 || run.counts.blocked > 0) {
+        problemTimes.push(stamp);
+      }
+    }
+    return {
+      totalRuns: runs.length,
+      activeRuns,
+      passed,
+      failed,
+      blocked,
+      totalCases,
+      allTimes,
+      completedTimes,
+      activeTimes,
+      problemTimes,
+    };
+  }, [runs]);
+
+  const filteredRuns = useMemo(() => {
+    const needle = runQuery.trim().toLowerCase();
+    if (!needle) return runs;
+    return runs.filter(run =>
+      [run.fileName, run.runId, run.environmentName ?? "", run.note ?? "", runStatusLabel[run.status]]
+        .join(" ")
+        .toLowerCase()
+        .includes(needle),
+    );
+  }, [runs, runQuery]);
+
   const runPreviewForFile = useCallback(async (file: File, targetEnvironmentId: TestingEnvironmentId) => {
     const seq = ++previewSeq.current;
     setPreviewLoading(true);
     setPreviewError("");
+    setWorkbookPreviewError("");
     setPreview(null);
+    setWorkbookPreview(null);
+
+    if (isXlsxFileName(file.name)) {
+      if (file.size > TESTING_XLSX_MAX_BYTES) {
+        setPreviewLoading(false);
+        setWorkbookPreviewError(`Ukuran workbook ${formatBytes(file.size)} melebihi batas maksimal ${formatBytes(TESTING_XLSX_MAX_BYTES)}.`);
+        return;
+      }
+      try {
+        const result = await apiRequest<WorkbookPreviewResponse>("/testing/workbooks/preview", {
+          method: "POST",
+          body: buildWorkbookUploadPreviewForm(file),
+          signal,
+        });
+        if (seq !== previewSeq.current) return;
+        setWorkbookPreview(result);
+        try {
+          const runnerPreview = await apiRequest<TestingCsvPreviewResponse>("/testing/preview", {
+            method: "POST",
+            body: buildUploadedXlsxPreviewForm(file, targetEnvironmentId),
+            signal,
+          });
+          if (seq !== previewSeq.current) return;
+          setPreview(runnerPreview);
+        } catch (caughtRunner) {
+          if (seq !== previewSeq.current || signal.aborted || onAuthFailure(caughtRunner)) return;
+          setPreviewError(explainXlsxError(caughtRunner, errorText(caughtRunner)));
+        }
+      } catch (caught) {
+        if (seq !== previewSeq.current || signal.aborted || onAuthFailure(caught)) return;
+        setWorkbookPreviewError(explainXlsxError(caught, errorText(caught)));
+      } finally {
+        if (seq === previewSeq.current) setPreviewLoading(false);
+      }
+      return;
+    }
+
     if (file.size > TESTING_CSV_MAX_BYTES) {
       setPreviewLoading(false);
       setPreviewError(`Ukuran file ${formatBytes(file.size)} melebihi batas maksimal ${formatBytes(TESTING_CSV_MAX_BYTES)}.`);
@@ -265,25 +402,60 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     const seq = ++previewSeq.current;
     setPreviewLoading(true);
     setPreviewError("");
+    setWorkbookPreviewError("");
     setPreview(null);
-    try {
-      const result = await apiRequest<TestingCsvPreviewResponse>("/testing/preview", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sourceKind: "job_version",
-          environmentId: targetEnvironmentId,
-          jobId: option.jobId,
-          deliverableId: option.deliverableId,
-          versionId: option.versionId,
-        }),
+    setWorkbookPreview(null);
+
+    const isXlsx = isXlsxFileName(option.fileName);
+    const runnerPreviewPromise = apiRequest<TestingCsvPreviewResponse>("/testing/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sourceKind: "job_version",
+        environmentId: targetEnvironmentId,
+        jobId: option.jobId,
+        deliverableId: option.deliverableId,
+        versionId: option.versionId,
+      }),
+      signal,
+    }).then(data => ({ ok: true as const, data }))
+      .catch(caught => ({ ok: false as const, error: caught }));
+
+    const workbookReq = isXlsx
+      ? buildWorkbookJobVersionPreviewRequest({
+        jobId: option.jobId,
+        deliverableId: option.deliverableId,
+        versionId: option.versionId,
+      })
+      : null;
+
+    const workbookPreviewPromise = workbookReq
+      ? apiRequest<WorkbookPreviewResponse>(workbookReq.path, {
+        method: workbookReq.method,
+        headers: workbookReq.headers,
+        body: workbookReq.body,
         signal,
-      });
-      if (seq !== previewSeq.current) return;
-      setPreview(result);
-    } catch (caught) {
-      if (seq !== previewSeq.current || signal.aborted || onAuthFailure(caught)) return;
-      setPreviewError(errorText(caught));
+      }).then(data => ({ ok: true as const, data }))
+        .catch(caught => ({ ok: false as const, error: caught }))
+      : Promise.resolve(null);
+
+    try {
+      const [runnerOutcome, workbookOutcome] = await Promise.all([runnerPreviewPromise, workbookPreviewPromise]);
+      if (seq !== previewSeq.current || signal.aborted) return;
+
+      if (workbookOutcome) {
+        if (workbookOutcome.ok) {
+          setWorkbookPreview(workbookOutcome.data);
+        } else if (!onAuthFailure(workbookOutcome.error)) {
+          setWorkbookPreviewError(explainXlsxError(workbookOutcome.error, errorText(workbookOutcome.error)));
+        }
+      }
+
+      if (runnerOutcome.ok) {
+        setPreview(runnerOutcome.data);
+      } else if (!onAuthFailure(runnerOutcome.error)) {
+        setPreviewError(explainXlsxError(runnerOutcome.error, errorText(runnerOutcome.error)));
+      }
     } finally {
       if (seq === previewSeq.current) setPreviewLoading(false);
     }
@@ -295,7 +467,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
         void runPreviewForExisting(selectedExisting, environmentId);
       } else {
         setPreview(null);
+        setWorkbookPreview(null);
         setPreviewError("");
+        setWorkbookPreviewError("");
       }
       return;
     }
@@ -303,7 +477,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
       void runPreviewForFile(selectedFile, environmentId);
     } else {
       setPreview(null);
+      setWorkbookPreview(null);
       setPreviewError("");
+      setWorkbookPreviewError("");
     }
   }, [sourceKind, selectedExisting, selectedFile, environmentId, runPreviewForExisting, runPreviewForFile]);
 
@@ -373,9 +549,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     }
   }
 
-  async function handleUpdateEnvironment(environmentId: string, values: EnvironmentFormValues): Promise<boolean> {
+  async function handleUpdateEnvironment(targetEnvId: string, values: EnvironmentFormValues): Promise<boolean> {
     if (updatingEnv) return false;
-    const current = environments.find(env => env.environmentId === environmentId);
+    const current = environments.find(env => env.environmentId === targetEnvId);
     if (!current || current.isBuiltIn) {
       setUpdateEnvError("Environment tidak ditemukan pada daftar terbaru. Muat ulang lalu coba lagi.");
       return false;
@@ -385,7 +561,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
       setUpdateEnvError(parsed.message);
       return false;
     }
-    const request = updateEnvironmentRequest(environmentId, parsed.data);
+    const request = updateEnvironmentRequest(targetEnvId, parsed.data);
 
     setUpdatingEnv(true);
     setUpdateEnvError("");
@@ -401,7 +577,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
       setEnvironmentId(res.selectedEnvironmentId);
       setChecksByEnvironment(currentChecks => {
         const next = { ...currentChecks };
-        delete next[environmentId];
+        delete next[targetEnvId];
         return next;
       });
       resetSubmissionKey();
@@ -415,9 +591,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     }
   }
 
-  async function handleDeleteEnvironment(environmentId: string): Promise<boolean> {
+  async function handleDeleteEnvironment(targetEnvId: string): Promise<boolean> {
     if (deletingEnv) return false;
-    const request = deleteEnvironmentRequest(environmentId);
+    const request = deleteEnvironmentRequest(targetEnvId);
     setDeletingEnv(true);
     setDeleteEnvError("");
     setCheckEnvError("");
@@ -430,7 +606,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
       setEnvironmentId(res.selectedEnvironmentId);
       setChecksByEnvironment(currentChecks => {
         const next = { ...currentChecks };
-        delete next[environmentId];
+        delete next[targetEnvId];
         return next;
       });
       resetSubmissionKey();
@@ -469,18 +645,34 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   function handleSourceChange(next: TestingSourceKind) {
     setSourceKind(next);
     setShowCasesPreview(false);
+    setShowWorkbookCases(false);
+    setFileNotice("");
     resetSubmissionKey();
   }
 
   function handleFileChange(file: File | null) {
-    setSelectedFile(file);
+    setFileNotice("");
     setShowCasesPreview(false);
+    setShowWorkbookCases(false);
     resetSubmissionKey();
+    if (file && isLegacyXlsFileName(file.name)) {
+      setSelectedFile(null);
+      setPreview(null);
+      setWorkbookPreview(null);
+      setPreviewError("");
+      setWorkbookPreviewError("");
+      setFileNotice(
+        `File "${file.name}" memakai format lama .xls yang tidak didukung. Simpan ulang sebagai .xlsx (maks. 3 MiB) atau .csv (maks. 512 KiB) untuk pratinjau, jalankan sesi, dan ekspor hasil.`,
+      );
+      return;
+    }
+    setSelectedFile(file);
   }
 
   function loadSyntheticSample() {
     const sample = new File([SYNTHETIC_SAMPLE_CSV], "contoh_fixture_sintetis.csv", { type: "text/csv" });
     setSourceKind("uploaded_csv");
+    setFileNotice("");
     setSelectedFile(sample);
     setShowCasesPreview(true);
     resetSubmissionKey();
@@ -501,6 +693,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   function handleExistingChange(key: string) {
     setSelectedExistingKey(key);
     setShowCasesPreview(false);
+    setShowWorkbookCases(false);
     resetSubmissionKey();
   }
 
@@ -518,10 +711,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     try {
       let result: CreateRunResponse;
       if (sourceKind === "uploaded_csv" && selectedFile) {
-        const form = new FormData();
-        form.append("file", selectedFile, selectedFile.name);
-        form.append("environmentId", environmentId);
-        if (note.trim()) form.append("note", note.trim());
+        const form = buildUploadedXlsxRunForm(selectedFile, environmentId, note);
         result = await apiRequest<CreateRunResponse>("/testing/runs", {
           method: "POST",
           headers: { "Idempotency-Key": key },
@@ -559,14 +749,18 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
         setRetryReady(false);
         setSubmitErrors(extractCsvErrors(caught.details));
         setSubmitError(errorText(caught));
+      } else if (caught instanceof HttpError && caught.code === "INVALID_WORKBOOK") {
+        idempotencyKeyRef.current = null;
+        setRetryReady(false);
+        setSubmitError(explainXlsxError(caught, errorText(caught)));
       } else if (caught instanceof HttpError && caught.status >= 400 && caught.status < 500 && caught.status !== 409) {
         idempotencyKeyRef.current = null;
         setRetryReady(false);
-        setSubmitError(errorText(caught));
+        setSubmitError(explainXlsxError(caught, errorText(caught)));
       } else {
         // Pertahankan Idempotency-Key agar retry aman tanpa sesi atau draf bug ganda.
         setRetryReady(true);
-        setSubmitError(`Pengiriman belum terkonfirmasi. ${errorText(caught)} Klik coba ulang untuk mengirim dengan kunci idempoten yang sama tanpa membuat sesi atau draf bug ganda.`);
+        setSubmitError(`Pengiriman belum terkonfirmasi. ${explainXlsxError(caught, errorText(caught))} Klik coba ulang untuk mengirim dengan kunci idempoten yang sama tanpa membuat sesi atau draf bug ganda.`);
       }
     } finally {
       setSubmitting(false);
@@ -595,61 +789,96 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   ));
 
   return (
-    <main className="shell">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">QA</span>
-          <span className="brand-text"><strong>Dashboard QA</strong><span>Menu Testing &amp; otomasi terbatas</span></span>
-        </div>
-        <nav className="topbar-nav" aria-label="Navigasi utama">
-          <Link className="nav-link" href="/">Permintaan</Link>
-          <Link className="nav-link" href="/testing" aria-current="page">Testing</Link>
-        </nav>
-        <div className="topbar-account">
-          <span>{user.email ?? "Akun aktif"}</span>
-          <button type="button" className="link-button" onClick={onLogout}>Keluar</button>
-        </div>
-      </header>
-
-      <section className="page-head" aria-labelledby="testing-title">
-        <div>
-          <p className="eyebrow">MENU TESTING</p>
-          <h1 id="testing-title">Jalankan test case CSV</h1>
-          <p className="page-lede">
-            Tambah atau pilih environment uji terdaftar, cek koneksi halaman awal, periksa pratinjau pemetaan skenario tetap dan alasan terblokir, lalu jalankan dalam satu tindakan.
+    <DashboardShell
+      active="automation"
+      userEmail={user.email}
+      onLogout={onLogout}
+      automationBadgeCount={loadState === "ready" ? runs.length : undefined}
+    >
+      <section className="page-header" aria-labelledby="testing-title">
+        <div className="page-header-copy">
+          <h1 id="testing-title">Automation Testing</h1>
+          <p className="page-subtitle">
+            Pilih versi Test Case dari dashboard atau unggah file CSV/XLSX, verifikasi environment, jalankan sesi, lalu simpan &amp; unduh versi hasil tanpa menimpa dokumen sumber.
           </p>
         </div>
-        <div className="page-actions">
-          <span className="fixture-pill">
+        <div className="page-header-actions">
+          <span className={`env-active-pill ${isRealEnvSelected ? "is-real" : "is-fixture"}`}>
             {isRealEnvSelected
               ? `Environment: ${selectedEnv?.label ?? "Staging HTTPS terdaftar"}`
-              : "Fixture sintetis · Bukan tes target asli"}
+              : "Mode aktif: Fixture sintetis"}
           </span>
+          <Link className="button button-primary" href="/permintaan/baru">
+            <IconPlus size={15} />
+            <span>Generate Test Case</span>
+          </Link>
         </div>
       </section>
 
-      {isRealEnvSelected ? (
-        <div className="banner banner-info fixture-banner" role="note">
-          <strong>Environment HTTPS terdaftar dipilih ({selectedEnv?.label}).</strong>
-          <p>
-            Browser tidak pernah memindai, melakukan crawling, atau mengirim request langsung ke URL input. Registry server menentukan entry point baca-saja dan skenario tetap (navigasi rute terdaftar serta cek judul/teks). Case tanpa mapping skenario tetap atau gangguan koneksi akan tercatat <strong>Terblokir</strong> tanpa membuat draf Bug Report palsu.
-          </p>
+      <section className="kpi-grid" aria-label="Ringkasan sesi automation testing">
+        <KpiCard
+          label="Total Sesi"
+          value={metrics.totalRuns}
+          sublabel={`${metrics.activeRuns} berjalan`}
+          detail={`${existingSources.length} versi sumber`}
+          variant="progress"
+          timestamps={metrics.allTimes}
+          loading={loadState === "loading"}
+        />
+        <KpiCard
+          label="Case Lulus"
+          value={metrics.passed}
+          sublabel={formatSharePercent(metrics.passed, metrics.totalCases)}
+          detail={`dari ${metrics.totalCases} case`}
+          variant="finished"
+          timestamps={metrics.completedTimes}
+          loading={loadState === "loading"}
+        />
+        <KpiCard
+          label="Case Terblokir"
+          value={metrics.blocked}
+          sublabel={formatSharePercent(metrics.blocked, metrics.totalCases)}
+          detail="tanpa mapping / klik / koneksi"
+          variant="pending"
+          timestamps={metrics.problemTimes}
+          loading={loadState === "loading"}
+        />
+        <KpiCard
+          label="Gagal & Draf Bug"
+          value={metrics.failed}
+          sublabel={`${bugDrafts.length} draf bug`}
+          detail="assertion berbukti"
+          variant="blocked"
+          timestamps={metrics.problemTimes}
+          loading={loadState === "loading"}
+        />
+      </section>
+
+      <div className={`banner ${isRealEnvSelected ? "banner-info" : "banner-warn"} fixture-banner`} role="note">
+        <div className="banner-title-row">
+          <strong>
+            {isRealEnvSelected
+              ? `Environment HTTPS terdaftar aktif (${selectedEnv?.label}) · Dukungan XLSX & batas runner`
+              : "Mode Fixture Sintetis aktif (bukan pengujian situs target asli) · Dukungan XLSX & batas runner"}
+          </strong>
+          <span className="capability-pill capability-ready">Pratinjau, run, dan ekspor CSV/XLSX</span>
         </div>
-      ) : (
-        <div className="banner banner-warn fixture-banner" role="note">
-          <strong>Sesi berjalan pada lingkungan fixture sintetis bawaan (bukan situs target asli).</strong>
-          <p>
-            File CSV sumber disimpan immutable sebagai referensi berstatus <strong>Draft</strong>; artefak dan hasil job lama tidak diubah. Untuk menguji staging aplikasi, klik <strong>+ Tambah environment</strong> di bawah lalu jalankan <strong>Cek koneksi</strong>.
-          </p>
+        <p>
+          <strong>Status dukungan aktual:</strong> Versi Test Case <strong>.xlsx</strong> maupun <strong>.csv</strong> dari dashboard maupun unggahan privat dapat dipratinjau, dijalankan pada mode environment terpilih, dan hasil <strong>Lulus/Gagal</strong> dari run XLSX disimpan sebagai versi workbook baru tanpa menimpa sumber. Jalur unggahan <strong>.xlsx</strong> memerlukan migrasi <strong>015</strong> pada database &amp; Storage (belum diterapkan/diverifikasi di Supabase live). Aksi <strong>klik staging tetap ditandai Terblokir</strong> (tanpa fetch/bukti palsu karena belum ada worker browser terisolasi dengan kontrol egress). Generator lokal berbasis aturan (PDF &amp; DOCX lokal, bukan AI; butuh migrasi 013 &amp; 014 yang belum diterapkan) tersedia pada halaman detail permintaan.
+        </p>
+      </div>
+
+      {loadState === "loading" && (
+        <div className="empty-box" role="status">
+          <strong>Memuat ruang Automation Testing…</strong>
+          <span>Mengambil daftar versi test case, environment uji, riwayat sesi, dan draf bug.</span>
         </div>
       )}
 
-      {loadState === "loading" && <p className="empty" role="status">Memuat katalog Testing, daftar environment, dan riwayat sesi…</p>}
-
       {loadState === "error" && (
-        <div className="empty" role="alert">
-          <strong>Menu Testing belum dapat dimuat</strong>
-          <p>{loadError}</p>
+        <div className="empty-box" role="alert">
+          <strong>Automation Testing belum dapat dimuat</strong>
+          <span>{loadError}</span>
           <button type="button" className="button button-primary" onClick={() => void loadAll()}>Coba lagi</button>
         </div>
       )}
@@ -659,49 +888,39 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
           <section className="panel" aria-labelledby="runner-form-title">
             <div className="panel-head">
               <div>
-                <h2 id="runner-form-title">Mulai sesi Testing</h2>
-                <p className="panel-lede">Pilih atau tambahkan environment uji, lalu unggah CSV baru atau pilih versi Test Case lama.</p>
+                <h2 id="runner-form-title">Jalankan Sesi Automation</h2>
+                <p className="panel-lede">
+                  Atur environment uji, pilih versi dashboard (XLSX/CSV) atau unggah file CSV atau XLSX, periksa pratinjau, lalu jalankan.
+                </p>
               </div>
             </div>
 
-            <TestingEnvironmentsCard
-              environments={environments}
-              selectedEnvironmentId={environmentId}
-              checks={checksByEnvironment}
-              onSelectEnvironment={nextId => void handleSelectEnvironment(nextId)}
-              onCreateEnvironment={handleCreateEnvironment}
-              onUpdateEnvironment={handleUpdateEnvironment}
-              onDeleteEnvironment={handleDeleteEnvironment}
-              onCheckConnection={handleCheckConnection}
-              creating={creatingEnv}
-              updating={updatingEnv}
-              deleting={deletingEnv}
-              checking={checkingEnv}
-              selecting={selectingEnv}
-              createError={createEnvError}
-              updateError={updateEnvError}
-              deleteError={deleteEnvError}
-              checkError={checkEnvError}
-              disabled={submitting}
-            />
+            <div id="environments">
+              <TestingEnvironmentsCard
+                environments={environments}
+                selectedEnvironmentId={environmentId}
+                checks={checksByEnvironment}
+                onSelectEnvironment={nextId => void handleSelectEnvironment(nextId)}
+                onCreateEnvironment={handleCreateEnvironment}
+                onUpdateEnvironment={handleUpdateEnvironment}
+                onDeleteEnvironment={handleDeleteEnvironment}
+                onCheckConnection={handleCheckConnection}
+                creating={creatingEnv}
+                updating={updatingEnv}
+                deleting={deletingEnv}
+                checking={checkingEnv}
+                selecting={selectingEnv}
+                createError={createEnvError}
+                updateError={updateEnvError}
+                deleteError={deleteEnvError}
+                checkError={checkEnvError}
+                disabled={submitting}
+              />
+            </div>
 
             <fieldset className="field">
-              <legend className="field-label">Sumber Test Case CSV</legend>
-              <div className="source-tabs" role="radiogroup" aria-label="Pilih sumber CSV">
-                <label className={`source-tab ${sourceKind === "uploaded_csv" ? "is-active" : ""}`}>
-                  <input
-                    type="radio"
-                    name="sourceKind"
-                    value="uploaded_csv"
-                    checked={sourceKind === "uploaded_csv"}
-                    onChange={() => handleSourceChange("uploaded_csv")}
-                    disabled={submitting}
-                  />
-                  <span>
-                    <strong>Unggah CSV baru</strong>
-                    <small>Simpan sebagai sumber CSV immutable (maks. 512 KiB)</small>
-                  </span>
-                </label>
+              <legend className="field-label">Sumber Dokumen Test Case</legend>
+              <div className="source-tabs" role="radiogroup" aria-label="Pilih sumber dokumen test case">
                 <label className={`source-tab ${sourceKind === "job_version" ? "is-active" : ""}`}>
                   <input
                     type="radio"
@@ -712,8 +931,22 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     disabled={submitting}
                   />
                   <span>
-                    <strong>Versi Test Case lama</strong>
-                    <small>{existingSources.length} versi tersimpan dari job milikmu</small>
+                    <strong>Pilih dari Dashboard (CSV / XLSX)</strong>
+                    <small>{existingSources.length} versi tersimpan · dukung preview, run &amp; ekspor versi baru</small>
+                  </span>
+                </label>
+                <label className={`source-tab ${sourceKind === "uploaded_csv" ? "is-active" : ""}`}>
+                  <input
+                    type="radio"
+                    name="sourceKind"
+                    value="uploaded_csv"
+                    checked={sourceKind === "uploaded_csv"}
+                    onChange={() => handleSourceChange("uploaded_csv")}
+                    disabled={submitting}
+                  />
+                  <span>
+                    <strong>Unggah File (CSV / XLSX)</strong>
+                    <small>CSV maks. 512 KiB · XLSX maks. 3 MiB</small>
                   </span>
                 </label>
               </div>
@@ -721,23 +954,46 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
             {sourceKind === "uploaded_csv" ? (
               <div className="field testing-source-field">
-                <label className="field-label" htmlFor="testing-csv-file">File CSV Test Case (.csv)</label>
-                <input
-                  id="testing-csv-file"
-                  className="input file-input"
-                  type="file"
-                  accept=".csv,text/csv"
-                  disabled={submitting}
-                  onChange={event => handleFileChange(event.target.files?.[0] ?? null)}
-                />
+                <div className="field-label-row">
+                  <label className="field-label" htmlFor="testing-csv-file">File Test Case (.csv atau .xlsx)</label>
+                  <div className="tag-list">
+                    <span className="capability-pill capability-ready">.csv</span>
+                    <span className="capability-pill capability-privacy">.xlsx</span>
+                  </div>
+                </div>
+                <label className="upload-dropzone" htmlFor="testing-csv-file">
+                  <IconUpload size={18} />
+                  <div>
+                    <strong>{selectedFile ? selectedFile.name : "Pilih file .csv atau .xlsx"}</strong>
+                    <span>
+                      {selectedFile
+                        ? selectedUploadIsXlsx
+                          ? `${formatBytes(selectedFile.size)} · Workbook XLSX disimpan privat saat run`
+                          : `${formatBytes(selectedFile.size)} · CSV UTF-8 disimpan immutable sebagai Draft`
+                        : `CSV maks. ${formatBytes(TESTING_CSV_MAX_BYTES)} (run & ekspor CSV) · XLSX maks. ${formatBytes(TESTING_XLSX_MAX_BYTES)} (template 15 kolom)`}
+                    </span>
+                  </div>
+                  <input
+                    id="testing-csv-file"
+                    className="visually-hidden"
+                    type="file"
+                    accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    disabled={submitting}
+                    onChange={event => handleFileChange(event.target.files?.[0] ?? null)}
+                  />
+                </label>
+                {fileNotice && (
+                  <p className="banner banner-warn requirement-gap-note" role="alert">{fileNotice}</p>
+                )}
                 <div className="sample-csv-row">
                   <button
                     type="button"
-                    className="button button-quiet"
+                    className="button button-quiet button-sm"
                     disabled={submitting}
                     onClick={loadSyntheticSample}
                   >
-                    Muat contoh CSV fixture sintetis
+                    <IconSpreadsheet size={15} />
+                    <span>Muat contoh CSV fixture sintetis</span>
                   </button>
                   <button
                     type="button"
@@ -747,19 +1003,25 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   >
                     Unduh contoh CSV
                   </button>
-                  {selectedFile && (
-                    <span className="help sample-file-active">Dipilih: <strong className="mono">{selectedFile.name}</strong></span>
-                  )}
                 </div>
                 <p className="help">
-                  Format CSV UTF-8 RFC 4180, maksimal {formatBytes(TESTING_CSV_MAX_BYTES)} dan 200 case per sesi. File sumber disimpan utuh sebagai Draft.
+                  Saat run dimulai, sumber XLSX disimpan secara privat (memerlukan migrasi 015 pada database &amp; Storage, belum diterapkan di live). Simpan hasil lulus atau gagal sebagai versi workbook baru (Draft v2) dari halaman sesi tanpa menimpa sumber.
                 </p>
               </div>
             ) : (
               <div className="field testing-source-field">
-                <label className="field-label" htmlFor="testing-existing-version">Pilih versi Test Case dari job lama</label>
+                <div className="field-label-row">
+                  <label className="field-label" htmlFor="testing-existing-version">Pilih versi Test Case dari dashboard</label>
+                  {selectedExisting && (
+                    <span className={`capability-pill ${selectedExistingIsXlsx ? "capability-privacy" : "capability-ready"}`}>
+                      {selectedExistingIsXlsx ? "Format: Workbook XLSX" : "Format: CSV"}
+                    </span>
+                  )}
+                </div>
                 {existingSources.length === 0 ? (
-                  <p className="empty-inline">Belum ada versi Test Case CSV yang siap di job lama. Gunakan jalur Unggah CSV baru.</p>
+                  <div className="empty-inline-box">
+                    <p className="empty-inline">Belum ada versi Test Case (CSV/XLSX) yang siap di dashboard. Gunakan tab Unggah File atau buat permintaan baru.</p>
+                  </div>
                 ) : (
                   <select
                     id="testing-existing-version"
@@ -768,11 +1030,14 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     onChange={event => handleExistingChange(event.target.value)}
                     disabled={submitting}
                   >
-                    {existingSources.map(item => (
-                      <option key={optionKey(item)} value={optionKey(item)}>
-                        v{item.versionNumber} · {item.fileName} ({item.isActive ? "Aktif" : "Versi lama"} · {item.documentStatus === "final" ? "Final" : "Draft"}) — {item.targetUrl}
-                      </option>
-                    ))}
+                    {existingSources.map(item => {
+                      const fmt = isXlsxFileName(item.fileName) ? "XLSX" : "CSV";
+                      return (
+                        <option key={optionKey(item)} value={optionKey(item)}>
+                          [{fmt}] v{item.versionNumber} · {item.fileName} ({item.isActive ? "Aktif" : "Versi lama"} · {item.documentStatus === "final" ? "Final" : "Draft"}) — {item.targetUrl}
+                        </option>
+                      );
+                    })}
                   </select>
                 )}
               </div>
@@ -790,13 +1055,95 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   setNote(event.target.value);
                   resetSubmissionKey();
                 }}
-                placeholder="Contoh: uji skenario navigasi pada Unity Staging"
+                placeholder="Contoh: cek halaman beranda dan navigasi setelah rilis"
                 disabled={submitting}
               />
             </div>
 
-            {previewLoading && <p className="empty-inline" role="status">Memvalidasi struktur CSV dan memetakan skenario tetap untuk environment terpilih…</p>}
-            {previewError && <p className="banner banner-error" role="alert">Pratinjau gagal. {previewError}</p>}
+            {previewLoading && (
+              <p className="empty-inline" role="status">
+                {selectedUploadIsXlsx || selectedExistingIsXlsx
+                  ? "Memeriksa arsip workbook XLSX (15 kolom, tanpa eksekusi makro/formula) dan menyiapkan pratinjau…"
+                  : "Memvalidasi struktur test case dan memetakan skenario untuk environment terpilih…"}
+              </p>
+            )}
+
+            {workbookPreviewError && (
+              <p className="banner banner-error" role="alert">
+                <strong>Pratinjau workbook XLSX gagal.</strong> {workbookPreviewError}
+              </p>
+            )}
+
+            {workbookPreview && (
+              <div className="workbook-preview-box" role="region" aria-label="Pratinjau struktur workbook XLSX">
+                <div className="preview-summary-head">
+                  <div>
+                    <div className="run-row-title">
+                      <strong>Pratinjau struktur workbook XLSX</strong>
+                      <span className="artifact-badge artifact-badge-version">
+                        {workbookPreview.sourceKind === "job_version" ? "Versi dashboard XLSX" : "Unggahan XLSX"}
+                      </span>
+                    </div>
+                    <p className="help">
+                      {workbookPreview.cases.length} test case terbaca di {workbookSheetCount} sheet · SHA-256 file{" "}
+                      <span className="mono">{workbookPreview.fileHash.slice(0, 12)}…</span> · Hash model{" "}
+                      <span className="mono">{workbookPreview.sourceHash.slice(0, 12)}…</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="link-button"
+                    aria-expanded={showWorkbookCases}
+                    onClick={() => setShowWorkbookCases(current => !current)}
+                  >
+                    {showWorkbookCases ? "Sembunyikan daftar workbook" : `Lihat struktur ${workbookPreview.cases.length} case`}
+                  </button>
+                </div>
+
+                {workbookPreview.cases.length === 0 && (
+                  <p className="preview-warning-note">
+                    Tidak ada baris test case yang ditemukan di bawah header 15 kolom baris 12.
+                  </p>
+                )}
+
+                {showWorkbookCases && workbookPreview.cases.length > 0 && (
+                  <ul className="preview-cases-list">
+                    {workbookPreview.cases.map(item => (
+                      <li key={item.key} className="preview-case-item">
+                        <div className="preview-case-top">
+                          <div className="run-row-title">
+                            <span className="artifact-badge artifact-badge-archived mono">
+                              {item.sheet} · Baris {item.row}
+                            </span>
+                            {item.tcId ? (
+                              <strong className="mono">{item.tcId}</strong>
+                            ) : (
+                              <span className="artifact-badge artifact-badge-draft">TC ID kosong (dipertahankan)</span>
+                            )}
+                            <span>{item.title}</span>
+                          </div>
+                          <span className="mono workbook-key-tag" title="Key pemetaan internal (sheet + baris + judul)">
+                            {item.key.slice(0, 12)}…
+                          </span>
+                        </div>
+                        {item.steps && (
+                          <p className="preview-case-detail">
+                            Langkah: {item.steps}
+                          </p>
+                        )}
+                        {item.expected && (
+                          <p className="preview-case-detail">
+                            Expected: {item.expected}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {previewError && <p className="banner banner-error" role="alert">Pratinjau runner gagal. {previewError}</p>}
 
             {allValidationErrors.length > 0 && (
               <div className="csv-errors-box" role="alert">
@@ -819,11 +1166,11 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   <div>
                     <strong>
                       {preview.hasRunnableCases
-                        ? "CSV valid · Siap dijalankan"
-                        : "CSV valid · Belum ada case yang bisa dijalankan"}
+                        ? ((selectedExistingIsXlsx || selectedUploadIsXlsx) ? "Workbook XLSX valid · Siap dijalankan pada runner" : "Dokumen CSV valid · Siap dijalankan")
+                        : ((selectedExistingIsXlsx || selectedUploadIsXlsx) ? "Workbook XLSX valid · Belum ada case yang bisa dijalankan pada runner saat ini" : "Dokumen CSV valid · Belum ada case yang bisa dijalankan pada runner saat ini")}
                     </strong>
                     <p className="help">
-                      Target pratinjau: <strong>{preview.environmentName}</strong> · {preview.fileName} · {formatBytes(preview.sizeBytes)} · SHA-256 <span className="mono">{preview.fileSha256.slice(0, 12)}…</span>
+                      Target pratinjau: <strong>{preview.environmentName}</strong> · {selectedExistingIsXlsx && selectedExisting ? selectedExisting.fileName : preview.fileName} · {formatBytes(selectedExistingIsXlsx && selectedExisting ? selectedExisting.sizeBytes : preview.sizeBytes)}
                     </p>
                   </div>
                   <button
@@ -832,7 +1179,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     aria-expanded={showCasesPreview}
                     onClick={() => setShowCasesPreview(current => !current)}
                   >
-                    {showCasesPreview ? "Sembunyikan daftar case" : `Lihat ${preview.totalCases} case`}
+                    {showCasesPreview ? "Sembunyikan pemetaan runner" : `Lihat pemetaan ${preview.totalCases} case`}
                   </button>
                 </div>
 
@@ -848,8 +1195,8 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 {!preview.hasRunnableCases ? (
                   <p className="preview-warning-note">
                     {isRealEnvSelected && !preview.registryMatched
-                      ? `Struktur CSV sah (${preview.totalCases} case), tetapi target "${preview.environmentName}" belum siap dipakai sehingga seluruh case ditandai Terblokir. Jalankan Cek koneksi, periksa path halaman awal dan teks harapan, lalu coba lagi.`
-                      : `Struktur CSV sah dan ${preview.totalCases} case terbaca, tetapi belum ada case yang cocok dengan skenario tetap pada environment "${preview.environmentName}". Jika tetap dijalankan, seluruh case akan tercatat Terblokir beserta alasannya tanpa membuat draf Bug Report palsu.`}
+                      ? `Struktur sah (${preview.totalCases} case), tetapi target "${preview.environmentName}" belum siap dipakai sehingga seluruh case ditandai Terblokir. Jalankan Cek koneksi, periksa path halaman awal dan teks harapan, lalu coba lagi.`
+                      : `Struktur sah dan ${preview.totalCases} case terbaca, tetapi belum ada case yang cocok dengan skenario tetap pada environment "${preview.environmentName}" (termasuk interaksi klik yang masih diblokir). Jika tetap dijalankan, seluruh case akan tercatat Terblokir tanpa membuat draf Bug Report palsu atau menulis ke workbook hasil.`}
                   </p>
                 ) : preview.blockedCount > 0 ? (
                   <p className="help">
@@ -859,28 +1206,42 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
                 {showCasesPreview && (
                   <ul className="preview-cases-list">
-                    {preview.cases.map((item: TestingPreviewCase) => (
-                      <li key={item.caseKey} className="preview-case-item" data-translation={item.translationStatus}>
-                        <div className="preview-case-top">
-                          <div>
-                            <strong className="mono">{item.caseKey}</strong> — {item.title}
+                    {preview.cases.map((item: TestingPreviewCase) => {
+                      const wbCase = workbookCaseByKey.get(item.caseKey);
+                      return (
+                        <li key={item.caseKey} className="preview-case-item" data-translation={item.translationStatus}>
+                          <div className="preview-case-top">
+                            <div className="run-row-title">
+                              {wbCase ? (
+                                <>
+                                  <span className="artifact-badge artifact-badge-archived mono">{wbCase.sheet} · B{wbCase.row}</span>
+                                  <strong className="mono">{wbCase.tcId || "Tanpa TC ID"}</strong>
+                                  <span>— {item.title}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <strong className="mono">{item.caseKey}</strong>
+                                  <span>— {item.title}</span>
+                                </>
+                              )}
+                            </div>
+                            <span className={`artifact-badge ${item.translationStatus === "blocked" ? "artifact-badge-draft" : "artifact-badge-version"}`}>
+                              {translationLabel[item.translationStatus]}
+                            </span>
                           </div>
-                          <span className={`artifact-badge ${item.translationStatus === "blocked" ? "artifact-badge-draft" : "artifact-badge-version"}`}>
-                            {translationLabel[item.translationStatus]}
-                          </span>
-                        </div>
-                        {item.actionSummary && (
-                          <p className="preview-case-detail">
-                            Skenario terpetakan: <span className="mono">{item.actionSummary}</span>
-                          </p>
-                        )}
-                        {item.blockReason && (
-                          <p className="preview-case-reason">
-                            Alasan terblokir: {item.blockReason}
-                          </p>
-                        )}
-                      </li>
-                    ))}
+                          {item.actionSummary && (
+                            <p className="preview-case-detail">
+                              Rencana aksi: <span className="mono">{item.actionSummary}</span>
+                            </p>
+                          )}
+                          {item.blockReason && (
+                            <p className="preview-case-reason">
+                              Alasan terblokir: {item.blockReason}
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -892,7 +1253,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 {retryReady && (
                   <button
                     type="button"
-                    className="button button-quiet"
+                    className="button button-quiet button-sm"
                     disabled={submitting}
                     onClick={() => void submitRun()}
                   >
@@ -904,7 +1265,11 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
             <div className="runner-submit-bar">
               <p className="help">
-                Satu tindakan akan menyimpan sumber CSV immutable, membuat sesi idempoten pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong>, dan membuka halaman progres.
+                {selectedUploadIsXlsx
+                  ? <>Menyimpan workbook XLSX secara privat (butuh migrasi 015) dan membuat sesi idempoten pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong> tanpa mengubah dokumen sumber. Setelah selesai, simpan workbook hasil v2 dari halaman sesi.</>
+                  : selectedExistingIsXlsx
+                    ? <>Menjalankan sesi idempoten dari workbook XLSX dashboard pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong> tanpa mengubah dokumen sumber. Setelah selesai, simpan versi hasil XLSX dari halaman sesi.</>
+                    : <>Menyimpan sumber immutable, membuat sesi idempoten pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong>, lalu membuka progres &amp; dokumen hasil.</>}
               </p>
               <button
                 type="button"
@@ -912,32 +1277,62 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 disabled={!canSubmit}
                 onClick={() => void submitRun()}
               >
-                {submitting
-                  ? (sourceKind === "uploaded_csv" ? "Mengunggah & menjalankan…" : "Menjalankan sesi…")
-                  : (sourceKind === "uploaded_csv" ? "Unggah & jalankan" : "Jalankan")}
+                <IconBolt size={15} />
+                <span>
+                  {submitting
+                    ? (sourceKind === "uploaded_csv" ? "Mengunggah & menjalankan…" : "Menjalankan sesi…")
+                    : sourceKind === "uploaded_csv" && selectedUploadIsXlsx
+                      ? "Unggah & jalankan XLSX"
+                      : sourceKind === "uploaded_csv"
+                        ? "Unggah & jalankan CSV"
+                        : selectedExistingIsXlsx
+                          ? "Jalankan sesi XLSX"
+                          : "Jalankan Automation"}
+                </span>
               </button>
             </div>
           </section>
 
-          <aside className="testing-sidebar">
+          <aside className="testing-sidebar" id="riwayat-sesi">
             <section className="panel" aria-labelledby="recent-runs-title">
               <div className="panel-head">
                 <div>
-                  <h2 id="recent-runs-title">Riwayat sesi Testing</h2>
-                  <p className="panel-lede">{runs.length} sesi terbaru · buka kapan saja untuk cek progres atau unduh hasil.</p>
+                  <h2 id="recent-runs-title">Riwayat Sesi &amp; Hasil</h2>
+                  <p className="panel-lede">{runs.length} sesi tersimpan · sumber asli tetap utuh; hasil XLSX disimpan sebagai versi baru, hasil CSV diunduh terpisah.</p>
                 </div>
-                <button type="button" className="link-button" onClick={() => void loadAll(true)}>Muat ulang</button>
+                <button type="button" className="button button-quiet button-sm" onClick={() => void loadAll(true)}>
+                  <IconRefresh size={14} />
+                  <span>Muat ulang</span>
+                </button>
               </div>
+
+              {runs.length > 0 && (
+                <div className="search-input-wrap sidebar-search">
+                  <IconSearch size={15} className="search-input-icon" />
+                  <label className="visually-hidden" htmlFor="runs-search">Cari sesi testing</label>
+                  <input
+                    id="runs-search"
+                    className="input search-input"
+                    type="search"
+                    value={runQuery}
+                    onChange={event => setRunQuery(event.target.value)}
+                    placeholder="Cari nama file, environment, atau status…"
+                  />
+                </div>
+              )}
 
               {downloadError && <p className="banner banner-error" role="alert">{downloadError}</p>}
 
               {runs.length === 0 ? (
-                <p className="empty-inline">Belum ada sesi Testing. Mulai sesi pertama dari formulir di samping.</p>
+                <p className="empty-inline">Belum ada sesi Automation Testing. Mulai sesi pertama dari formulir di samping.</p>
+              ) : filteredRuns.length === 0 ? (
+                <p className="empty-inline">Tidak ada sesi yang cocok dengan kata kunci tersebut.</p>
               ) : (
                 <ul className="runs-list">
-                  {runs.map(run => {
+                  {filteredRuns.map(run => {
                     const isFixtureRun = run.environment === "synthetic_fixture";
                     const envBadgeText = run.environmentName || (isFixtureRun ? "Fixture sintetis" : "Staging terdaftar");
+                    const isXlsxRun = isXlsxRunEligibleForExport(run);
                     return (
                       <li className="run-row" key={run.runId}>
                         <div className="run-row-main">
@@ -947,9 +1342,12 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                             <span className={`artifact-badge ${isFixtureRun ? "artifact-badge-draft" : "artifact-badge-version"}`}>
                               {envBadgeText}
                             </span>
+                            {isXlsxRun && (
+                              <span className="artifact-badge artifact-badge-final">XLSX</span>
+                            )}
                           </div>
                           <p className="run-row-meta">
-                            {run.sourceKind === "uploaded_csv" ? "CSV unggahan" : `Versi job v${run.versionNumber}`} · {run.fileName} · {formatDateTime(run.createdAt)}
+                            {run.sourceKind === "job_version" ? `Versi dashboard v${run.versionNumber}` : isXlsxRun ? "XLSX unggahan" : "CSV unggahan"} · {run.fileName} · {formatDateTime(run.createdAt)}
                           </p>
                           <div className="run-counts">
                             <span className="count-pill count-passed">Lulus: {run.counts.passed}</span>
@@ -959,15 +1357,18 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                           </div>
                         </div>
                         <div className="run-row-actions">
-                          <Link className="button button-primary" href={`/testing/${run.runId}`}>Buka sesi</Link>
-                          {run.status === "completed" && (
+                          <Link className="button button-primary button-sm" href={`/testing/${run.runId}`}>
+                            {isXlsxRun && run.status === "completed" ? "Buka & ekspor XLSX" : "Buka sesi"}
+                          </Link>
+                          {!isXlsxRun && run.status === "completed" && (
                             <button
                               type="button"
-                              className="button button-quiet"
+                              className="button button-quiet button-sm"
                               disabled={downloadingId !== null}
                               onClick={() => void downloadRunCsv(run)}
                             >
-                              {downloadingId === run.runId ? "Mengunduh…" : "Unduh CSV"}
+                              <IconDownload size={14} />
+                              <span>{downloadingId === run.runId ? "Mengunduh…" : "Unduh hasil (.csv)"}</span>
                             </button>
                           )}
                         </div>
@@ -982,7 +1383,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               <div className="panel-head">
                 <div>
                   <h2 id="bug-drafts-title">Draf Bug Report ({bugDrafts.length})</h2>
-                  <p className="panel-lede">Dibuat otomatis dari kegagalan assertion berbukti; retry menautkan sesi tanpa duplikasi.</p>
+                  <p className="panel-lede">Hanya kegagalan assertion berbukti yang membuat draf; pengulangan menautkan sesi tanpa duplikasi.</p>
                 </div>
               </div>
 
@@ -1009,6 +1410,6 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
           </aside>
         </div>
       )}
-    </main>
+    </DashboardShell>
   );
 }

@@ -192,6 +192,51 @@ export async function uploadArtifact(request: Request, config: AppConfig, job: s
   return { deliverable: dto(finished.data, false), replay: Boolean(uploadError) };
 }
 
+export async function localArtifactKeyExists(
+  client: SupabaseClient, jobId: string, itemId: string, key: string, fingerprint: string,
+): Promise<boolean> {
+  const { data, error } = await client.rpc("qa_local_artifact_key_exists", {
+    p_job: jobId, p_item: itemId, p_key: key, p_fingerprint: fingerprint,
+  });
+  if (error) throw databaseFault(error);
+  return data === true;
+}
+
+// Uses the owner's session directly: no callback token, internal HTTP request or webhook dispatch.
+export async function uploadLocalArtifact(
+  client: SupabaseClient, jobId: string, itemId: string, key: string, fingerprint: string,
+  fileName: string, bytes: Buffer,
+) {
+  assert(bytes.length > 0 && bytes.length <= ARTIFACT_MAX_BYTES, 413, "BODY_TOO_LARGE", "File melebihi 3 MiB.");
+  assert(validArtifact("test_case", fileName, bytes), 415, "INVALID_ARTIFACT_FORMAT", "Format file tidak sesuai jenis deliverable.");
+  const sha = checksum(bytes);
+  const identity = { p_job: jobId, p_item: itemId, p_key: key, p_fingerprint: fingerprint };
+  const reserved = await client.rpc("qa_reserve_local_artifact", {
+    ...identity, p_name: fileName, p_size: bytes.length, p_sha: sha,
+  }).single<ArtifactRow>();
+  if (reserved.error) throw databaseFault(reserved.error);
+  const row = reserved.data;
+  if (row.ready_at) return { deliverable: dto(row, false), replay: true };
+  assert(row.sha256 === sha && row.file_name === fileName && row.size_bytes === bytes.length,
+    409, "ARTIFACT_CONFLICT", "Reservasi deliverable awal berubah. Muat ulang sebelum mencoba lagi.");
+
+  const storage = client.storage.from(bucket);
+  const path = storagePath(row);
+  const { error: uploadError } = await storage.upload(path, new Uint8Array(bytes), {
+    contentType: "application/octet-stream", upsert: false,
+  });
+  if (uploadError) {
+    // A prior attempt may have stored the object before timing out; verify it before finalizing.
+    const { data } = await storage.download(path);
+    assert(data && data.size === bytes.length && checksum(Buffer.from(await data.arrayBuffer())) === sha,
+      503, "ARTIFACT_STORAGE_UNAVAILABLE", "File belum siap. Coba ulang dengan key dan payload yang sama.");
+  }
+
+  const finished = await client.rpc("qa_finish_local_artifact", { ...identity, p_sha: sha }).single<ArtifactRow>();
+  if (finished.error) throw databaseFault(finished.error);
+  return { deliverable: dto(finished.data, false), replay: Boolean(uploadError) };
+}
+
 export async function issueArtifactRevisionGrant(
   client: SupabaseClient, config: AppConfig, jobId: string, itemId: string, ttlMinutes = 1440,
 ): Promise<{ grant: RevisionGrant }> {

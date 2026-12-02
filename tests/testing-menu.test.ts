@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import ExcelJS from "exceljs";
+import { WORKBOOK_COLUMNS } from "../src/server/testing-workbook-model";
+import { downloadUploadedTestingWorkbook, downloadTestingRunXlsx, exportTestingRunXlsx } from "../src/server/testing-xlsx-export";
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -94,7 +97,7 @@ type StoredCsvSource = {
 type StoredRun = {
   run_id: string;
   owner_id: string;
-  source_kind: "job_version" | "uploaded_csv";
+  source_kind: "job_version" | "uploaded_csv" | "uploaded_xlsx";
   csv_source_id: string | null;
   test_environment_id: string | null;
   environment_name: string;
@@ -179,6 +182,7 @@ type FakeState = {
   checkEvents: Array<{ owner_id: string; created_at: string }>;
   stagingLeases: StoredStagingLease[];
   csvSources: StoredCsvSource[];
+  workbooks: Map<string, Uint8Array>;
   runs: StoredRun[];
   cases: StoredCase[];
   bugDrafts: StoredBugDraft[];
@@ -192,6 +196,7 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
     checkEvents: [],
     stagingLeases: [],
     csvSources: [],
+    workbooks: new Map(),
     runs: [],
     cases: [],
     bugDrafts: [],
@@ -393,6 +398,26 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
   }
 
   const client = {
+    storage: {
+      from(bucket: string) {
+        assert.equal(bucket, "qa-testing-workbooks");
+        return {
+          async upload(path: string, bytes: Uint8Array, options: { upsert: boolean }) {
+            assert.equal(options.upsert, false);
+            assert.ok(path.startsWith(`${ownerId}/`));
+            if (state.workbooks.has(path)) return { data: null, error: { statusCode: "409" } };
+            state.workbooks.set(path, bytes);
+            return { data: { path }, error: null };
+          },
+          async download(path: string) {
+            const bytes = path.startsWith(`${ownerId}/`) ? state.workbooks.get(path) : undefined;
+            return bytes
+              ? { data: new Blob([new Uint8Array(bytes)]), error: null }
+              : { data: null, error: { statusCode: "404" } };
+          },
+        };
+      },
+    },
     from(table: string) {
       return queryTable(table);
     },
@@ -547,7 +572,8 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
         return { data: count + 1, error: null };
       }
 
-      if (fn === "qa_create_uploaded_test_run") {
+      if (fn === "qa_create_uploaded_test_run" || fn === "qa_create_uploaded_xlsx_test_run") {
+        const isXlsx = fn === "qa_create_uploaded_xlsx_test_run";
         const idemp = String(args.p_idempotency_key);
         const fp = String(args.p_fingerprint);
         const existing = state.runs.find(r => r.owner_id === ownerId && r.idempotency_key === idemp);
@@ -581,7 +607,10 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
         let csvSrc = state.csvSources.find(
           s => s.owner_id === ownerId && s.sha256 === fileSha && s.file_name === fileName,
         );
-        if (!csvSrc) {
+        if (isXlsx) {
+          assert.equal(args.p_raw_csv, undefined);
+          assert.ok(state.workbooks.has(`${ownerId}/sources/${fileSha}.xlsx`));
+        } else if (!csvSrc) {
           csvSrc = {
             source_id: nextUuid(),
             owner_id: ownerId,
@@ -599,8 +628,8 @@ function makeFakeSupabase(ownerId: string, shared?: FakeState) {
         const run: StoredRun = {
           run_id: nextUuid(),
           owner_id: ownerId,
-          source_kind: "uploaded_csv",
-          csv_source_id: csvSrc.source_id,
+          source_kind: isXlsx ? "uploaded_xlsx" : "uploaded_csv",
+          csv_source_id: isXlsx ? null : csvSrc!.source_id,
           test_environment_id: envRow ? envRow.environment_id : null,
           environment_name: envRow ? envRow.name : "Fixture Sintetis (Proyek)",
           environment_base_url: envRow ? envRow.base_url : "https://fixture.example.invalid",
@@ -1574,4 +1603,60 @@ test("Testing menu connection check is rate limited per owner after 10 checks pe
     () => checkTestingEnvironmentConnection(owner.client, envId, runtime),
     (err: unknown) => err instanceof Fault && err.status === 429 && err.code === "RATE_LIMITED",
   );
+});
+
+test("unggahan XLSX menjalankan fixture dan menyimpan v2 hasil privat secara idempoten", async () => {
+  const owner = makeFakeSupabase("owner-workbook");
+  const other = makeFakeSupabase("other-workbook", owner.state);
+  const wb = new ExcelJS.Workbook();
+  const sheet = wb.addWorksheet("Dashboard");
+  sheet.getRow(12).values = [...WORKBOOK_COLUMNS];
+  sheet.getCell(13, 4).value = "Buka halaman harga dari beranda";
+  sheet.getCell(13, 8).value = "Buka halaman beranda lalu klik menu Harga";
+  sheet.getCell(13, 9).value = 'Halaman harga terbuka dan menampilkan judul "Harga & Paket Fixture"';
+  const original = Buffer.from(await wb.xlsx.writeBuffer());
+  const fileSha256 = createHash("sha256").update(original).digest("hex");
+  const request = () => {
+    const form = new FormData();
+    form.set("file", new File([new Uint8Array(original)], "cases.xlsx"));
+    return new Request("https://dashboard.example.invalid/api/v1/testing/runs", { method: "POST", body: form });
+  };
+  const preview = await previewTestingCsv(request(), owner.client, dummyConfig, "owner-workbook");
+  assert.equal(preview.valid, true);
+  assert.equal(preview.fileSha256, fileSha256);
+  assert.equal(owner.state.workbooks.size, 0);
+
+  const run = await createAndRunTestingSession(request(), owner.client, dummyConfig, "owner-workbook", IDEMP_UPLOAD_1);
+  const runId = run.payload.run.runId;
+  assert.equal(run.payload.run.sourceKind, "uploaded_xlsx");
+  assert.equal(run.payload.run.fileSha256, fileSha256);
+  assert.equal(run.payload.run.counts.passed, 1);
+  assert.equal(owner.state.csvSources.length, 0);
+
+  const replay = await createAndRunTestingSession(request(), owner.client, dummyConfig, "owner-workbook", IDEMP_UPLOAD_1);
+  assert.equal(replay.payload.run.runId, runId);
+  assert.equal(replay.payload.replay, true);
+  await assert.rejects(downloadTestingRunXlsx(owner.client, dummyConfig, "owner-workbook", runId), { code: "RESULT_VERSION_NOT_FOUND" });
+  const result = await exportTestingRunXlsx(owner.client, dummyConfig, "owner-workbook", runId);
+  assert.equal(result.status, 201);
+  assert.equal(result.payload.version.versionNumber, 2);
+  const resultReplay = await exportTestingRunXlsx(owner.client, dummyConfig, "owner-workbook", runId);
+  assert.equal(resultReplay.status, 200);
+  assert.equal(resultReplay.payload.version.sha256, result.payload.version.sha256);
+  assert.equal(owner.state.workbooks.size, 2);
+
+  const source = await downloadUploadedTestingWorkbook(owner.client, "owner-workbook", runId);
+  assert.deepEqual(Buffer.from(await source.arrayBuffer()), original);
+  const output = await downloadTestingRunXlsx(owner.client, dummyConfig, "owner-workbook", runId);
+  const outputBytes = await output.arrayBuffer();
+  await wb.xlsx.load(outputBytes);
+  assert.equal(wb.getWorksheet("Dashboard")?.getCell(13, 11).value, "Pass");
+
+  await assert.rejects(downloadUploadedTestingWorkbook(other.client, "other-workbook", runId), { code: "TEST_RUN_NOT_FOUND" });
+  await assert.rejects(downloadTestingRunXlsx(other.client, dummyConfig, "other-workbook", runId), { code: "TEST_RUN_NOT_FOUND" });
+  await assert.rejects(exportTestingRunCsv(owner.client, dummyConfig, "owner-workbook", runId), { code: "CSV_SOURCE_UNAVAILABLE" });
+  owner.state.workbooks.set(`owner-workbook/results/${runId}.xlsx`, new Uint8Array([1]));
+  await assert.rejects(downloadTestingRunXlsx(owner.client, dummyConfig, "owner-workbook", runId), { code: "SOURCE_CHANGED" });
+  owner.state.workbooks.set(`owner-workbook/sources/${fileSha256}.xlsx`, new Uint8Array([1]));
+  await assert.rejects(downloadUploadedTestingWorkbook(owner.client, "owner-workbook", runId), { code: "SOURCE_CHANGED" });
 });

@@ -101,7 +101,7 @@ export type TestingPreviewCase = CsvReferenceCase & {
   stagingPlan?: StagingReadonlyPlan | null;
 };
 
-export const testingSourceKindSchema = z.enum(["uploaded_csv", "job_version"]);
+export const testingSourceKindSchema = z.enum(["uploaded_csv", "job_version", "uploaded_xlsx"]);
 export type TestingSourceKind = z.infer<typeof testingSourceKindSchema>;
 
 export const testingEnvironmentIdSchema = z.union([

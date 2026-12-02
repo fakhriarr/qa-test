@@ -13,6 +13,7 @@ import {
 } from "@/contracts/test-runs";
 import { apiRequest, errorText, HttpError } from "@/components/api-client";
 import type { SessionContext } from "@/components/session-gate";
+import { isXlsxFileName } from "@/components/testing-xlsx-client";
 import { StatusChip, formatDateTime, shortId, type Tone } from "@/components/ui";
 
 const runStatusLabel: Record<TestRunStatus, string> = {
@@ -93,6 +94,7 @@ export default function TestRunsPanel({
     for (const item of items) {
       if (item.kind !== "test_case" || item.status !== "ready") continue;
       for (const version of item.versions ?? []) {
+        if (isXlsxFileName(version.fileName)) continue;
         list.push({
           key: `${item.deliverableId}:${version.versionId}`,
           deliverableId: item.deliverableId,
@@ -726,6 +728,7 @@ export default function TestRunsPanel({
                 key={statusKey}
                 type="button"
                 className={`count-filter ${runCaseFilter === statusKey ? "is-active" : ""}`}
+                aria-pressed={runCaseFilter === statusKey}
                 onClick={() => setRunCaseFilter(statusKey)}
               >
                 {label}

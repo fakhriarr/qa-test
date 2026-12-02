@@ -4,11 +4,12 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import type { BugReportDraft } from "@/contracts/testing";
 import { apiRequest, errorText, HttpError } from "@/components/api-client";
+import DashboardShell from "@/components/dashboard-shell";
 import type { SessionContext } from "@/components/session-gate";
 import { formatDateTime, shortId } from "@/components/ui";
 
 export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: string; context: SessionContext }) {
-  const { signal, onAuthFailure } = context;
+  const { user, signal, onAuthFailure, onLogout } = context;
 
   const [draft, setDraft] = useState<BugReportDraft | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "missing" | "error">("loading");
@@ -39,32 +40,42 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
     void load();
   }, [load]);
 
-  if (state === "loading") return <main className="shell"><p className="empty" role="status">Memuat draf Bug Report…</p></main>;
+  if (state === "loading") {
+    return (
+      <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
+        <div className="empty-box" role="status"><strong>Memuat draf Bug Report…</strong></div>
+      </DashboardShell>
+    );
+  }
 
-  if (state === "missing") return (
-    <main className="shell">
-      <section className="panel auth-panel" aria-labelledby="missing-bug-title">
-        <p className="eyebrow">DRAF BUG REPORT</p>
-        <h1 id="missing-bug-title">Draf tidak ditemukan</h1>
-        <p className="auth-description">Draf Bug Report ini tidak tersedia untuk akunmu, atau tautannya salah.</p>
-        <div className="actions"><Link className="button button-primary" href="/testing">Kembali ke Testing</Link></div>
-      </section>
-    </main>
-  );
+  if (state === "missing") {
+    return (
+      <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
+        <section className="panel state-card" aria-labelledby="missing-bug-title">
+          <p className="eyebrow">DRAF BUG REPORT</p>
+          <h1 id="missing-bug-title">Draf tidak ditemukan</h1>
+          <p className="auth-description">Draf Bug Report ini tidak tersedia untuk akunmu, atau tautannya salah.</p>
+          <div className="actions"><Link className="button button-primary" href="/testing">Kembali ke Automation Testing</Link></div>
+        </section>
+      </DashboardShell>
+    );
+  }
 
-  if (state === "error" || !draft) return (
-    <main className="shell">
-      <section className="panel auth-panel" aria-labelledby="error-bug-title">
-        <p className="eyebrow">DRAF BUG REPORT</p>
-        <h1 id="error-bug-title">Draf belum dapat dimuat</h1>
-        <p className="auth-description">{error}</p>
-        <div className="actions">
-          <button type="button" className="button button-primary" onClick={() => void load()}>Coba lagi</button>
-          <Link className="button button-quiet" href="/testing">Kembali ke Testing</Link>
-        </div>
-      </section>
-    </main>
-  );
+  if (state === "error" || !draft) {
+    return (
+      <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
+        <section className="panel state-card" aria-labelledby="error-bug-title">
+          <p className="eyebrow">DRAF BUG REPORT</p>
+          <h1 id="error-bug-title">Draf belum dapat dimuat</h1>
+          <p className="auth-description">{error}</p>
+          <div className="actions">
+            <button type="button" className="button button-primary" onClick={() => void load()}>Coba lagi</button>
+            <Link className="button button-quiet" href="/testing">Kembali ke Automation Testing</Link>
+          </div>
+        </section>
+      </DashboardShell>
+    );
+  }
 
   const linkedRuns = draft.linkedRunIds && draft.linkedRunIds.length > 0
     ? draft.linkedRunIds
@@ -72,45 +83,35 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
   const isFixtureDraft = draft.environment === "synthetic_fixture";
 
   return (
-    <main className="shell">
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">QA</span>
-          <span className="brand-text"><strong>Draf Bug Report</strong><span className="mono">#{shortId(draft.bugDraftId)}</span></span>
-        </div>
-        <nav className="topbar-nav" aria-label="Navigasi utama">
-          <Link className="nav-link" href="/">Permintaan</Link>
-          <Link className="nav-link" href="/testing" aria-current="page">Testing</Link>
-        </nav>
-        <div className="topbar-account">
-          <Link className="link-button" href="/testing">Kembali ke Testing</Link>
-        </div>
-      </header>
-
-      <section className="panel detail-hero" aria-labelledby="bug-title">
-        <div>
-          <p className="eyebrow">DRAF BUG REPORT OTOMATIS</p>
+    <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
+      <section className="page-header" aria-labelledby="bug-title">
+        <div className="page-header-copy">
+          <p className="eyebrow">DRAF BUG REPORT · #{shortId(draft.bugDraftId)}</p>
           <h1 id="bug-title">{draft.title}</h1>
-          <p className="page-lede">
+          <p className="page-subtitle">
             Case <strong className="mono">{draft.caseKey}</strong> · Skenario <span className="mono">{draft.scenarioId}</span>
             {" · "}Dibuat {formatDateTime(draft.createdAt)} · Diperbarui {formatDateTime(draft.updatedAt)}
           </p>
         </div>
-        <div className="status-stack">
-          <div className="status-line">
-            <span>Status draf</span>
-            <span className="artifact-badge artifact-badge-draft">Draft</span>
-          </div>
-          <div className="status-line">
-            <span>Lingkungan</span>
-            <span className={`artifact-badge ${isFixtureDraft ? "artifact-badge-draft" : "artifact-badge-version"}`}>
-              {isFixtureDraft ? "Fixture sintetis" : "Staging terdaftar"}
-            </span>
-          </div>
-          <div className="status-line">
-            <span>Kemunculan</span>
-            <span className="mono">{draft.occurrenceCount}× sesi</span>
-          </div>
+        <div className="page-header-actions">
+          <Link className="button button-quiet" href="/testing">Kembali ke Automation Testing</Link>
+        </div>
+      </section>
+
+      <section className="panel detail-status-strip" aria-label="Status draf bug">
+        <div className="status-pair">
+          <span>Status draf</span>
+          <span className="artifact-badge artifact-badge-draft">Draft</span>
+        </div>
+        <div className="status-pair">
+          <span>Lingkungan</span>
+          <span className={`artifact-badge ${isFixtureDraft ? "artifact-badge-draft" : "artifact-badge-version"}`}>
+            {isFixtureDraft ? "Fixture sintetis" : "Staging terdaftar"}
+          </span>
+        </div>
+        <div className="status-pair">
+          <span>Kemunculan</span>
+          <strong className="mono">{draft.occurrenceCount}× sesi</strong>
         </div>
       </section>
 
@@ -125,7 +126,7 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
         <div className="banner banner-info fixture-banner" role="note">
           <strong>Draf dari sesi environment staging terdaftar (skenario tetap baca-saja).</strong>
           <p>
-            Draf ini dibuat hanya dari kegagalan assertion yang memiliki bukti (gangguan koneksi dicatat Terblokir dan tidak membuat draf). Pengulangan sesi menautkan sesi baru tanpa menduplikasi draf.
+            Draf ini dibuat hanya dari kegagalan assertion yang memiliki bukti (gangguan koneksi dicatat Terblokir dan tidak membuat draf).
           </p>
         </div>
       )}
@@ -161,6 +162,6 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
           </div>
         </dl>
       </section>
-    </main>
+    </DashboardShell>
   );
 }
