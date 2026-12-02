@@ -252,7 +252,7 @@ export function explainGeneratorError(caught: unknown, fallback: string): string
     case "REQUEST_NOT_FOUND":
       return "Data permintaan terstruktur untuk job ini tidak tersedia sehingga generator tidak memiliki input.";
     case "REQUIREMENT_NOT_FOUND":
-      return "File requirement tidak ditemukan pada penyimpanan privat pemilik (atau migrasi 013 belum diterapkan).";
+      return "File requirement tidak ditemukan pada penyimpanan privat pemilik.";
     case "REQUIREMENT_UNREADABLE": {
       const detail = caught.message?.trim();
       return detail

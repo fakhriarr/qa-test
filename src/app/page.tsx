@@ -388,8 +388,8 @@ function DashboardOverview({ context }: { context: SessionContext }) {
             Masukkan URL target, pindai halaman publik atau tambah URL manual, tentukan fokus &amp; larangan pengujian, serta siapkan dokumen requirement opsional (PDF/DOCX tanpa AI eksternal).
           </p>
           <div className="flow-meta-row">
-            <span className="capability-pill capability-ready">Aktif di workspace: Scan URL, fokus/larangan, generator XLSX rule-based (PDF/DOCX lokal), CSV</span>
-            <span className="capability-pill capability-pending">Batas: Bukan AI, PDF scan tanpa teks ditolak, butuh migrasi 013 &amp; 014 (belum diterapkan)</span>
+            <span className="capability-pill capability-ready">Tersedia: Scan URL, fokus/larangan, generator XLSX rule-based (PDF/DOCX lokal), CSV</span>
+            <span className="capability-pill capability-pending">Batas: Berbasis aturan (bukan AI, perlu tinjauan manual), PDF scan tanpa teks ditolak</span>
           </div>
           <div className="flow-card-foot">
             <Link className="button button-primary" href="/permintaan/baru">
@@ -413,8 +413,8 @@ function DashboardOverview({ context }: { context: SessionContext }) {
             Pilih versi test case dari dashboard atau unggah dokumen test case, verifikasi environment uji, jalankan pengujian, lalu unduh dokumen hasil yang diperbarui tanpa menimpa dokumen sumber.
           </p>
           <div className="flow-meta-row">
-            <span className="capability-pill capability-ready">Aktif di workspace: Preview, run &amp; ekspor XLSX (dashboard &amp; unggahan privat), serta CSV</span>
-            <span className="capability-pill capability-pending">Batas: Klik staging tetap Terblokir; unggahan XLSX butuh migrasi 015 (belum diterapkan)</span>
+            <span className="capability-pill capability-ready">Tersedia: Preview, run baca-halaman &amp; ekspor XLSX (dashboard &amp; unggahan privat), serta CSV</span>
+            <span className="capability-pill capability-pending">Batas: Klik staging tetap Terblokir (ditunda); dokumen sumber tidak pernah ditimpa</span>
           </div>
           <div className="flow-card-foot">
             <Link className="button button-quiet" href="/testing">

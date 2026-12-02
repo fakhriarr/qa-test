@@ -331,7 +331,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
               <p className="panel-lede">
                 Menulis hanya case <strong>Lulus/Gagal</strong> ({executedPassedOrFailedCount} case dengan hasil aktual) ke kolom <span className="mono">ACTUAL RESULT</span> dan <span className="mono">STATUS</span> pada versi workbook baru berstatus <strong>Draft</strong>.{" "}
                 {run.sourceKind === "uploaded_xlsx"
-                  ? "Workbook unggahan asli tidak diubah dan TC ID kosong tetap kosong (penyimpanan privat memerlukan migrasi 015 pada database/Storage)."
+                  ? "Workbook unggahan asli di penyimpanan privat tidak diubah dan TC ID kosong tetap kosong."
                   : `Versi sumber v${run.versionNumber} tidak diubah dan TC ID kosong tetap kosong.`}
               </p>
             </div>

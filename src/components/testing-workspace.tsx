@@ -864,7 +864,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
           <span className="capability-pill capability-ready">Pratinjau, run, dan ekspor CSV/XLSX</span>
         </div>
         <p>
-          <strong>Status dukungan aktual:</strong> Versi Test Case <strong>.xlsx</strong> maupun <strong>.csv</strong> dari dashboard maupun unggahan privat dapat dipratinjau, dijalankan pada mode environment terpilih, dan hasil <strong>Lulus/Gagal</strong> dari run XLSX disimpan sebagai versi workbook baru tanpa menimpa sumber. Jalur unggahan <strong>.xlsx</strong> memerlukan migrasi <strong>015</strong> pada database &amp; Storage (belum diterapkan/diverifikasi di Supabase live). Aksi <strong>klik staging tetap ditandai Terblokir</strong> (tanpa fetch/bukti palsu karena belum ada worker browser terisolasi dengan kontrol egress). Generator lokal berbasis aturan (PDF &amp; DOCX lokal, bukan AI; butuh migrasi 013 &amp; 014 yang belum diterapkan) tersedia pada halaman detail permintaan.
+          <strong>Status dukungan aktual:</strong> Versi Test Case <strong>.xlsx</strong> maupun <strong>.csv</strong> dari dashboard maupun unggahan privat dapat dipratinjau, dijalankan pada mode environment terpilih, dan hasil <strong>Lulus/Gagal</strong> dari run XLSX disimpan sebagai versi workbook baru tanpa menimpa sumber. Jalur unggahan <strong>.xlsx</strong> memakai penyimpanan workbook privat milik akunmu. Aksi <strong>klik staging tetap ditandai Terblokir</strong> (ditunda; tanpa fetch/bukti palsu karena belum ada worker browser terisolasi dengan kontrol egress). Generator lokal berbasis aturan (PDF &amp; DOCX lokal, bukan AI; hasil berupa draf yang perlu ditinjau) tersedia pada halaman detail permintaan.
         </p>
       </div>
 
@@ -1005,7 +1005,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   </button>
                 </div>
                 <p className="help">
-                  Saat run dimulai, sumber XLSX disimpan secara privat (memerlukan migrasi 015 pada database &amp; Storage, belum diterapkan di live). Simpan hasil lulus atau gagal sebagai versi workbook baru (Draft v2) dari halaman sesi tanpa menimpa sumber.
+                  Saat run dimulai, sumber XLSX disimpan di penyimpanan privat milik akunmu. Simpan hasil lulus atau gagal sebagai versi workbook baru (Draft v2) dari halaman sesi tanpa menimpa sumber.
                 </p>
               </div>
             ) : (
@@ -1266,7 +1266,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             <div className="runner-submit-bar">
               <p className="help">
                 {selectedUploadIsXlsx
-                  ? <>Menyimpan workbook XLSX secara privat (butuh migrasi 015) dan membuat sesi idempoten pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong> tanpa mengubah dokumen sumber. Setelah selesai, simpan workbook hasil v2 dari halaman sesi.</>
+                  ? <>Menyimpan workbook XLSX di penyimpanan privat milik akunmu dan membuat sesi idempoten pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong> tanpa mengubah dokumen sumber. Setelah selesai, simpan workbook hasil v2 dari halaman sesi.</>
                   : selectedExistingIsXlsx
                     ? <>Menjalankan sesi idempoten dari workbook XLSX dashboard pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong> tanpa mengubah dokumen sumber. Setelah selesai, simpan versi hasil XLSX dari halaman sesi.</>
                     : <>Menyimpan sumber immutable, membuat sesi idempoten pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong>, lalu membuka progres &amp; dokumen hasil.</>}

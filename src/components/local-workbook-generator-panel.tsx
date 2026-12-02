@@ -242,16 +242,12 @@ export default function LocalWorkbookGeneratorPanel({
             <span>Rule-based lokal · AI: none</span>
           </span>
           <span className="capability-pill capability-ready">PDF &amp; DOCX lokal</span>
-          <span className="capability-pill capability-pending">Butuh migrasi 013 &amp; 014 (belum diterapkan)</span>
+          <span className="capability-pill capability-pending">Draf perlu tinjauan manual</span>
         </div>
       </div>
 
       <div className="banner banner-info" role="note">
         <strong>Bukan mesin AI / LLM:</strong> Generator memetakan input tersimpan milikmu secara deterministik (akses per URL cakupan, kriteria, fokus, pernyataan dari PDF/DOCX lokal, lalu menyaring istilah larangan). Tidak ada langkah klik atau submit form; hasilnya draf yang perlu ditinjau manual. Kolom <span className="mono">TC ID</span>, <span className="mono">ACTUAL RESULT</span>, <span className="mono">STATUS</span>, <span className="mono">TEST DATE</span>, dan <span className="mono">TESTER</span> dibiarkan kosong.
-      </div>
-
-      <div className="banner banner-warn" role="note">
-        <strong>Kebutuhan migrasi database (belum diterapkan ke Supabase live):</strong> Upload requirement privat membutuhkan migrasi <span className="mono">013_private_requirements.sql</span>, sedangkan pembuatan deliverable awal secara lokal tanpa dispatch webhook membutuhkan migrasi <span className="mono">014_local_initial_artifacts.sql</span>. Keduanya ada di workspace dan belum diterapkan/diverifikasi pada database live.
       </div>
 
       <fieldset className="field">
@@ -319,7 +315,7 @@ export default function LocalWorkbookGeneratorPanel({
           <div className="requirement-badges">
             <span className="capability-pill capability-ready">PDF (teks lokal) &amp; DOCX (word/document.xml)</span>
             <span className="capability-pill capability-pending">PDF scan tanpa teks ditolak (tanpa OCR)</span>
-            <span className="capability-pill capability-pending">Butuh migrasi 013 (belum diterapkan)</span>
+            <span className="capability-pill capability-privacy">Penyimpanan privat per pemilik</span>
           </div>
           <p className="help">
             Diunggah ke bucket privat milikmu via <span className="mono">POST /api/v1/requirements</span> dan tidak pernah dikirim ke AI eksternal atau webhook. PDF diproses lokal khusus teks (maks. 40 halaman, 60.000 karakter, 10 detik); PDF scan/gambar tanpa teks atau terenkripsi ditolak (<span className="mono">422 REQUIREMENT_UNREADABLE</span>). Upload bersifat non-idempoten dan belum memiliki API daftar/baca/hapus.
@@ -519,7 +515,7 @@ export default function LocalWorkbookGeneratorPanel({
         <p className="help">
           {deliverableIsReady
             ? "Deliverable Test Case sudah memiliki versi sebelumnya; generator akan menyimpan versi Draft baru secara idempoten tanpa mengubah versi lama."
-            : "Deliverable Test Case belum terisi; generator kini memiliki jalur lokal langsung tanpa dispatch webhook (memerlukan migrasi 014 pada database) dan tetap idempoten per Idempotency-Key."}
+            : "Deliverable Test Case belum terisi; generator menyusun deliverable awal lewat jalur lokal langsung tanpa dispatch webhook dan tetap idempoten per Idempotency-Key."}
         </p>
         <button
           type="button"

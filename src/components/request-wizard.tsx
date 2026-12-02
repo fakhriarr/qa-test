@@ -894,7 +894,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                       <span>Tanpa AI eksternal</span>
                     </span>
                     <span className="capability-pill capability-ready">PDF &amp; DOCX lokal · POST /api/v1/requirements</span>
-                    <span className="capability-pill capability-pending">PDF scan tanpa teks ditolak · Butuh migrasi 013 &amp; 014</span>
+                    <span className="capability-pill capability-pending">PDF scan tanpa teks ditolak (tanpa OCR)</span>
                   </div>
                   <p className="help">
                     Unggah dokumen spesifikasi opsional (maks. {formatBytes(REQUIREMENT_MAX_BYTES)}). Baik <strong className="mono">.pdf</strong> (khusus teks, maks. 40 halaman/60.000 karakter/10 dtk; PDF scan tanpa teks/OCR ditolak) maupun <strong className="mono">.docx</strong> (<span className="mono">word/document.xml</span>) diproses lokal oleh generator rule-based tanpa AI eksternal. Upload bersifat non-idempoten dan tidak disimpan di skema draf — jika diunggah sekarang, <span className="mono">requirementFileId</span> akan diteruskan ke panel Generator Lokal di halaman detail setelah permintaan dikirim.
@@ -990,8 +990,8 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                   </div>
                 )}
 
-                <p className="banner banner-warn requirement-gap-note" role="note">
-                  <strong>Catatan migrasi &amp; batasan:</strong> Endpoint <span className="mono">POST /api/v1/requirements</span> memerlukan migrasi <span className="mono">013_private_requirements.sql</span> dan pembuatan deliverable awal lokal tanpa dispatch memerlukan migrasi <span className="mono">014_local_initial_artifacts.sql</span> (keduanya belum diterapkan pada Supabase live). Belum ada API daftar/baca/hapus requirement maupun tautan permanen di skema draf.
+                <p className="banner banner-info requirement-gap-note" role="note">
+                  <strong>Batasan penyimpanan:</strong> Dokumen requirement disimpan di penyimpanan privat per pemilik dan ditautkan saat generate workbook (belum ada tautan permanen di skema draf maupun API daftar/baca/hapus requirement).
                 </p>
               </fieldset>
 
@@ -1180,7 +1180,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
               </div>
 
               <p className="banner banner-info">
-                Setelah dikirim, permintaan dibekukan dan membuka halaman Detail Permintaan. Dari sana kamu dapat memakai <strong>Generator Workbook XLSX Lokal (berbasis aturan, bukan AI)</strong> dengan memilih jenis produk (<span className="mono">dashboard</span> / <span className="mono">landing_page</span>) dan opsional requirement <span className="mono">.pdf</span>/<span className="mono">.docx</span> tanpa dispatch webhook (memerlukan migrasi 013 &amp; 014 pada database), atau tetap mengirim ke agent QA existing.
+                Setelah dikirim, permintaan dibekukan dan membuka halaman Detail Permintaan. Dari sana kamu dapat memakai <strong>Generator Workbook XLSX Lokal (berbasis aturan, bukan AI)</strong> dengan memilih jenis produk (<span className="mono">dashboard</span> / <span className="mono">landing_page</span>) dan opsional requirement <span className="mono">.pdf</span>/<span className="mono">.docx</span> tanpa dispatch webhook (hasil berupa draf yang perlu ditinjau), atau tetap mengirim ke agent QA existing.
               </p>
             </div>
           )}

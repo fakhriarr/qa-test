@@ -187,7 +187,10 @@ test("UI selaras dengan kontrak uploaded_xlsx, bebas copy basi, serta menjaga ak
   const cssSrc = readFileSync("src/app/globals.css", "utf8");
 
   assert.doesNotMatch(pageSrc, /Belum siap:\s*Run unggahan XLSX/u);
+  assert.doesNotMatch(pageSrc, /belum diterapkan|Aktif di workspace/iu);
   assert.doesNotMatch(workspaceSrc, /Gunakan \.xlsx untuk pratinjau struktur workbook, atau \.csv untuk unggah & jalankan/u);
+  assert.doesNotMatch(workspaceSrc, /belum diterapkan|Supabase live/iu);
+  assert.doesNotMatch(detailSrc, /belum diterapkan|migrasi 015/iu);
   assert.match(detailSrc, /exportedXlsx\.version\.jobId\s*&&/u);
   assert.match(detailSrc, /run\.sourceKind === "uploaded_xlsx"/u);
   assert.match(detailSrc, /aria-pressed=/u);

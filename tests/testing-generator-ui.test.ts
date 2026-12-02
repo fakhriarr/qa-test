@@ -217,16 +217,26 @@ test("explainGeneratorError dan explainRequirementError memetakan error kontrak 
   assert.equal(isValidUuid("not-a-uuid"), false);
 });
 
-test("komponen frontend bebas copy lama PDF tidak didukung, bebas console dan web storage", () => {
-  for (const file of [
-    "src/components/testing-generator-client.ts",
+test("komponen frontend bebas copy lama PDF/migrasi prarilis, bebas klaim runtime palsu, bebas console dan web storage", () => {
+  const uiViewFiles = [
     "src/components/local-workbook-generator-panel.tsx",
     "src/components/request-wizard.tsx",
     "src/components/testing-workspace.tsx",
+    "src/components/testing-run-detail.tsx",
     "src/app/page.tsx",
-  ]) {
+  ];
+  for (const file of uiViewFiles) {
     const source = readFileSync(file, "utf8");
-    assert.doesNotMatch(source, /REQUIREMENT_PDF_UNSUPPORTED|PDF ditolak generator|JOB_NOT_ACTIVE|qa_reserve_artifact/u, `${file} masih memuat keterangan lama`);
+    assert.doesNotMatch(
+      source,
+      /REQUIREMENT_PDF_UNSUPPORTED|PDF ditolak generator|JOB_NOT_ACTIVE|qa_reserve_artifact/u,
+      `${file} masih memuat keterangan lama`,
+    );
+    assert.doesNotMatch(
+      source,
+      /belum diterapkan|Supabase live|Aktif di workspace|sudah terverifikasi di runtime|sudah teruji end-to-end/iu,
+      `${file} memuat klaim status migrasi prarilis yang usang atau klaim runtime tanpa pemeriksaan`,
+    );
     assert.doesNotMatch(source, /\bconsole\.(?:log|warn|error|debug|info)/u, `${file} memakai console`);
   }
   for (const file of [
@@ -234,6 +244,7 @@ test("komponen frontend bebas copy lama PDF tidak didukung, bebas console dan we
     "src/components/local-workbook-generator-panel.tsx",
   ]) {
     const source = readFileSync(file, "utf8");
+    assert.doesNotMatch(source, /\bconsole\.(?:log|warn|error|debug|info)/u, `${file} memakai console`);
     assert.doesNotMatch(source, /\b(?:localStorage|sessionStorage|indexedDB)\b/u, `${file} memakai web storage`);
   }
 });
