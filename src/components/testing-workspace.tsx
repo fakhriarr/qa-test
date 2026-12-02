@@ -56,6 +56,7 @@ import {
   isLegacyXlsFileName,
   isXlsxFileName,
   isXlsxRunEligibleForExport,
+  resolveRunnerPreviewDisplay,
   type WorkbookPreviewResponse,
 } from "@/components/testing-xlsx-client";
 import { KpiCard, StatusChip, formatBytes, formatDateTime, shortId, type Tone } from "@/components/ui";
@@ -255,8 +256,16 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     [existingSources, selectedExistingKey],
   );
 
-  const selectedExistingIsXlsx = Boolean(selectedExisting && isXlsxFileName(selectedExisting.fileName));
-  const selectedUploadIsXlsx = Boolean(selectedFile && isXlsxFileName(selectedFile.name));
+  const selectedExistingIsXlsx = Boolean(
+    sourceKind === "job_version" && selectedExisting && isXlsxFileName(selectedExisting.fileName),
+  );
+  const selectedUploadIsXlsx = Boolean(
+    sourceKind !== "job_version" && selectedFile && isXlsxFileName(selectedFile.name),
+  );
+  const previewDisplay = useMemo(
+    () => (preview ? resolveRunnerPreviewDisplay(preview, selectedExisting) : null),
+    [preview, selectedExisting],
+  );
 
   const workbookCaseByKey = useMemo(() => {
     const map = new Map<string, WorkbookPreviewResponse["cases"][number]>();
@@ -643,10 +652,17 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   }
 
   function handleSourceChange(next: TestingSourceKind) {
+    if (next === sourceKind) return;
+    previewSeq.current++;
+    setPreviewLoading(false);
     setSourceKind(next);
     setShowCasesPreview(false);
     setShowWorkbookCases(false);
     setFileNotice("");
+    setPreview(null);
+    setWorkbookPreview(null);
+    setPreviewError("");
+    setWorkbookPreviewError("");
     resetSubmissionKey();
   }
 
@@ -1160,17 +1176,17 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               </div>
             )}
 
-            {preview && preview.valid && (
+            {preview && preview.valid && previewDisplay && (
               <div className="preview-summary-box" data-runnable={preview.hasRunnableCases ? "true" : "false"}>
                 <div className="preview-summary-head">
                   <div>
                     <strong>
                       {preview.hasRunnableCases
-                        ? ((selectedExistingIsXlsx || selectedUploadIsXlsx) ? "Workbook XLSX valid · Siap dijalankan pada runner" : "Dokumen CSV valid · Siap dijalankan")
-                        : ((selectedExistingIsXlsx || selectedUploadIsXlsx) ? "Workbook XLSX valid · Belum ada case yang bisa dijalankan pada runner saat ini" : "Dokumen CSV valid · Belum ada case yang bisa dijalankan pada runner saat ini")}
+                        ? (previewDisplay.isXlsx ? "Workbook XLSX valid · Siap dijalankan pada runner" : "Dokumen CSV valid · Siap dijalankan")
+                        : (previewDisplay.isXlsx ? "Workbook XLSX valid · Belum ada case yang bisa dijalankan pada runner saat ini" : "Dokumen CSV valid · Belum ada case yang bisa dijalankan pada runner saat ini")}
                     </strong>
                     <p className="help">
-                      Target pratinjau: <strong>{preview.environmentName}</strong> · {selectedExistingIsXlsx && selectedExisting ? selectedExisting.fileName : preview.fileName} · {formatBytes(selectedExistingIsXlsx && selectedExisting ? selectedExisting.sizeBytes : preview.sizeBytes)}
+                      Target pratinjau: <strong>{preview.environmentName}</strong> · {previewDisplay.fileName} · {formatBytes(previewDisplay.sizeBytes)}
                     </p>
                   </div>
                   <button

@@ -51,7 +51,7 @@ export default function LocalWorkbookGeneratorPanel({
   deliverable: Deliverable;
   context: SessionContext;
   initialRequirementFileId?: string | null;
-  onGenerated: () => void;
+  onGenerated: () => Promise<void> | void;
 }) {
   const { signal, onAuthFailure } = context;
 
@@ -186,7 +186,7 @@ export default function LocalWorkbookGeneratorPanel({
       idempotencyRef.current = null;
       setRetryReady(false);
       setResult(normalized);
-      onGenerated();
+      await onGenerated();
     } catch (caught) {
       if (signal.aborted || onAuthFailure(caught)) return;
       const friendly = explainGeneratorError(caught, errorText(caught));
@@ -224,7 +224,7 @@ export default function LocalWorkbookGeneratorPanel({
   const canGenerate = Boolean(productType && !generating && !uploadingReq);
 
   return (
-    <section className="panel generator-panel" aria-labelledby="local-generator-title">
+    <section id="local-generator" className="panel generator-panel" aria-labelledby="local-generator-title">
       <div className="panel-head">
         <div>
           <p className="eyebrow">GENERATOR WORKBOOK LOKAL</p>

@@ -61,6 +61,37 @@ export type WorkbookJobVersionSource = {
   versionId: string;
 };
 
+export type RunnerPreviewDisplay = {
+  isXlsx: boolean;
+  fileName: string;
+  sizeBytes: number;
+};
+
+/**
+ * Resolves the display fileName, sizeBytes, and format flag for the runner preview card.
+ * Uses the selected dashboard version's original XLSX metadata ONLY when the preview itself
+ * is `job_version` (backend projects dashboard XLSX to internal CSV for runner preview).
+ * Uploaded XLSX and uploaded CSV previews always use the preview response's own metadata,
+ * preventing previously selected dashboard versions from leaking into upload previews.
+ */
+export function resolveRunnerPreviewDisplay(
+  preview: { sourceKind: string; fileName: string; sizeBytes: number },
+  selectedExisting: { fileName: string; sizeBytes: number } | null,
+): RunnerPreviewDisplay {
+  if (preview.sourceKind === "job_version" && selectedExisting && isXlsxFileName(selectedExisting.fileName)) {
+    return {
+      isXlsx: true,
+      fileName: selectedExisting.fileName,
+      sizeBytes: selectedExisting.sizeBytes,
+    };
+  }
+  return {
+    isXlsx: preview.sourceKind === "uploaded_xlsx" || isXlsxFileName(preview.fileName),
+    fileName: preview.fileName,
+    sizeBytes: preview.sizeBytes,
+  };
+}
+
 export function isXlsxFileName(fileName: string | null | undefined): boolean {
   return Boolean(fileName && fileName.trim().toLowerCase().endsWith(".xlsx"));
 }

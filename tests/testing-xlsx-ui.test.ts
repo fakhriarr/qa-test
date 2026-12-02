@@ -15,6 +15,7 @@ import {
   isLegacyXlsFileName,
   isXlsxFileName,
   isXlsxRunEligibleForExport,
+  resolveRunnerPreviewDisplay,
   uploadedXlsxSourceDownloadPath,
 } from "../src/components/testing-xlsx-client";
 
@@ -180,6 +181,50 @@ test("builder form dan path uploaded_xlsx sesuai kontrak migrasi 015", () => {
   );
 });
 
+test("resolveRunnerPreviewDisplay tidak membocorkan nama/ukuran versi dashboard saat preview unggahan XLSX/CSV", () => {
+  const prevDashboardXlsx = { fileName: "dashboard-v1.xlsx", sizeBytes: 7499 };
+
+  const uploadedXlsx = resolveRunnerPreviewDisplay(
+    { sourceKind: "uploaded_xlsx", fileName: "porto-synthetic.xlsx", sizeBytes: 6912 },
+    prevDashboardXlsx,
+  );
+  assert.deepEqual(uploadedXlsx, {
+    isXlsx: true,
+    fileName: "porto-synthetic.xlsx",
+    sizeBytes: 6912,
+  });
+
+  const uploadedCsv = resolveRunnerPreviewDisplay(
+    { sourceKind: "uploaded_csv", fileName: "sample.csv", sizeBytes: 512 },
+    prevDashboardXlsx,
+  );
+  assert.deepEqual(uploadedCsv, {
+    isXlsx: false,
+    fileName: "sample.csv",
+    sizeBytes: 512,
+  });
+
+  const dashboardXlsx = resolveRunnerPreviewDisplay(
+    { sourceKind: "job_version", fileName: "dashboard-v1.csv", sizeBytes: 420 },
+    prevDashboardXlsx,
+  );
+  assert.deepEqual(dashboardXlsx, {
+    isXlsx: true,
+    fileName: "dashboard-v1.xlsx",
+    sizeBytes: 7499,
+  });
+
+  const dashboardCsv = resolveRunnerPreviewDisplay(
+    { sourceKind: "job_version", fileName: "legacy-v1.csv", sizeBytes: 880 },
+    { fileName: "legacy-v1.csv", sizeBytes: 880 },
+  );
+  assert.deepEqual(dashboardCsv, {
+    isXlsx: false,
+    fileName: "legacy-v1.csv",
+    sizeBytes: 880,
+  });
+});
+
 test("UI selaras dengan kontrak uploaded_xlsx, bebas copy basi, serta menjaga aksesibilitas dan responsivitas", () => {
   const pageSrc = readFileSync("src/app/page.tsx", "utf8");
   const workspaceSrc = readFileSync("src/components/testing-workspace.tsx", "utf8");
@@ -190,6 +235,9 @@ test("UI selaras dengan kontrak uploaded_xlsx, bebas copy basi, serta menjaga ak
   assert.doesNotMatch(pageSrc, /belum diterapkan|Aktif di workspace/iu);
   assert.doesNotMatch(workspaceSrc, /Gunakan \.xlsx untuk pratinjau struktur workbook, atau \.csv untuk unggah & jalankan/u);
   assert.doesNotMatch(workspaceSrc, /belum diterapkan|Supabase live/iu);
+  assert.match(workspaceSrc, /resolveRunnerPreviewDisplay\(/u);
+  assert.match(workspaceSrc, /sourceKind === "job_version" && selectedExisting/u);
+  assert.match(workspaceSrc, /sourceKind !== "job_version" && selectedFile/u);
   assert.doesNotMatch(detailSrc, /belum diterapkan|migrasi 015/iu);
   assert.match(detailSrc, /exportedXlsx\.version\.jobId\s*&&/u);
   assert.match(detailSrc, /run\.sourceKind === "uploaded_xlsx"/u);

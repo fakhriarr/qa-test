@@ -16,7 +16,7 @@ import { IconBolt, IconDownload, IconRefresh } from "@/components/icons";
 import LocalWorkbookGeneratorPanel from "@/components/local-workbook-generator-panel";
 import type { SessionContext } from "@/components/session-gate";
 import TestRunsPanel from "@/components/test-runs-panel";
-import { isValidUuid } from "@/components/testing-generator-client";
+import { isValidUuid, resolveJobDeliveryGuidance } from "@/components/testing-generator-client";
 import { StatusChip, formatBytes, formatDateTime, shortId, type Tone } from "@/components/ui";
 
 const deliveryLabel: Record<Job["deliveryStatus"], string> = {
@@ -280,6 +280,14 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
   const ready = progress?.ready ?? 0;
   const total = progress?.total ?? 0;
   const legacy = items.length === 0;
+  const testCaseItem = items.find(item => item.kind === "test_case") ?? null;
+  const deliveryGuidance = resolveJobDeliveryGuidance({
+    deliveryStatus: job.deliveryStatus,
+    ready,
+    total,
+    legacy,
+    hasTestCaseDeliverable: Boolean(testCaseItem),
+  });
   const leaseActive = job.leaseExpiresAt !== null && Date.parse(job.leaseExpiresAt) > Date.now();
   const canRetry = !isTerminal(job) && !leaseActive &&
     (job.deliveryStatus === "failed" || job.deliveryStatus === "unknown" || job.deliveryStatus === "sending");
@@ -334,15 +342,43 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
         </div>
       )}
 
-      {job.deliveryStatus === "not_sent" && (
+      {deliveryGuidance.showDispatchCta && (
         <section className="panel next-step" aria-labelledby="next-step-title">
           <div>
-            <h2 id="next-step-title">Langkah berikutnya: kirim ke agent QA</h2>
-            <p className="panel-lede">Permintaan sudah tersimpan dan dibekukan. Setelah dikirim, agent QA mulai mengerjakan {total > 0 ? `${total} deliverable` : "deliverable"} yang diminta.</p>
+            <h2 id="next-step-title">
+              {deliveryGuidance.mode === "partial_local_or_dispatch"
+                ? `${ready} dari ${total} dokumen sudah siap (lokal)`
+                : deliveryGuidance.mode === "generate_or_dispatch"
+                  ? "Langkah berikutnya: susun workbook XLSX lokal atau kirim ke agent QA"
+                  : "Langkah berikutnya: kirim ke agent QA"}
+            </h2>
+            <p className="panel-lede">
+              {deliveryGuidance.mode === "partial_local_or_dispatch"
+                ? `Masih ada ${total - ready} deliverable lain yang belum dibuat. Kamu dapat tetap memakai dokumen lokal yang sudah siap, atau mengirim permintaan ini ke agent QA jika membutuhkan deliverable lainnya.`
+                : deliveryGuidance.mode === "generate_or_dispatch"
+                  ? "Permintaan sudah tersimpan dan dibekukan. Susun draf workbook Test Case XLSX secara lokal di bagian Generator Workbook Lokal di bawah (tanpa mengirim ke agent QA), atau kirim ke agent QA jika diperlukan."
+                  : `Permintaan sudah tersimpan dan dibekukan. Setelah dikirim, agent QA mulai mengerjakan ${total > 0 ? `${total} deliverable` : "deliverable"} yang diminta.`}
+            </p>
           </div>
-          <button type="button" className="button button-primary" onClick={() => void act("dispatch")} disabled={busy !== null || stale}>
-            {busy === "dispatch" ? "Mengirim…" : "Kirim ke QA"}
-          </button>
+          <div className="artifact-actions">
+            {deliveryGuidance.mode === "generate_or_dispatch" && (
+              <a className="button button-primary" href="#local-generator">
+                Susun Workbook Lokal
+              </a>
+            )}
+            <button
+              type="button"
+              className={`button ${deliveryGuidance.mode === "dispatch_only" ? "button-primary" : "button-quiet"}`}
+              onClick={() => void act("dispatch")}
+              disabled={busy !== null || stale}
+            >
+              {busy === "dispatch"
+                ? "Mengirim…"
+                : deliveryGuidance.mode === "dispatch_only"
+                  ? "Kirim ke QA"
+                  : "Kirim ke QA (opsional)"}
+            </button>
+          </div>
         </section>
       )}
 
@@ -351,15 +387,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
           <div className="panel-head">
             <div>
               <h2 id="results-title">Dokumen Hasil (Deliverable)</h2>
-              <p className="panel-lede">{
-                total > 0
-                  ? job.deliveryStatus === "not_sent"
-                    ? `${total} deliverable menunggu dikirim ke agent QA`
-                    : `${ready} dari ${total} dokumen siap diunduh`
-                  : legacy
-                    ? "Permintaan ini tidak memiliki daftar file deliverable."
-                    : "Daftar hasil belum tersedia."
-              }</p>
+              <p className="panel-lede">{deliveryGuidance.deliverablesLede}</p>
             </div>
           </div>
 
@@ -407,7 +435,9 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                             </>
                           ) : item.status === "failed"
                             ? "Agent QA tidak mengirim file ini. Coba kirim ulang dari tindakan di samping."
-                            : "Menunggu agent QA mengirim file ini."}
+                            : item.kind === "test_case" && job.deliveryStatus === "not_sent"
+                              ? "Belum dibuat — susun lewat Generator Workbook Lokal di bawah atau kirim ke agent QA."
+                              : "Menunggu agent QA mengirim file ini."}
                         </p>
                         {item.status === "ready" && activeVersion?.revisionNote && (
                           <p className="artifact-note">{activeVersion.revisionNote}</p>
@@ -680,13 +710,13 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
         </aside>
       </div>
 
-      {!legacy && items.find(item => item.kind === "test_case") && (
+      {!legacy && testCaseItem && (
         <LocalWorkbookGeneratorPanel
           job={job}
-          deliverable={items.find(item => item.kind === "test_case")!}
+          deliverable={testCaseItem}
           context={context}
           initialRequirementFileId={initialReqId}
-          onGenerated={() => void load(true)}
+          onGenerated={() => load(true)}
         />
       )}
 

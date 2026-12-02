@@ -269,3 +269,69 @@ export function explainGeneratorError(caught: unknown, fallback: string): string
       return fallback;
   }
 }
+
+export type JobNextStepMode =
+  | "none"
+  | "ready_local"
+  | "partial_local_or_dispatch"
+  | "generate_or_dispatch"
+  | "dispatch_only";
+
+export type JobDeliveryGuidance = {
+  mode: JobNextStepMode;
+  showDispatchCta: boolean;
+  deliverablesLede: string;
+};
+
+/**
+ * Resolves the Job Detail next-step banner and deliverable lede truthfully when
+ * `deliveryStatus === "not_sent"`. Local workbook generation (`uploadLocalArtifact`)
+ * intentionally keeps `qa_jobs.delivery_status` as `"not_sent"` without dispatching
+ * to the external QA webhook, so UI guidance must inspect `ready`/`total` rather than
+ * prompting to send to QA after all deliverables are already ready locally.
+ */
+export function resolveJobDeliveryGuidance(input: {
+  deliveryStatus: string;
+  ready: number;
+  total: number;
+  legacy: boolean;
+  hasTestCaseDeliverable: boolean;
+}): JobDeliveryGuidance {
+  const { deliveryStatus, ready, total, legacy, hasTestCaseDeliverable } = input;
+  const allReady = total > 0 && ready >= total;
+
+  let deliverablesLede: string;
+  if (total > 0) {
+    if (deliveryStatus === "not_sent") {
+      if (allReady) {
+        deliverablesLede = `${ready} dari ${total} dokumen siap diunduh (disusun lokal, tanpa pengiriman ke agent QA)`;
+      } else if (ready > 0) {
+        deliverablesLede = `${ready} dari ${total} dokumen siap diunduh · ${total - ready} deliverable lain belum dibuat`;
+      } else {
+        deliverablesLede = hasTestCaseDeliverable
+          ? `${total} deliverable belum dibuat — susun workbook lokal di bawah atau kirim ke agent QA`
+          : `${total} deliverable menunggu dikirim ke agent QA`;
+      }
+    } else {
+      deliverablesLede = `${ready} dari ${total} dokumen siap diunduh`;
+    }
+  } else {
+    deliverablesLede = legacy
+      ? "Permintaan ini tidak memiliki daftar file deliverable."
+      : "Daftar hasil belum tersedia.";
+  }
+
+  if (deliveryStatus !== "not_sent") {
+    return { mode: "none", showDispatchCta: false, deliverablesLede };
+  }
+  if (allReady) {
+    return { mode: "ready_local", showDispatchCta: false, deliverablesLede };
+  }
+  if (ready > 0) {
+    return { mode: "partial_local_or_dispatch", showDispatchCta: true, deliverablesLede };
+  }
+  if (hasTestCaseDeliverable) {
+    return { mode: "generate_or_dispatch", showDispatchCta: true, deliverablesLede };
+  }
+  return { mode: "dispatch_only", showDispatchCta: true, deliverablesLede };
+}

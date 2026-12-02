@@ -11,6 +11,7 @@ import {
   explainRequirementError,
   isValidUuid,
   normalizeGeneratedWorkbookResult,
+  resolveJobDeliveryGuidance,
   validateRequirementUploadCandidate,
 } from "../src/components/testing-generator-client";
 
@@ -215,6 +216,67 @@ test("explainGeneratorError dan explainRequirementError memetakan error kontrak 
   assert.match(explainRequirementError(new HttpError(503, "REQUIREMENT_UPLOAD_FAILED", "x"), "fb"), /migrasi 013/u);
   assert.equal(isValidUuid(REQ_ID), true);
   assert.equal(isValidUuid("not-a-uuid"), false);
+});
+
+test("resolveJobDeliveryGuidance menyembunyikan instruksi kirim QA setelah seluruh deliverable siap lokal", () => {
+  const allReadyLocal = resolveJobDeliveryGuidance({
+    deliveryStatus: "not_sent",
+    ready: 1,
+    total: 1,
+    legacy: false,
+    hasTestCaseDeliverable: true,
+  });
+  assert.equal(allReadyLocal.mode, "ready_local");
+  assert.equal(allReadyLocal.showDispatchCta, false);
+  assert.match(allReadyLocal.deliverablesLede, /1 dari 1 dokumen siap diunduh/u);
+  assert.doesNotMatch(allReadyLocal.deliverablesLede, /menunggu dikirim/u);
+
+  const partialLocal = resolveJobDeliveryGuidance({
+    deliveryStatus: "not_sent",
+    ready: 1,
+    total: 2,
+    legacy: false,
+    hasTestCaseDeliverable: true,
+  });
+  assert.equal(partialLocal.mode, "partial_local_or_dispatch");
+  assert.equal(partialLocal.showDispatchCta, true);
+  assert.match(partialLocal.deliverablesLede, /1 dari 2 dokumen siap diunduh/u);
+
+  const freshWithTestCase = resolveJobDeliveryGuidance({
+    deliveryStatus: "not_sent",
+    ready: 0,
+    total: 1,
+    legacy: false,
+    hasTestCaseDeliverable: true,
+  });
+  assert.equal(freshWithTestCase.mode, "generate_or_dispatch");
+  assert.equal(freshWithTestCase.showDispatchCta, true);
+
+  const freshNonTestCase = resolveJobDeliveryGuidance({
+    deliveryStatus: "not_sent",
+    ready: 0,
+    total: 1,
+    legacy: false,
+    hasTestCaseDeliverable: false,
+  });
+  assert.equal(freshNonTestCase.mode, "dispatch_only");
+  assert.equal(freshNonTestCase.showDispatchCta, true);
+
+  const dispatched = resolveJobDeliveryGuidance({
+    deliveryStatus: "accepted",
+    ready: 1,
+    total: 1,
+    legacy: false,
+    hasTestCaseDeliverable: true,
+  });
+  assert.equal(dispatched.mode, "none");
+  assert.equal(dispatched.showDispatchCta, false);
+
+  const jobDetailSrc = readFileSync("src/components/job-detail.tsx", "utf8");
+  const genPanelSrc = readFileSync("src/components/local-workbook-generator-panel.tsx", "utf8");
+  assert.match(jobDetailSrc, /resolveJobDeliveryGuidance\(/u);
+  assert.doesNotMatch(jobDetailSrc, /\{job\.deliveryStatus === "not_sent" && \(\s*<section className="panel next-step"/u);
+  assert.match(genPanelSrc, /await onGenerated\(\)/u);
 });
 
 test("komponen frontend bebas copy lama PDF/migrasi prarilis, bebas klaim runtime palsu, bebas console dan web storage", () => {
