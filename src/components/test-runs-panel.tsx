@@ -428,7 +428,7 @@ export default function TestRunsPanel({
     : inspectedCases.filter(item => item.status === runCaseFilter);
 
   return (
-    <section className="panel test-runs-panel" aria-labelledby="test-runs-title">
+    <section className="panel mt-[18px]" aria-labelledby="test-runs-title">
       <div className="panel-head">
         <div>
           <p className="eyebrow">SESI PENGUJIAN TERPISAH</p>
@@ -437,12 +437,12 @@ export default function TestRunsPanel({
             Pilih versi CSV immutable dan test case yang memiliki mapping ke skenario fixture pradefinisi, lalu jalankan secara eksplisit.
           </p>
         </div>
-        <span className="fixture-pill" title="Dijalankan in-process pada fixture sintetis proyek, bukan situs target asli">
+        <span className="inline-flex items-center px-[11px] py-[5px] rounded-full border border-warn-border bg-warn-soft text-warn-text text-[0.73rem] font-bold" title="Dijalankan in-process pada fixture sintetis proyek, bukan situs target asli">
           Fixture sintetis · Bukan tes target asli
         </span>
       </div>
 
-      <div className="banner banner-warn fixture-banner" role="note">
+      <div className="banner banner-warn" role="note">
         <strong>Lingkungan fixture sintetis (bukan pengujian situs target asli).</strong>
         <p>
           File CSV dibaca murni sebagai data referensi dan tidak mengeksekusi script atau URL dari CSV. Hanya skenario fungsional pradefinisi milik proyek (<span className="mono">*.example.invalid</span>) yang dijalankan; case tanpa mapping akan tercatat <strong>Terblokir</strong> beserta alasannya. Artefak draft, riwayat versi, dan status job tetap terpisah.
@@ -459,9 +459,9 @@ export default function TestRunsPanel({
       )}
 
       {versionOptions.length > 0 && (
-        <div className="test-runner-builder">
-          <div className="runner-controls">
-            <div className="field">
+        <div className="flex flex-col gap-[14px] pb-[18px] border-b border-border">
+          <div className="grid grid-cols-2 gap-[12px] max-md:grid-cols-1">
+            <div className="field m-0">
               <label className="field-label" htmlFor="test-run-csv-version">Versi CSV Test Case</label>
               <select
                 id="test-run-csv-version"
@@ -483,7 +483,7 @@ export default function TestRunsPanel({
               )}
             </div>
 
-            <div className="field">
+            <div className="field m-0">
               <label className="field-label" htmlFor="test-run-note">Catatan sesi (opsional)</label>
               <input
                 id="test-run-note"
@@ -503,8 +503,8 @@ export default function TestRunsPanel({
 
           {!casesLoading && !casesError && casesData && (
             <>
-              <div className="case-toolbar">
-                <div className="case-toolbar-search">
+              <div className="flex items-center justify-between gap-[10px] flex-wrap">
+                <div className="flex items-center gap-[8px] flex-[1_1_300px]">
                   <label className="visually-hidden" htmlFor="case-search">Cari test case</label>
                   <input
                     id="case-search"
@@ -517,7 +517,7 @@ export default function TestRunsPanel({
                   <label className="visually-hidden" htmlFor="case-mapping-filter">Filter mapping</label>
                   <select
                     id="case-mapping-filter"
-                    className="input select case-filter-select"
+                    className="input select flex-[0_0_180px]"
                     value={mappingFilter}
                     onChange={event => setMappingFilter(event.target.value as "all" | "mapped" | "unmapped")}
                   >
@@ -526,7 +526,7 @@ export default function TestRunsPanel({
                     <option value="unmapped">Tanpa mapping</option>
                   </select>
                 </div>
-                <div className="case-toolbar-actions">
+                <div className="flex items-center gap-[8px] flex-wrap">
                   <button type="button" className="button button-quiet" onClick={selectAllMapped} disabled={submitting}>
                     Pilih yang terpetakan
                   </button>
@@ -542,7 +542,7 @@ export default function TestRunsPanel({
               {filteredCases.length === 0 ? (
                 <p className="empty-inline">Tidak ada test case yang cocok dengan filter.</p>
               ) : (
-                <ul className="case-picker-list" aria-label="Daftar test case referensi">
+                <ul className="list-none m-0 p-0 flex flex-col gap-[8px] max-h-[380px] overflow-auto" aria-label="Daftar test case referensi">
                   {filteredCases.map((item: CsvReferenceCase) => {
                     const draft = selections[item.caseKey] ?? {
                       selected: false,
@@ -551,9 +551,9 @@ export default function TestRunsPanel({
                     };
                     const unmapped = !draft.scenarioId;
                     return (
-                      <li className="case-picker-row" key={item.caseKey} data-selected={draft.selected ? "true" : undefined}>
-                        <div className="case-picker-main">
-                          <label className="check case-picker-check">
+                      <li className="flex items-start justify-between gap-[12px] px-[14px] py-[12px] border border-border rounded-[10px] bg-surface data-[selected=true]:border-brand-border data-[selected=true]:bg-brand-soft max-md:flex-col" key={item.caseKey} data-selected={draft.selected ? "true" : undefined}>
+                        <div className="min-w-0 flex-1">
+                          <label className="check m-0">
                             <input
                               type="checkbox"
                               checked={draft.selected}
@@ -564,25 +564,25 @@ export default function TestRunsPanel({
                               <strong className="mono">{item.caseKey}</strong> — {item.title}
                             </span>
                           </label>
-                          <p className="case-picker-meta">
+                          <p className="mt-[4px] mr-0 mb-0 ml-[25px] text-[0.76rem] text-muted">
                             {item.module && <span>Modul: {item.module} · </span>}
                             {item.priority && <span>Prioritas: {item.priority} · </span>}
                             <span>Harapan referensi: {item.expected || "—"}</span>
                           </p>
                           {unmapped && !draft.skip && (
-                            <p className="case-unmapped-reason">
+                            <p className="mt-[4px] mr-0 mb-0 ml-[25px] text-[0.76rem] text-warn-text">
                               Belum ada mapping ke skenario fixture pradefinisi — jika dipilih, case ini akan tercatat <strong>Terblokir</strong>.
                             </p>
                           )}
                         </div>
 
-                        <div className="case-picker-controls">
+                        <div className="flex items-center gap-[10px] flex-none max-md:w-full">
                           <label className="visually-hidden" htmlFor={`scenario-${item.caseKey}`}>
                             Skenario fixture untuk {item.caseKey}
                           </label>
                           <select
                             id={`scenario-${item.caseKey}`}
-                            className="input select scenario-select"
+                            className="input select w-[230px] max-md:w-full"
                             value={draft.scenarioId ?? ""}
                             onChange={event => updateScenario(item.caseKey, event.target.value)}
                             disabled={submitting || draft.skip}
@@ -594,7 +594,7 @@ export default function TestRunsPanel({
                               </option>
                             ))}
                           </select>
-                          <label className="check case-skip-check">
+                          <label className="check m-0 whitespace-nowrap">
                             <input
                               type="checkbox"
                               checked={draft.skip}
@@ -610,13 +610,13 @@ export default function TestRunsPanel({
                 </ul>
               )}
 
-              <div className="runner-submit-bar">
-                <p className="help">
+              <div className="flex items-center justify-between gap-[14px] flex-wrap pt-[14px] border-t border-border">
+                <p className="help m-0 flex-[1_1_240px]">
                   Terpilih <strong>{selectedList.length}</strong> case ({selectedMappedCount} terpetakan, {selectedBlockedCount} tanpa mapping → Terblokir, {selectedSkippedCount} dilewati). Maksimal 200 case per sesi.
                 </p>
                 <button
                   type="button"
-                  className="button button-primary"
+                  className="button button-primary max-[460px]:w-full"
                   disabled={submitting || executingRunId !== null || selectedList.length === 0}
                   onClick={() => void createAndExecuteRun()}
                 >
@@ -628,8 +628,8 @@ export default function TestRunsPanel({
         </div>
       )}
 
-      <div className="runs-history-block">
-        <div className="runs-history-head">
+      <div className="mt-[18px]">
+        <div className="flex items-center justify-between gap-[12px] mb-[12px]">
           <h3>Histori sesi pengujian ({runs.length})</h3>
           <button type="button" className="link-button" onClick={() => void loadRuns()} disabled={runsLoading}>
             {runsLoading ? "Memuat…" : "Muat ulang histori"}
@@ -643,36 +643,36 @@ export default function TestRunsPanel({
         )}
 
         {runs.length > 0 && (
-          <ul className="runs-list">
+          <ul className="list-none m-0 p-0 flex flex-col gap-[10px]">
             {runs.map(run => {
               const isSelected = activeRun?.runId === run.runId;
               return (
-                <li className="run-row" key={run.runId} data-selected={isSelected ? "true" : undefined}>
-                  <div className="run-row-main">
-                    <div className="run-row-title">
+                <li className="flex items-start justify-between gap-[12px] flex-wrap p-[14px] border border-border rounded-[12px] bg-surface-subtle data-[selected=true]:border-brand data-[selected=true]:bg-brand-soft" key={run.runId} data-selected={isSelected ? "true" : undefined}>
+                  <div className="min-w-0 flex-[1_1_220px]">
+                    <div className="flex items-center gap-[7px] flex-wrap">
                       <strong className="mono">#{shortId(run.runId)}</strong>
                       <StatusChip tone={runStatusTone[run.status]}>{runStatusLabel[run.status]}</StatusChip>
                       <span className="artifact-badge artifact-badge-version mono">v{run.versionNumber}</span>
                       <span className="artifact-badge artifact-badge-draft">Fixture sintetis</span>
                     </div>
-                    <p className="run-row-meta">
+                    <p className="mt-[5px] mb-0 text-muted text-[0.77rem]">
                       {run.fileName} · dibuat {formatDateTime(run.createdAt)}
                       {run.finishedAt && <> · selesai {formatDateTime(run.finishedAt)}</>}
                     </p>
-                    {run.note && <p className="run-row-note">{run.note}</p>}
-                    <div className="run-counts">
-                      <span className="count-pill count-passed">Lulus: {run.counts.passed}</span>
-                      <span className="count-pill count-failed">Gagal: {run.counts.failed}</span>
-                      <span className="count-pill count-blocked">Terblokir: {run.counts.blocked}</span>
-                      <span className="count-pill count-skipped">Dilewati: {run.counts.skipped}</span>
-                      <span className="count-pill count-total">Total: {run.counts.total}</span>
+                    {run.note && <p className="mt-[5px] mb-0 text-ink-secondary text-[0.8rem]">{run.note}</p>}
+                    <div className="flex items-center gap-[6px] flex-wrap mt-[8px]">
+                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border border-done-border bg-done-soft text-done-text text-[0.72rem] font-[650] tabular-nums">Lulus: {run.counts.passed}</span>
+                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border border-danger-border bg-danger-soft text-danger-text text-[0.72rem] font-[650] tabular-nums">Gagal: {run.counts.failed}</span>
+                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border border-warn-border bg-warn-soft text-warn-text text-[0.72rem] font-[650] tabular-nums">Terblokir: {run.counts.blocked}</span>
+                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border border-pending-border bg-pending-soft text-pending-text text-[0.72rem] font-[650] tabular-nums">Dilewati: {run.counts.skipped}</span>
+                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border border-pending-border bg-pending-soft text-pending-text text-[0.72rem] font-[650] tabular-nums">Total: {run.counts.total}</span>
                     </div>
                   </div>
-                  <div className="run-row-actions">
+                  <div className="flex items-center gap-[8px] flex-wrap">
                     {run.status === "created" && (
                       <button
                         type="button"
-                        className="button button-primary"
+                        className="button button-primary max-[460px]:w-full"
                         disabled={executingRunId !== null || submitting}
                         onClick={() => void executeExistingRun(run.runId)}
                       >
@@ -681,7 +681,7 @@ export default function TestRunsPanel({
                     )}
                     <button
                       type="button"
-                      className="button button-quiet"
+                      className="button button-quiet max-[460px]:w-full"
                       disabled={activeRunLoading}
                       onClick={() => void loadRunDetail(run.runId)}
                     >
@@ -698,15 +698,15 @@ export default function TestRunsPanel({
       {activeRunLoading && <p className="empty-inline" role="status">Memuat rincian hasil per case…</p>}
 
       {activeRun && !activeRunLoading && (
-        <div className="run-detail-block" role="region" aria-label={`Detail sesi #${shortId(activeRun.runId)}`}>
-          <div className="run-detail-head">
+        <div className="mt-[18px] p-[18px] border border-border-strong rounded-[12px] bg-surface" role="region" aria-label={`Detail sesi #${shortId(activeRun.runId)}`}>
+          <div className="flex items-start justify-between gap-[12px] flex-wrap pb-[12px] border-b border-border">
             <div>
-              <div className="run-row-title">
+              <div className="flex items-center gap-[7px] flex-wrap">
                 <h3>Detail sesi <span className="mono">#{shortId(activeRun.runId)}</span></h3>
                 <StatusChip tone={runStatusTone[activeRun.status]}>{runStatusLabel[activeRun.status]}</StatusChip>
                 <span className="artifact-badge artifact-badge-draft">Hasil fixture sintetis · Bukan target asli</span>
               </div>
-              <p className="run-row-meta">
+              <p className="mt-[5px] mb-0 text-muted text-[0.77rem]">
                 Sumber CSV: <strong>v{activeRun.versionNumber}</strong> ({activeRun.fileName} · SHA-256 <span className="mono">{shortHash(activeRun.fileSha256)}</span>)
                 {" · "}Mulai: {formatDateTime(activeRun.startedAt)} · Selesai: {formatDateTime(activeRun.finishedAt)}
               </p>
@@ -716,7 +716,7 @@ export default function TestRunsPanel({
             </button>
           </div>
 
-          <div className="run-counts run-detail-filters" role="group" aria-label="Filter status hasil case">
+          <div className="flex items-center gap-[6px] flex-wrap mt-0 mb-[14px]" role="group" aria-label="Filter status hasil case">
             {([
               ["all", `Semua (${activeRun.counts.total})`],
               ["passed", `Lulus (${activeRun.counts.passed})`],
@@ -727,7 +727,7 @@ export default function TestRunsPanel({
               <button
                 key={statusKey}
                 type="button"
-                className={`count-filter ${runCaseFilter === statusKey ? "is-active" : ""}`}
+                className={`px-[12px] py-[6px] rounded-full border text-[0.76rem] font-semibold transition-[background-color,border-color,color] duration-150 max-md:min-h-[44px] ${runCaseFilter === statusKey ? "border-brand bg-brand text-white" : "border-border-strong bg-surface text-ink-secondary hover:bg-surface-subtle"}`}
                 aria-pressed={runCaseFilter === statusKey}
                 onClick={() => setRunCaseFilter(statusKey)}
               >
@@ -739,21 +739,21 @@ export default function TestRunsPanel({
           {visibleRunCases.length === 0 ? (
             <p className="empty-inline">Tidak ada case dengan status ini pada sesi tersebut.</p>
           ) : (
-            <ol className="run-cases-list">
+            <ol className="list-none m-0 p-0 flex flex-col gap-[10px]">
               {visibleRunCases.map(item => (
-                <li className="run-case-card" key={item.runCaseId} data-status={item.status}>
-                  <div className="run-case-head">
-                    <div className="run-row-title">
+                <li className="px-[16px] py-[14px] border border-border rounded-[12px] bg-surface-subtle data-[status=failed]:border-danger-border data-[status=failed]:bg-[#fff9f9] data-[status=blocked]:border-warn-border data-[status=blocked]:bg-[#fffdf5]" key={item.runCaseId} data-status={item.status}>
+                  <div className="flex items-start justify-between gap-[10px] flex-wrap">
+                    <div className="flex items-center gap-[7px] flex-wrap">
                       <strong className="mono">{item.caseKey}</strong>
                       <span>{item.caseTitle}</span>
                       <StatusChip tone={caseStatusTone[item.status]}>{caseStatusLabel[item.status]}</StatusChip>
                     </div>
-                    <span className="run-case-time mono">
+                    <span className="text-muted text-[0.76rem] mono">
                       {formatDuration(item.durationMs)}
                     </span>
                   </div>
 
-                  <p className="run-case-scenario">
+                  <p className="mt-[6px] mb-0 text-muted text-[0.77rem]">
                     Skenario fixture:{" "}
                     {item.scenarioId
                       ? <><strong className="mono">{item.scenarioId}</strong> ({item.scenarioTitle})</>
@@ -762,19 +762,19 @@ export default function TestRunsPanel({
                     {item.finishedAt && <> · Selesai {formatDateTime(item.finishedAt)}</>}
                   </p>
 
-                  <dl className="run-case-dl">
+                  <dl className="mt-[10px] mb-0 grid gap-[6px] text-[0.81rem] [&>div]:grid [&>div]:grid-cols-[122px_minmax(0,1fr)] [&>div]:gap-[10px] max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[0.73rem] [&_dt]:font-semibold">
                     <div>
                       <dt>Expected</dt>
-                      <dd className="preserve-lines">{item.expected || item.referenceExpected || "—"}</dd>
+                      <dd className="preserve-lines m-0 text-ink">{item.expected || item.referenceExpected || "—"}</dd>
                     </div>
                     <div>
                       <dt>Actual</dt>
-                      <dd className="preserve-lines">{item.actual || "—"}</dd>
+                      <dd className="preserve-lines m-0 text-ink">{item.actual || "—"}</dd>
                     </div>
                     {item.blockReason && (
                       <div>
                         <dt>Alasan terblokir</dt>
-                        <dd className="preserve-lines run-case-block-reason">{item.blockReason}</dd>
+                        <dd className="preserve-lines m-0 text-warn-text font-semibold">{item.blockReason}</dd>
                       </div>
                     )}
                   </dl>

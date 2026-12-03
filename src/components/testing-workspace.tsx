@@ -814,12 +814,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
       <section className="page-header" aria-labelledby="testing-title">
         <div className="page-header-copy">
           <h1 id="testing-title">Automation Testing</h1>
-          <p className="page-subtitle">
-            Pilih versi Test Case dari dashboard atau unggah file CSV/XLSX, verifikasi environment, jalankan sesi, lalu simpan &amp; unduh versi hasil tanpa menimpa dokumen sumber.
-          </p>
         </div>
         <div className="page-header-actions">
-          <span className={`env-active-pill ${isRealEnvSelected ? "is-real" : "is-fixture"}`}>
+          <span className={`inline-flex items-center px-[12px] py-[7px] rounded-full text-[0.77rem] font-semibold border ${isRealEnvSelected ? "bg-done-soft text-done-text border-done-border" : "bg-warn-soft text-warn-text border-warn-border"}`}>
             {isRealEnvSelected
               ? `Environment: ${selectedEnv?.label ?? "Staging HTTPS terdaftar"}`
               : "Mode aktif: Fixture sintetis"}
@@ -831,12 +828,12 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
         </div>
       </section>
 
-      <section className="kpi-grid" aria-label="Ringkasan sesi automation testing">
+      <section className="grid grid-cols-4 max-[1180px]:grid-cols-2 max-md:grid-cols-1 gap-[16px] mb-[22px]" aria-label="Ringkasan sesi automation testing">
         <KpiCard
           label="Total Sesi"
           value={metrics.totalRuns}
-          sublabel={`${metrics.activeRuns} berjalan`}
-          detail={`${existingSources.length} versi sumber`}
+          sublabel={`${metrics.activeRuns}`}
+          detail={`berjalan dari ${existingSources.length}`}
           variant="progress"
           timestamps={metrics.allTimes}
           loading={loadState === "loading"}
@@ -854,7 +851,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
           label="Case Terblokir"
           value={metrics.blocked}
           sublabel={formatSharePercent(metrics.blocked, metrics.totalCases)}
-          detail="tanpa mapping / klik / koneksi"
+          detail="tanpa mapping"
           variant="pending"
           timestamps={metrics.problemTimes}
           loading={loadState === "loading"}
@@ -862,27 +859,13 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
         <KpiCard
           label="Gagal & Draf Bug"
           value={metrics.failed}
-          sublabel={`${bugDrafts.length} draf bug`}
-          detail="assertion berbukti"
+          sublabel={`${bugDrafts.length}`}
+          detail="draf bug"
           variant="blocked"
           timestamps={metrics.problemTimes}
           loading={loadState === "loading"}
         />
       </section>
-
-      <div className={`banner ${isRealEnvSelected ? "banner-info" : "banner-warn"} fixture-banner`} role="note">
-        <div className="banner-title-row">
-          <strong>
-            {isRealEnvSelected
-              ? `Environment HTTPS terdaftar aktif (${selectedEnv?.label}) · Dukungan XLSX & batas runner`
-              : "Mode Fixture Sintetis aktif (bukan pengujian situs target asli) · Dukungan XLSX & batas runner"}
-          </strong>
-          <span className="capability-pill capability-ready">Pratinjau, run, dan ekspor CSV/XLSX</span>
-        </div>
-        <p>
-          <strong>Status dukungan aktual:</strong> Versi Test Case <strong>.xlsx</strong> maupun <strong>.csv</strong> dari dashboard maupun unggahan privat dapat dipratinjau, dijalankan pada mode environment terpilih, dan hasil <strong>Lulus/Gagal</strong> dari run XLSX disimpan sebagai versi workbook baru tanpa menimpa sumber. Jalur unggahan <strong>.xlsx</strong> memakai penyimpanan workbook privat milik akunmu. Aksi <strong>klik staging tetap ditandai Terblokir</strong> (ditunda; tanpa fetch/bukti palsu karena belum ada worker browser terisolasi dengan kontrol egress). Generator lokal berbasis aturan (PDF &amp; DOCX lokal, bukan AI; hasil berupa draf yang perlu ditinjau) tersedia pada halaman detail permintaan.
-        </p>
-      </div>
 
       {loadState === "loading" && (
         <div className="empty-box" role="status">
@@ -900,14 +883,11 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
       )}
 
       {loadState === "ready" && catalog && (
-        <div className="testing-layout">
+        <div className="grid grid-cols-[minmax(0,1.38fr)_minmax(330px,1fr)] max-[1180px]:grid-cols-1 items-start gap-[18px]">
           <section className="panel" aria-labelledby="runner-form-title">
             <div className="panel-head">
               <div>
                 <h2 id="runner-form-title">Jalankan Sesi Automation</h2>
-                <p className="panel-lede">
-                  Atur environment uji, pilih versi dashboard (XLSX/CSV) atau unggah file CSV atau XLSX, periksa pratinjau, lalu jalankan.
-                </p>
               </div>
             </div>
 
@@ -936,9 +916,10 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
             <fieldset className="field">
               <legend className="field-label">Sumber Dokumen Test Case</legend>
-              <div className="source-tabs" role="radiogroup" aria-label="Pilih sumber dokumen test case">
-                <label className={`source-tab ${sourceKind === "job_version" ? "is-active" : ""}`}>
+              <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[10px]" role="radiogroup" aria-label="Pilih sumber dokumen test case">
+                <label className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${sourceKind === "job_version" ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]" : "border-border-strong bg-surface"}`}>
                   <input
+                    className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
                     type="radio"
                     name="sourceKind"
                     value="job_version"
@@ -946,13 +927,13 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     onChange={() => handleSourceChange("job_version")}
                     disabled={submitting}
                   />
-                  <span>
-                    <strong>Pilih dari Dashboard (CSV / XLSX)</strong>
-                    <small>{existingSources.length} versi tersimpan · dukung preview, run &amp; ekspor versi baru</small>
+                  <span className="flex flex-col gap-[3px] min-w-0">
+                    <strong className="text-[0.85rem] text-ink">Pilih dari Dashboard (CSV / XLSX)</strong>
                   </span>
                 </label>
-                <label className={`source-tab ${sourceKind === "uploaded_csv" ? "is-active" : ""}`}>
+                <label className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${sourceKind === "uploaded_csv" ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]" : "border-border-strong bg-surface"}`}>
                   <input
+                    className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
                     type="radio"
                     name="sourceKind"
                     value="uploaded_csv"
@@ -960,21 +941,20 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     onChange={() => handleSourceChange("uploaded_csv")}
                     disabled={submitting}
                   />
-                  <span>
-                    <strong>Unggah File (CSV / XLSX)</strong>
-                    <small>CSV maks. 512 KiB · XLSX maks. 3 MiB</small>
+                  <span className="flex flex-col gap-[3px] min-w-0">
+                    <strong className="text-[0.85rem] text-ink">Unggah File (CSV / XLSX)</strong>
                   </span>
                 </label>
               </div>
             </fieldset>
 
             {sourceKind === "uploaded_csv" ? (
-              <div className="field testing-source-field">
+              <div className="field mt-[14px]">
                 <div className="field-label-row">
                   <label className="field-label" htmlFor="testing-csv-file">File Test Case (.csv atau .xlsx)</label>
                   <div className="tag-list">
-                    <span className="capability-pill capability-ready">.csv</span>
-                    <span className="capability-pill capability-privacy">.xlsx</span>
+                    <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-done-soft text-done-text border-done-border">.csv</span>
+                    <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-info-soft text-info-text border-info-border">.xlsx</span>
                   </div>
                 </div>
                 <label className="upload-dropzone" htmlFor="testing-csv-file">
@@ -999,9 +979,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   />
                 </label>
                 {fileNotice && (
-                  <p className="banner banner-warn requirement-gap-note" role="alert">{fileNotice}</p>
+                  <p className="banner banner-warn mt-[12px] mb-0 text-[0.78rem]" role="alert">{fileNotice}</p>
                 )}
-                <div className="sample-csv-row">
+                <div className="flex items-center gap-[12px] flex-wrap mt-[10px]">
                   <button
                     type="button"
                     className="button button-quiet button-sm"
@@ -1020,16 +1000,13 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     Unduh contoh CSV
                   </button>
                 </div>
-                <p className="help">
-                  Saat run dimulai, sumber XLSX disimpan di penyimpanan privat milik akunmu. Simpan hasil lulus atau gagal sebagai versi workbook baru (Draft v2) dari halaman sesi tanpa menimpa sumber.
-                </p>
               </div>
             ) : (
-              <div className="field testing-source-field">
+              <div className="field mt-[14px]">
                 <div className="field-label-row">
                   <label className="field-label" htmlFor="testing-existing-version">Pilih versi Test Case dari dashboard</label>
                   {selectedExisting && (
-                    <span className={`capability-pill ${selectedExistingIsXlsx ? "capability-privacy" : "capability-ready"}`}>
+                    <span className={`inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border ${selectedExistingIsXlsx ? "bg-info-soft text-info-text border-info-border" : "bg-done-soft text-done-text border-done-border"}`}>
                       {selectedExistingIsXlsx ? "Format: Workbook XLSX" : "Format: CSV"}
                     </span>
                   )}
@@ -1091,10 +1068,10 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             )}
 
             {workbookPreview && (
-              <div className="workbook-preview-box" role="region" aria-label="Pratinjau struktur workbook XLSX">
-                <div className="preview-summary-head">
+              <div className="my-[14px] px-[16px] py-[14px] border border-brand-border rounded-[12px] bg-brand-soft" role="region" aria-label="Pratinjau struktur workbook XLSX">
+                <div className="flex items-start justify-between gap-[12px] flex-wrap">
                   <div>
-                    <div className="run-row-title">
+                    <div className="flex items-center gap-[7px] flex-wrap">
                       <strong>Pratinjau struktur workbook XLSX</strong>
                       <span className="artifact-badge artifact-badge-version">
                         {workbookPreview.sourceKind === "job_version" ? "Versi dashboard XLSX" : "Unggahan XLSX"}
@@ -1117,17 +1094,17 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 </div>
 
                 {workbookPreview.cases.length === 0 && (
-                  <p className="preview-warning-note">
+                  <p className="mt-[10px] mb-0 text-warn-text text-[0.79rem] leading-[1.5]">
                     Tidak ada baris test case yang ditemukan di bawah header 15 kolom baris 12.
                   </p>
                 )}
 
                 {showWorkbookCases && workbookPreview.cases.length > 0 && (
-                  <ul className="preview-cases-list">
+                  <ul className="list-none mt-[12px] mb-0 pt-[10px] pb-0 px-0 border-t border-dashed border-border-strong flex flex-col gap-[8px] max-h-[320px] overflow-auto">
                     {workbookPreview.cases.map(item => (
-                      <li key={item.key} className="preview-case-item">
-                        <div className="preview-case-top">
-                          <div className="run-row-title">
+                      <li key={item.key} className="flex flex-col gap-[5px] px-[12px] py-[10px] border border-border rounded-md bg-surface text-[0.8rem]">
+                        <div className="flex items-center justify-between gap-[10px] flex-wrap">
+                          <div className="flex items-center gap-[7px] flex-wrap">
                             <span className="artifact-badge artifact-badge-archived mono">
                               {item.sheet} · Baris {item.row}
                             </span>
@@ -1138,17 +1115,17 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                             )}
                             <span>{item.title}</span>
                           </div>
-                          <span className="mono workbook-key-tag" title="Key pemetaan internal (sheet + baris + judul)">
+                          <span className="mono text-muted text-[0.72rem]" title="Key pemetaan internal (sheet + baris + judul)">
                             {item.key.slice(0, 12)}…
                           </span>
                         </div>
                         {item.steps && (
-                          <p className="preview-case-detail">
+                          <p className="m-0 text-ink-secondary text-[0.76rem]">
                             Langkah: {item.steps}
                           </p>
                         )}
                         {item.expected && (
-                          <p className="preview-case-detail">
+                          <p className="m-0 text-ink-secondary text-[0.76rem]">
                             Expected: {item.expected}
                           </p>
                         )}
@@ -1162,13 +1139,13 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             {previewError && <p className="banner banner-error" role="alert">Pratinjau runner gagal. {previewError}</p>}
 
             {allValidationErrors.length > 0 && (
-              <div className="csv-errors-box" role="alert">
+              <div className="my-[14px] px-[16px] py-[14px] border border-danger-border rounded-[12px] bg-danger-soft text-danger-text text-[0.82rem]" role="alert">
                 <strong>Struktur CSV perlu diperbaiki ({allValidationErrors.length} error)</strong>
-                <ul className="csv-errors-list">
+                <ul className="list-none mt-[10px] mb-0 p-0 flex flex-col gap-[7px]">
                   {allValidationErrors.map((err, idx) => (
-                    <li key={`${err.row}-${err.column}-${err.code}-${idx}`}>
-                      <span className="mono csv-loc">Baris {err.row}, Kolom {err.column}</span>
-                      <span className="mono csv-code">{err.code}</span>
+                    <li key={`${err.row}-${err.column}-${err.code}-${idx}`} className="flex items-baseline gap-[8px] flex-wrap">
+                      <span className="mono font-bold">Baris {err.row}, Kolom {err.column}</span>
+                      <span className="mono px-[6px] py-[2px] rounded-[5px] bg-surface border border-danger-border text-[0.72rem]">{err.code}</span>
                       <span>{err.message}</span>
                     </li>
                   ))}
@@ -1177,8 +1154,11 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             )}
 
             {preview && preview.valid && previewDisplay && (
-              <div className="preview-summary-box" data-runnable={preview.hasRunnableCases ? "true" : "false"}>
-                <div className="preview-summary-head">
+              <div
+                className="my-[14px] px-[16px] py-[14px] border border-done-border rounded-[12px] bg-[#f6fdfb] data-[runnable=false]:border-warn-border data-[runnable=false]:bg-warn-soft"
+                data-runnable={preview.hasRunnableCases ? "true" : "false"}
+              >
+                <div className="flex items-start justify-between gap-[12px] flex-wrap">
                   <div>
                     <strong>
                       {preview.hasRunnableCases
@@ -1199,17 +1179,17 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   </button>
                 </div>
 
-                <div className="run-counts">
-                  <span className="count-pill count-total">Total: {preview.totalCases}</span>
-                  <span className="count-pill count-passed">Siap dijalankan: {preview.mappedCount}</span>
+                <div className="flex items-center gap-[6px] flex-wrap mt-[8px]">
+                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-pending-border bg-pending-soft text-pending-text">Total: {preview.totalCases}</span>
+                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">Siap dijalankan: {preview.mappedCount}</span>
                   {preview.translatedCount > 0 && (
-                    <span className="count-pill count-passed">Diterjemahkan: {preview.translatedCount}</span>
+                    <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">Diterjemahkan: {preview.translatedCount}</span>
                   )}
-                  <span className="count-pill count-blocked">Terblokir: {preview.blockedCount}</span>
+                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-warn-border bg-warn-soft text-warn-text">Terblokir: {preview.blockedCount}</span>
                 </div>
 
                 {!preview.hasRunnableCases ? (
-                  <p className="preview-warning-note">
+                  <p className="mt-[10px] mb-0 text-warn-text text-[0.79rem] leading-[1.5]">
                     {isRealEnvSelected && !preview.registryMatched
                       ? `Struktur sah (${preview.totalCases} case), tetapi target "${preview.environmentName}" belum siap dipakai sehingga seluruh case ditandai Terblokir. Jalankan Cek koneksi, periksa path halaman awal dan teks harapan, lalu coba lagi.`
                       : `Struktur sah dan ${preview.totalCases} case terbaca, tetapi belum ada case yang cocok dengan skenario tetap pada environment "${preview.environmentName}" (termasuk interaksi klik yang masih diblokir). Jika tetap dijalankan, seluruh case akan tercatat Terblokir tanpa membuat draf Bug Report palsu atau menulis ke workbook hasil.`}
@@ -1221,13 +1201,17 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 ) : null}
 
                 {showCasesPreview && (
-                  <ul className="preview-cases-list">
+                  <ul className="list-none mt-[12px] mb-0 pt-[10px] pb-0 px-0 border-t border-dashed border-border-strong flex flex-col gap-[8px] max-h-[320px] overflow-auto">
                     {preview.cases.map((item: TestingPreviewCase) => {
                       const wbCase = workbookCaseByKey.get(item.caseKey);
                       return (
-                        <li key={item.caseKey} className="preview-case-item" data-translation={item.translationStatus}>
-                          <div className="preview-case-top">
-                            <div className="run-row-title">
+                        <li
+                          key={item.caseKey}
+                          className="flex flex-col gap-[5px] px-[12px] py-[10px] border border-border rounded-md bg-surface text-[0.8rem] data-[translation=blocked]:border-warn-border data-[translation=blocked]:bg-[#fffdf5]"
+                          data-translation={item.translationStatus}
+                        >
+                          <div className="flex items-center justify-between gap-[10px] flex-wrap">
+                            <div className="flex items-center gap-[7px] flex-wrap">
                               {wbCase ? (
                                 <>
                                   <span className="artifact-badge artifact-badge-archived mono">{wbCase.sheet} · B{wbCase.row}</span>
@@ -1246,12 +1230,12 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                             </span>
                           </div>
                           {item.actionSummary && (
-                            <p className="preview-case-detail">
+                            <p className="m-0 text-ink-secondary text-[0.76rem]">
                               Rencana aksi: <span className="mono">{item.actionSummary}</span>
                             </p>
                           )}
                           {item.blockReason && (
-                            <p className="preview-case-reason">
+                            <p className="m-0 text-warn-text text-[0.76rem]">
                               Alasan terblokir: {item.blockReason}
                             </p>
                           )}
@@ -1279,17 +1263,10 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               </div>
             )}
 
-            <div className="runner-submit-bar">
-              <p className="help">
-                {selectedUploadIsXlsx
-                  ? <>Menyimpan workbook XLSX di penyimpanan privat milik akunmu dan membuat sesi idempoten pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong> tanpa mengubah dokumen sumber. Setelah selesai, simpan workbook hasil v2 dari halaman sesi.</>
-                  : selectedExistingIsXlsx
-                    ? <>Menjalankan sesi idempoten dari workbook XLSX dashboard pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong> tanpa mengubah dokumen sumber. Setelah selesai, simpan versi hasil XLSX dari halaman sesi.</>
-                    : <>Menyimpan sumber immutable, membuat sesi idempoten pada <strong>{selectedEnv?.label ?? "environment terpilih"}</strong>, lalu membuka progres &amp; dokumen hasil.</>}
-              </p>
+            <div className="flex items-center justify-between gap-[14px] flex-wrap pt-[14px] border-t border-border">
               <button
                 type="button"
-                className="button button-primary"
+                className="button button-primary max-[460px]:w-full"
                 disabled={!canSubmit}
                 onClick={() => void submitRun()}
               >
@@ -1309,12 +1286,11 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             </div>
           </section>
 
-          <aside className="testing-sidebar" id="riwayat-sesi">
+          <aside className="flex flex-col gap-[18px] min-w-0" id="riwayat-sesi">
             <section className="panel" aria-labelledby="recent-runs-title">
               <div className="panel-head">
                 <div>
                   <h2 id="recent-runs-title">Riwayat Sesi &amp; Hasil</h2>
-                  <p className="panel-lede">{runs.length} sesi tersimpan · sumber asli tetap utuh; hasil XLSX disimpan sebagai versi baru, hasil CSV diunduh terpisah.</p>
                 </div>
                 <button type="button" className="button button-quiet button-sm" onClick={() => void loadAll(true)}>
                   <IconRefresh size={14} />
@@ -1323,12 +1299,12 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               </div>
 
               {runs.length > 0 && (
-                <div className="search-input-wrap sidebar-search">
-                  <IconSearch size={15} className="search-input-icon" />
+                <div className="relative flex-[1_1_260px] max-md:basis-full max-w-none min-w-0 mb-[14px]">
+                  <IconSearch size={15} className="absolute left-[12px] top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
                   <label className="visually-hidden" htmlFor="runs-search">Cari sesi testing</label>
                   <input
                     id="runs-search"
-                    className="input search-input"
+                    className="input !pl-[36px]"
                     type="search"
                     value={runQuery}
                     onChange={event => setRunQuery(event.target.value)}
@@ -1344,15 +1320,15 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               ) : filteredRuns.length === 0 ? (
                 <p className="empty-inline">Tidak ada sesi yang cocok dengan kata kunci tersebut.</p>
               ) : (
-                <ul className="runs-list">
+                <ul className="list-none m-0 p-0 flex flex-col gap-[10px]">
                   {filteredRuns.map(run => {
                     const isFixtureRun = run.environment === "synthetic_fixture";
                     const envBadgeText = run.environmentName || (isFixtureRun ? "Fixture sintetis" : "Staging terdaftar");
                     const isXlsxRun = isXlsxRunEligibleForExport(run);
                     return (
-                      <li className="run-row" key={run.runId}>
-                        <div className="run-row-main">
-                          <div className="run-row-title">
+                      <li className="flex items-start justify-between gap-[12px] flex-wrap p-[14px] border border-border rounded-[12px] bg-surface-subtle" key={run.runId}>
+                        <div className="min-w-0 flex-[1_1_220px]">
+                          <div className="flex items-center gap-[7px] flex-wrap">
                             <strong className="mono">#{shortId(run.runId)}</strong>
                             <StatusChip tone={runStatusTone[run.status]}>{runStatusLabel[run.status]}</StatusChip>
                             <span className={`artifact-badge ${isFixtureRun ? "artifact-badge-draft" : "artifact-badge-version"}`}>
@@ -1362,24 +1338,24 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                               <span className="artifact-badge artifact-badge-final">XLSX</span>
                             )}
                           </div>
-                          <p className="run-row-meta">
+                          <p className="mt-[5px] mb-0 text-muted text-[0.77rem]">
                             {run.sourceKind === "job_version" ? `Versi dashboard v${run.versionNumber}` : isXlsxRun ? "XLSX unggahan" : "CSV unggahan"} · {run.fileName} · {formatDateTime(run.createdAt)}
                           </p>
-                          <div className="run-counts">
-                            <span className="count-pill count-passed">Lulus: {run.counts.passed}</span>
-                            <span className="count-pill count-failed">Gagal: {run.counts.failed}</span>
-                            <span className="count-pill count-blocked">Terblokir: {run.counts.blocked}</span>
-                            <span className="count-pill count-skipped">Dilewati: {run.counts.skipped}</span>
+                          <div className="flex items-center gap-[6px] flex-wrap mt-[8px]">
+                            <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">Lulus: {run.counts.passed}</span>
+                            <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-danger-border bg-danger-soft text-danger-text">Gagal: {run.counts.failed}</span>
+                            <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-warn-border bg-warn-soft text-warn-text">Terblokir: {run.counts.blocked}</span>
+                            <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-pending-border bg-pending-soft text-pending-text">Dilewati: {run.counts.skipped}</span>
                           </div>
                         </div>
-                        <div className="run-row-actions">
-                          <Link className="button button-primary button-sm" href={`/testing/${run.runId}`}>
+                        <div className="flex items-center gap-[8px] flex-wrap">
+                          <Link className="button button-primary button-sm max-[460px]:w-full" href={`/testing/${run.runId}`}>
                             {isXlsxRun && run.status === "completed" ? "Buka & ekspor XLSX" : "Buka sesi"}
                           </Link>
                           {!isXlsxRun && run.status === "completed" && (
                             <button
                               type="button"
-                              className="button button-quiet button-sm"
+                              className="button button-quiet button-sm max-[460px]:w-full"
                               disabled={downloadingId !== null}
                               onClick={() => void downloadRunCsv(run)}
                             >
@@ -1399,22 +1375,21 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               <div className="panel-head">
                 <div>
                   <h2 id="bug-drafts-title">Draf Bug Report ({bugDrafts.length})</h2>
-                  <p className="panel-lede">Hanya kegagalan assertion berbukti yang membuat draf; pengulangan menautkan sesi tanpa duplikasi.</p>
                 </div>
               </div>
 
               {bugDrafts.length === 0 ? (
                 <p className="empty-inline">Belum ada draf Bug Report dari sesi Testing.</p>
               ) : (
-                <ul className="bug-drafts-list">
+                <ul className="list-none m-0 p-0 flex flex-col gap-[10px]">
                   {bugDrafts.slice(0, 10).map(draft => (
-                    <li key={draft.bugDraftId} className="bug-draft-item">
-                      <div className="run-row-title">
+                    <li key={draft.bugDraftId} className="px-[14px] py-[13px] border border-border rounded-[12px] bg-surface-subtle flex flex-col gap-[6px] items-start">
+                      <div className="flex items-center gap-[7px] flex-wrap">
                         <strong className="mono">{draft.caseKey}</strong>
                         <span className="artifact-badge artifact-badge-draft">Draft</span>
                         <span className="artifact-badge artifact-badge-archived">{draft.occurrenceCount}× sesi</span>
                       </div>
-                      <p className="bug-draft-title">{draft.title}</p>
+                      <p className="m-0 text-[0.85rem] font-[650] text-ink">{draft.title}</p>
                       <Link className="link-button" href={`/testing/bug-drafts/${draft.bugDraftId}`}>
                         Buka draf Bug Report
                       </Link>

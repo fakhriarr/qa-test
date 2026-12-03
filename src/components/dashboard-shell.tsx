@@ -23,6 +23,7 @@ type DashboardShellProps = {
   onLogout?: () => void;
   automationBadgeCount?: number;
   generateBadgeCount?: number;
+  containContentScroll?: boolean;
   children: ReactNode;
 };
 
@@ -32,6 +33,7 @@ export default function DashboardShell({
   onLogout,
   automationBadgeCount,
   generateBadgeCount,
+  containContentScroll = false,
   children,
 }: DashboardShellProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -53,16 +55,26 @@ export default function DashboardShell({
   const showAutoBadge = typeof automationBadgeCount === "number" && automationBadgeCount > 0;
   const showGenBadge = typeof generateBadgeCount === "number" && generateBadgeCount > 0;
 
-  return (
-    <div className="app-frame">
-      <a className="skip-link" href="#main-content">Lewati ke konten utama</a>
+  const sidebarLinkBase =
+    "flex items-center gap-[10px] px-[12px] py-[10px] rounded-md text-ink-secondary text-[0.86rem] font-medium no-underline transition-[background-color,color] duration-150 hover:bg-surface-hover hover:text-ink aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand aria-[current=page]:font-[650] max-md:min-h-[44px]";
+  const countPillClass =
+    "inline-flex items-center justify-center min-w-[22px] h-[20px] px-[6px] rounded-full bg-coral-badge text-white text-[0.7rem] font-bold leading-none tabular-nums";
 
-      <header className="app-topbar">
-        <div className="app-topbar-left">
+  return (
+    <div className={`flex flex-col bg-surface ${containContentScroll ? "h-dvh overflow-clip [contain:paint]" : "min-h-screen"}`}>
+      <a
+        className="sr-only focus:not-sr-only focus:fixed focus:top-[12px] focus:left-[12px] focus:z-[100] focus:px-[14px] focus:py-[8px] focus:rounded-md focus:bg-brand focus:text-white focus:font-semibold focus:no-underline"
+        href="#main-content"
+      >
+        Lewati ke konten utama
+      </a>
+
+      <header className="sticky top-0 z-40 shrink-0 h-[var(--topbar-h)] px-[24px] max-md:px-[14px] flex items-center justify-between gap-[16px] bg-surface border-b border-border">
+        <div className="flex items-center gap-[28px] min-w-0">
           <button
             ref={menuButtonRef}
             type="button"
-            className="icon-button mobile-menu-btn"
+            className="icon-button hidden max-lg:inline-flex"
             aria-label={mobileNavOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
             aria-expanded={mobileNavOpen}
             aria-controls="app-sidebar"
@@ -71,34 +83,17 @@ export default function DashboardShell({
             {mobileNavOpen ? <IconClose size={20} /> : <IconMenu size={20} />}
           </button>
 
-          <Link className="app-brand" href="/">
+          <Link className="inline-flex items-center gap-[10px] no-underline text-ink flex-none" href="/">
             <BrandMark size={28} />
-            <span className="app-brand-name">Dashboard QA</span>
+            <span className="text-[1.05rem] font-bold tracking-[-0.02em]">Dashboard QA</span>
           </Link>
-
-          <nav className="app-topnav" aria-label="Navigasi utama">
-            <Link className="topnav-link" href="/" aria-current={active === "overview" ? "page" : undefined}>
-              <IconOverview size={16} />
-              <span>Ringkasan</span>
-            </Link>
-            <Link className="topnav-link" href="/permintaan/baru" aria-current={active === "generate" ? "page" : undefined}>
-              <IconSparkles size={16} />
-              <span>Generate Test Case</span>
-              {showGenBadge && <span className="nav-count-pill">{generateBadgeCount}</span>}
-            </Link>
-            <Link className="topnav-link" href="/testing" aria-current={active === "automation" ? "page" : undefined}>
-              <IconBolt size={16} />
-              <span>Automation Testing</span>
-              {showAutoBadge && <span className="nav-count-pill">{automationBadgeCount}</span>}
-            </Link>
-          </nav>
         </div>
 
-        <div className="app-topbar-right">
+        <div className="flex items-center gap-[10px] min-w-0">
           {userEmail && (
-            <span className="topbar-user-pill" title={userEmail}>
-              <span className="topbar-user-dot" aria-hidden="true" />
-              <span className="topbar-user-email">{userEmail}</span>
+            <span className="inline-flex items-center gap-[7px] max-w-[240px] px-[11px] py-[6px] rounded-full border border-border bg-surface-subtle text-ink-secondary text-[0.78rem] max-md:hidden" title={userEmail}>
+              <span className="w-[7px] h-[7px] rounded-full bg-done-solid flex-none" aria-hidden="true" />
+              <span className="overflow-hidden text-ellipsis whitespace-nowrap">{userEmail}</span>
             </span>
           )}
           {onLogout ? (
@@ -112,7 +107,7 @@ export default function DashboardShell({
         </div>
       </header>
 
-      <div className="app-body">
+      <div className={`flex-1 grid grid-cols-[var(--sidebar-w)_minmax(0,1fr)] max-lg:grid-cols-1 ${containContentScroll ? "min-h-0 grid-rows-[minmax(0,1fr)]" : "min-h-[calc(100vh-var(--topbar-h))]"}`}>
         {mobileNavOpen && (
           <div
             className="sidebar-backdrop"
@@ -126,68 +121,60 @@ export default function DashboardShell({
           className={`app-sidebar ${mobileNavOpen ? "is-open" : ""}`}
           aria-label="Menu samping"
         >
-          <div className="sidebar-top">
-            <div className="workspace-card">
-              <span className="workspace-avatar" aria-hidden="true">QA</span>
-              <div className="workspace-meta">
-                <strong>{workspaceLabel}</strong>
-                <span title={userEmail ?? "Akun internal"}>{userEmail ?? "Workspace internal"}</span>
+          <div className="flex flex-col gap-[18px]">
+            <div className="flex items-center gap-[11px] px-[12px] py-[11px] rounded-[12px] border border-border bg-surface-subtle min-w-0">
+              <span className="w-[34px] h-[34px] rounded-[9px] bg-[#2b3445] text-white text-[0.78rem] font-bold grid place-items-center flex-none" aria-hidden="true">QA</span>
+              <div className="flex flex-col min-w-0 leading-[1.3]">
+                <strong className="text-[0.84rem] font-[650] text-ink overflow-hidden text-ellipsis whitespace-nowrap">{workspaceLabel}</strong>
+                <span className="text-[0.74rem] text-muted overflow-hidden text-ellipsis whitespace-nowrap" title={userEmail ?? "Akun internal"}>{userEmail ?? "Workspace internal"}</span>
               </div>
             </div>
 
-            <nav className="sidebar-nav" aria-label="Alur utama">
+            <nav className="flex flex-col gap-[4px]" aria-label="Alur utama">
               <Link
-                className="sidebar-link"
+                className={sidebarLinkBase}
                 href="/"
                 aria-current={active === "overview" ? "page" : undefined}
                 onClick={() => setMobileNavOpen(false)}
               >
                 <IconOverview size={17} />
-                <span>Ringkasan</span>
+                <span className="flex-1 min-w-0">Overview</span>
               </Link>
               <Link
-                className="sidebar-link"
+                className={sidebarLinkBase}
                 href="/permintaan/baru"
                 aria-current={active === "generate" ? "page" : undefined}
                 onClick={() => setMobileNavOpen(false)}
               >
                 <IconDocument size={17} />
-                <span>Generate Test Case</span>
-                {showGenBadge && <span className="nav-count-pill">{generateBadgeCount}</span>}
+                <span className="flex-1 min-w-0">Test Case</span>
+                {showGenBadge && <span className={countPillClass}>{generateBadgeCount}</span>}
               </Link>
               <Link
-                className="sidebar-link"
+                className={sidebarLinkBase}
                 href="/testing"
                 aria-current={active === "automation" ? "page" : undefined}
                 onClick={() => setMobileNavOpen(false)}
               >
                 <IconBolt size={17} />
-                <span>Automation Testing</span>
-                {showAutoBadge && <span className="nav-count-pill">{automationBadgeCount}</span>}
-              </Link>
-              <Link
-                className="sidebar-link sidebar-link-sub"
-                href="/testing#environments"
-                onClick={() => setMobileNavOpen(false)}
-              >
-                <IconServer size={16} />
-                <span>Environment Uji</span>
+                <span className="flex-1 min-w-0">Testing</span>
+                {showAutoBadge && <span className={countPillClass}>{automationBadgeCount}</span>}
               </Link>
             </nav>
           </div>
 
-          <div className="sidebar-cta-card">
-            <div className="sidebar-cta-head">
-              <strong>{active === "generate" ? "Alur Automation" : "Generate Test Case"}</strong>
-              <span className="sidebar-cta-spark" aria-hidden="true"><IconSparkles size={18} /></span>
+          <div className="p-[16px] rounded-lg bg-gradient-to-br from-[#f3f8ff] to-[#e7f0ff] border border-[#dbeafe] flex flex-col gap-[8px]">
+            <div className="flex items-center justify-between gap-[8px]">
+              <strong className="text-[0.88rem] text-ink">{active === "generate" ? "Alur Automation" : "Generate Test Case"}</strong>
+              <span className="text-brand inline-flex" aria-hidden="true"><IconSparkles size={18} /></span>
             </div>
-            <p>
+            <p className="m-0 text-[0.76rem] leading-[1.45] text-ink-secondary">
               {active === "generate"
                 ? "Jalankan test case dari dashboard atau unggahan dan pantau hasil per case."
                 : "Pindai URL publik, atur fokus & larangan, lalu siapkan dokumen test case."}
             </p>
             <Link
-              className="button button-primary sidebar-cta-btn"
+              className="button button-primary w-full mt-[4px]"
               href={active === "generate" ? "/testing" : "/permintaan/baru"}
               onClick={() => setMobileNavOpen(false)}
             >
@@ -206,7 +193,7 @@ export default function DashboardShell({
           </div>
         </aside>
 
-        <main id="main-content" className="app-main" tabIndex={-1}>
+        <main id="main-content" className={`min-w-0 pt-[26px] px-[32px] max-lg:pt-[20px] max-lg:px-[20px] max-md:pt-[16px] max-md:px-[14px] bg-surface focus:outline-none ${containContentScroll ? "flex min-h-0 flex-col pb-[16px]" : "pb-[56px] max-lg:pb-[48px] max-md:pb-[40px]"}`} tabIndex={-1}>
           {children}
         </main>
       </div>

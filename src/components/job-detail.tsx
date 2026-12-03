@@ -42,6 +42,11 @@ const itemTone: Record<Deliverable["status"], Tone> = { pending: "neutral", read
 const itemLabel: Record<Deliverable["status"], string> = { pending: "Menunggu", ready: "Siap diunduh", failed: "Gagal" };
 const documentStatusLabel: Record<DocumentStatus, string> = { draft: "Draft", final: "Final" };
 const outcomeLabel = { pass: "Sesuai", fail: "Tidak sesuai", blocked: "Terhalang" } as const;
+const outcomeToneClass = {
+  pass: "bg-done-soft text-done-text",
+  fail: "bg-danger-soft text-danger-text",
+  blocked: "bg-warn-soft text-warn-text",
+} as const;
 
 type Progress = { request: Submission | null; items: Deliverable[]; ready: number; total: number; partial: boolean };
 type Action = "dispatch" | "retry" | "reconcile";
@@ -249,10 +254,10 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
   if (state === "missing") {
     return (
       <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel state-card" aria-labelledby="missing-title">
+        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="missing-title">
           <p className="eyebrow">GENERATE TEST CASE</p>
           <h1 id="missing-title">Permintaan tidak ditemukan</h1>
-          <p className="auth-description">Permintaan ini tidak tersedia untuk akunmu, atau tautannya salah. Hasil hanya bisa dibuka oleh pemilik akun.</p>
+          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">Permintaan ini tidak tersedia untuk akunmu, atau tautannya salah. Hasil hanya bisa dibuka oleh pemilik akun.</p>
           <div className="actions"><Link className="button button-primary" href="/">Kembali ke ringkasan</Link></div>
         </section>
       </DashboardShell>
@@ -262,10 +267,10 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
   if (state === "error" || !job) {
     return (
       <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel state-card" aria-labelledby="error-title">
+        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="error-title">
           <p className="eyebrow">GENERATE TEST CASE</p>
           <h1 id="error-title">Permintaan belum dapat dimuat</h1>
-          <p className="auth-description">{error}</p>
+          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">{error}</p>
           <div className="actions">
             <button type="button" className="button button-primary" onClick={() => void load()}>Coba lagi</button>
             <Link className="button button-quiet" href="/">Kembali ke ringkasan</Link>
@@ -298,7 +303,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
       <section className="page-header" aria-labelledby="detail-title">
         <div className="page-header-copy">
           <p className="eyebrow">GENERATE TEST CASE · #{shortId(job.jobId)}</p>
-          <h1 id="detail-title" className="detail-url">{job.targetUrl}</h1>
+          <h1 id="detail-title" className="font-mono text-[clamp(1.15rem,2vw,1.48rem)] break-words">{job.targetUrl}</h1>
           <p className="page-subtitle">Dibuat {formatDateTime(job.createdAt)} · diperbarui {formatDateTime(job.updatedAt)}</p>
         </div>
         <div className="page-header-actions">
@@ -309,25 +314,25 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
       {notice && <div className={`banner banner-${notice.kind === "error" ? "error" : "info"}`} role={notice.kind === "error" ? "alert" : "status"}>{notice.text}</div>}
       {stale && <div className="banner banner-warn" role="status">Data mungkin sudah berubah. <button type="button" className="link-button" onClick={() => void load()}>Muat ulang</button></div>}
 
-      <section className="panel detail-status-strip" aria-label="Status permintaan">
-        <div className="status-pair">
-          <span>Pengiriman</span>
+      <section className="panel flex items-center justify-between gap-[18px] flex-wrap px-[20px] py-[16px] mb-[18px]" aria-label="Status permintaan">
+        <div className="flex items-center gap-[10px]">
+          <span className="text-[0.78rem] font-semibold text-muted">Pengiriman</span>
           <StatusChip tone={stale ? "problem" : deliveryTone[job.deliveryStatus]}>
             {stale ? "Belum terverifikasi" : deliveryLabel[job.deliveryStatus]}
           </StatusChip>
         </div>
-        <div className="status-pair">
-          <span>Eksekusi</span>
+        <div className="flex items-center gap-[10px]">
+          <span className="text-[0.78rem] font-semibold text-muted">Eksekusi</span>
           <StatusChip tone={stale ? "problem" : executionTone[job.executionStatus]}>
             {stale ? "Belum terverifikasi" : executionLabel[job.executionStatus]}
           </StatusChip>
         </div>
         {total > 0 && (
-          <div className="status-pair status-pair-progress">
-            <span>Progres deliverable</span>
-            <div className="progress-inline">
-              <div className="meter" role="img" aria-label={`${ready} dari ${total} hasil siap diunduh`}>
-                <span style={{ width: `${total === 0 ? 0 : Math.round((ready / total) * 100)}%` }} />
+          <div className="flex items-center gap-[10px]">
+            <span className="text-[0.78rem] font-semibold text-muted">Progres deliverable</span>
+            <div className="flex items-center gap-[10px]">
+              <div className="w-[120px] h-[7px] rounded-full bg-border overflow-hidden" role="img" aria-label={`${ready} dari ${total} hasil siap diunduh`}>
+                <span className="block h-full bg-brand rounded-full transition-[width] duration-[240ms] ease-in-out" style={{ width: `${total === 0 ? 0 : Math.round((ready / total) * 100)}%` }} />
               </div>
               <strong className="mono">{ready}/{total}</strong>
             </div>
@@ -343,7 +348,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
       )}
 
       {deliveryGuidance.showDispatchCta && (
-        <section className="panel next-step" aria-labelledby="next-step-title">
+        <section className="panel flex items-center justify-between gap-[18px] flex-wrap mb-[18px] border-brand-border bg-brand-soft" aria-labelledby="next-step-title">
           <div>
             <h2 id="next-step-title">
               {deliveryGuidance.mode === "partial_local_or_dispatch"
@@ -360,15 +365,15 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                   : `Permintaan sudah tersimpan dan dibekukan. Setelah dikirim, agent QA mulai mengerjakan ${total > 0 ? `${total} deliverable` : "deliverable"} yang diminta.`}
             </p>
           </div>
-          <div className="artifact-actions">
+          <div className="flex items-center gap-[8px] flex-wrap">
             {deliveryGuidance.mode === "generate_or_dispatch" && (
-              <a className="button button-primary" href="#local-generator">
+              <a className="button button-primary max-[460px]:w-full" href="#local-generator">
                 Susun Workbook Lokal
               </a>
             )}
             <button
               type="button"
-              className={`button ${deliveryGuidance.mode === "dispatch_only" ? "button-primary" : "button-quiet"}`}
+              className={`button max-[460px]:w-full ${deliveryGuidance.mode === "dispatch_only" ? "button-primary" : "button-quiet"}`}
               onClick={() => void act("dispatch")}
               disabled={busy !== null || stale}
             >
@@ -382,7 +387,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
         </section>
       )}
 
-      <div className="detail-grid">
+      <div className="grid grid-cols-[minmax(0,1.55fr)_minmax(300px,1fr)] items-start gap-[18px] max-[1180px]:grid-cols-1">
         <section className="panel" aria-labelledby="results-title">
           <div className="panel-head">
             <div>
@@ -395,7 +400,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
           {progress?.partial && <p className="banner banner-warn">Eksekusi sudah berakhir, tetapi hanya sebagian hasil tersedia. File yang siap tetap bisa diunduh.</p>}
 
           {total > 0 && (
-            <ul className="artifact-list">
+            <ul className="list-none m-0 p-0 flex flex-col">
               {items.map(item => {
                 const versions = item.versions ?? [];
                 const olderVersions = versions.filter(version => !version.isActive);
@@ -409,10 +414,10 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                 const activeChecksum = shortChecksum(item.sha256);
 
                 return (
-                  <li className="artifact" key={item.deliverableId} data-status={item.status}>
-                    <div className="artifact-top">
-                      <div className="artifact-main">
-                        <div className="artifact-title">
+                  <li className="flex flex-col gap-[12px] py-[16px] border-t border-border first:border-t-0 first:pt-0" key={item.deliverableId} data-status={item.status}>
+                    <div className="flex items-start justify-between gap-[14px] flex-wrap">
+                      <div className="min-w-0 flex-[1_1_240px]">
+                        <div className="flex items-center gap-[8px] flex-wrap">
                           <strong>{deliverableCatalog[item.kind].label}</strong>
                           <StatusChip tone={itemTone[item.status]}>{itemLabel[item.status]}</StatusChip>
                           {item.status === "ready" && activeVersionNumber !== null && (
@@ -427,7 +432,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                             </span>
                           )}
                         </div>
-                        <p className="artifact-meta">
+                        <p className="mt-[5px] mb-0 text-muted text-[0.78rem]">
                           {item.status === "ready" ? (
                             <>
                               {item.fileName} · {formatBytes(item.sizeBytes)} · {formatDateTime(item.readyAt)}
@@ -440,14 +445,14 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                               : "Menunggu agent QA mengirim file ini."}
                         </p>
                         {item.status === "ready" && activeVersion?.revisionNote && (
-                          <p className="artifact-note">{activeVersion.revisionNote}</p>
+                          <p className="mt-[6px] mb-0 text-ink-secondary text-[0.8rem]">{activeVersion.revisionNote}</p>
                         )}
                       </div>
 
                       {item.status === "ready" && item.downloadUrl ? (
-                        <div className="artifact-actions">
+                        <div className="flex items-center gap-[8px] flex-wrap">
                           <button
-                            className="button button-primary button-sm"
+                            className="button button-primary button-sm max-[460px]:w-full"
                             type="button"
                             disabled={downloading !== null}
                             onClick={() => void downloadItem(item)}
@@ -463,7 +468,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                           </button>
                           {item.kind === "test_case" && activeVersion && (
                             <Link
-                              className="button button-quiet button-sm"
+                              className="button button-quiet button-sm max-[460px]:w-full"
                               href={`/testing?source=job_version&jobId=${encodeURIComponent(job.jobId)}&deliverableId=${encodeURIComponent(item.deliverableId)}&versionId=${encodeURIComponent(activeVersion.versionId)}`}
                             >
                               <IconBolt size={14} />
@@ -471,7 +476,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                             </Link>
                           )}
                           <button
-                            className="button button-quiet button-sm"
+                            className="button button-quiet button-sm max-[460px]:w-full"
                             type="button"
                             disabled={issuingGrant !== null || stale}
                             onClick={() => void issueRevisionGrant(item)}
@@ -480,22 +485,22 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                           </button>
                         </div>
                       ) : (
-                        <span className="artifact-wait" aria-hidden="true">—</span>
+                        <span className="text-muted" aria-hidden="true">—</span>
                       )}
                     </div>
 
                     {grantError && (
-                      <p className="banner banner-error artifact-banner" role="alert">
+                      <p className="banner banner-error m-0" role="alert">
                         Izin revisi belum dapat diterbitkan. {grantError}
                       </p>
                     )}
 
                     {grant && (
-                      <div className="grant-box" role="region" aria-label={`Izin revisi ${deliverableCatalog[item.kind].label}`}>
-                        <div className="grant-head">
+                      <div className="px-[16px] py-[14px] border border-brand-border rounded-[12px] bg-brand-soft" role="region" aria-label={`Izin revisi ${deliverableCatalog[item.kind].label}`}>
+                        <div className="flex items-start justify-between gap-[12px] flex-wrap">
                           <div>
                             <strong>Izin revisi sementara siap digunakan</strong>
-                            <p className="grant-meta">
+                            <p className="mt-[4px] mb-0 text-muted text-[0.77rem]">
                               Berbasis v{grant.activeVersionNumber} · berlaku sampai {formatDateTime(grant.expiresAt)} · status dokumen default:{" "}
                               <strong>{documentStatusLabel[grant.documentStatusDefault]}</strong>
                             </p>
@@ -505,13 +510,13 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                           </button>
                         </div>
 
-                        <div className="grant-fields">
-                          <div className="grant-field">
-                            <label className="grant-label" htmlFor={`grant-url-${item.deliverableId}`}>URL unggah revisi</label>
-                            <div className="grant-input-row">
+                        <div className="grid gap-[10px] mt-[12px]">
+                          <div className="flex flex-col gap-[5px]">
+                            <label className="text-[0.75rem] font-semibold text-ink-secondary" htmlFor={`grant-url-${item.deliverableId}`}>URL unggah revisi</label>
+                            <div className="flex items-center gap-[8px] flex-wrap">
                               <input
                                 id={`grant-url-${item.deliverableId}`}
-                                className="input mono grant-input"
+                                className="input mono flex-[1_1_220px] min-w-0 bg-surface"
                                 type="text"
                                 readOnly
                                 value={grant.uploadUrl}
@@ -526,12 +531,12 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                             </div>
                           </div>
 
-                          <div className="grant-field">
-                            <label className="grant-label" htmlFor={`grant-token-${item.deliverableId}`}>Token unggah (Bearer)</label>
-                            <div className="grant-input-row">
+                          <div className="flex flex-col gap-[5px]">
+                            <label className="text-[0.75rem] font-semibold text-ink-secondary" htmlFor={`grant-token-${item.deliverableId}`}>Token unggah (Bearer)</label>
+                            <div className="flex items-center gap-[8px] flex-wrap">
                               <input
                                 id={`grant-token-${item.deliverableId}`}
-                                className="input mono grant-input"
+                                className="input mono flex-[1_1_220px] min-w-0 bg-surface"
                                 type={tokenVisible ? "text" : "password"}
                                 readOnly
                                 autoComplete="off"
@@ -557,7 +562,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                         </div>
 
                         {copyFeedback[item.deliverableId] && (
-                          <p className="grant-feedback" role="status">{copyFeedback[item.deliverableId]}</p>
+                          <p className="mt-[8px] mb-0 text-done-text text-[0.78rem] font-semibold" role="status">{copyFeedback[item.deliverableId]}</p>
                         )}
                         <p className="help">
                           Teruskan URL dan token ini ke agent QA lewat jalur aman. Jangan simpan di repo, catatan publik, atau log.
@@ -566,8 +571,8 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                     )}
 
                     {versions.length > 0 && (
-                      <div className="version-history">
-                        <div className="version-history-head">
+                      <div className="border-t border-dashed border-border pt-[10px]">
+                        <div>
                           <button
                             type="button"
                             className="link-button"
@@ -581,15 +586,21 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                         </div>
 
                         {historyOpen && (
-                          <ol className="version-list" id={`versions-${item.deliverableId}`}>
+                          <ol className="list-none mt-[10px] mb-0 p-0 flex flex-col gap-[8px]" id={`versions-${item.deliverableId}`}>
                             {versions.map(version => {
                               const versionKey = `version:${version.versionId}`;
                               const checksum = shortChecksum(version.sha256);
                               return (
-                                <li className="version-row" key={version.versionId} data-active={version.isActive ? "true" : undefined}>
-                                  <div className="version-main">
-                                    <div className="version-title">
-                                      <span className="mono version-num">v{version.versionNumber}</span>
+                                <li
+                                  className={`flex items-center justify-between gap-[12px] flex-wrap px-[13px] py-[11px] border rounded-md ${
+                                    version.isActive ? "border-brand-border bg-brand-soft" : "border-border bg-surface-subtle"
+                                  }`}
+                                  key={version.versionId}
+                                  data-active={version.isActive ? "true" : undefined}
+                                >
+                                  <div className="min-w-0 flex-[1_1_220px]">
+                                    <div className="flex items-center gap-[7px] flex-wrap">
+                                      <span className="mono font-bold text-ink">v{version.versionNumber}</span>
                                       <span className={`artifact-badge ${version.isActive ? "artifact-badge-version" : "artifact-badge-archived"}`}>
                                         {version.isActive ? "Aktif" : "Versi lama"}
                                       </span>
@@ -597,23 +608,23 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                                         {documentStatusLabel[version.documentStatus]}
                                       </span>
                                     </div>
-                                    <p className="version-meta">
+                                    <p className="mt-[4px] mb-0 text-[0.76rem] text-muted">
                                       {version.fileName} · {formatBytes(version.sizeBytes)} · {formatDateTime(version.readyAt)}
                                       {checksum && <> · <span className="mono">SHA-256 {checksum}</span></>}
                                     </p>
-                                    {version.revisionNote && <p className="version-note">{version.revisionNote}</p>}
+                                    {version.revisionNote && <p className="mt-[4px] mb-0 text-[0.76rem] text-muted">{version.revisionNote}</p>}
                                   </div>
-                                  <div className="artifact-actions">
+                                  <div className="flex items-center gap-[8px] flex-wrap">
                                     {item.kind === "test_case" && (
                                       <Link
-                                        className="button button-quiet button-sm"
+                                        className="button button-quiet button-sm max-[460px]:w-full"
                                         href={`/testing?source=job_version&jobId=${encodeURIComponent(job.jobId)}&deliverableId=${encodeURIComponent(item.deliverableId)}&versionId=${encodeURIComponent(version.versionId)}`}
                                       >
                                         Uji v{version.versionNumber}
                                       </Link>
                                     )}
                                     <button
-                                      className="button button-quiet button-sm"
+                                      className="button button-quiet button-sm max-[460px]:w-full"
                                       type="button"
                                       disabled={downloading !== null}
                                       onClick={() => void downloadVersion(item, version)}
@@ -635,14 +646,14 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
           )}
 
           {legacy && job.result && (
-            <div className="legacy-result">
-              <div className="result-block"><h3>Ringkasan</h3><p className="preserve-lines">{job.result.summary}</p></div>
-              <div className="result-block">
+            <div className="flex flex-col gap-[12px]">
+              <div className="pt-[14px] border-t border-border first:border-t-0 first:pt-0"><h3>Ringkasan</h3><p className="preserve-lines">{job.result.summary}</p></div>
+              <div className="pt-[14px] border-t border-border first:border-t-0 first:pt-0">
                 <h3>Pemeriksaan</h3>
-                <ul className="checks-list">
+                <ul className="list-none mt-[8px] mb-0 p-0 flex flex-col gap-[12px]">
                   {job.result.checks.map(check => (
-                    <li key={check.criterionIndex}>
-                      <span className={`outcome outcome-${check.outcome}`}>{outcomeLabel[check.outcome]}</span>
+                    <li className="flex items-start gap-[10px]" key={check.criterionIndex}>
+                      <span className={`flex-none rounded-full px-[9px] py-[3px] text-[0.7rem] font-bold ${outcomeToneClass[check.outcome]}`}>{outcomeLabel[check.outcome]}</span>
                       <div>
                         <strong>{job.acceptanceCriteria[check.criterionIndex] ?? `Kriteria ${check.criterionIndex + 1}`}</strong>
                         <p className="preserve-lines">{check.note || "Tanpa catatan."}</p>
@@ -651,17 +662,17 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                   ))}
                 </ul>
               </div>
-              <div className="result-block">
+              <div className="pt-[14px] border-t border-border first:border-t-0 first:pt-0">
                 <h3>Temuan</h3>
                 {job.result.findings.length === 0 ? <p>Tidak ada temuan yang dilaporkan.</p> : (
-                  <ol className="findings-list">
+                  <ol className="list-none mt-[8px] mb-0 p-0 flex flex-col gap-[12px]">
                     {job.result.findings.map((finding, index) => (
-                      <li key={index}>
+                      <li className="border-l-[3px] border-progress-solid pl-[12px]" key={index}>
                         <strong>{finding.title}</strong>
-                        <dl>
-                          <dt>Langkah</dt><dd className="preserve-lines">{finding.steps}</dd>
-                          <dt>Harapan</dt><dd className="preserve-lines">{finding.expected}</dd>
-                          <dt>Aktual</dt><dd className="preserve-lines">{finding.actual}</dd>
+                        <dl className="mt-[8px] mb-0 grid grid-cols-[74px_minmax(0,1fr)] gap-x-[10px] gap-y-[4px] text-[0.8rem]">
+                          <dt className="text-muted font-semibold">Langkah</dt><dd className="m-0 preserve-lines">{finding.steps}</dd>
+                          <dt className="text-muted font-semibold">Harapan</dt><dd className="m-0 preserve-lines">{finding.expected}</dd>
+                          <dt className="text-muted font-semibold">Aktual</dt><dd className="m-0 preserve-lines">{finding.actual}</dd>
                         </dl>
                       </li>
                     ))}
@@ -677,23 +688,23 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
         <aside className="panel" aria-labelledby="request-title">
           <h2 id="request-title">Ringkasan permintaan</h2>
           {request ? (
-            <dl className="summary-list">
-              <div><dt>URL target</dt><dd className="mono">{request.targetUrl}</dd></div>
-              <div><dt>Environment</dt><dd>{environmentLabel[request.environment]}</dd></div>
-              <div><dt>Kebutuhan akses</dt><dd>
+            <dl className="m-0 grid gap-[10px]">
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">URL target</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0 mono">{request.targetUrl}</dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Environment</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0">{environmentLabel[request.environment]}</dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Kebutuhan akses</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0">
                 <span className="tag">{request.accessRequiresLogin ? "Perlu login" : "Tanpa login"}</span>
-                {request.accessNotes && <p className="preserve-lines sub-note">{request.accessNotes}</p>}
+                {request.accessNotes && <p className="preserve-lines text-muted mt-[5px] mb-0 text-[0.8rem]">{request.accessNotes}</p>}
               </dd></div>
-              <div><dt>Cakupan</dt><dd><ol className="scope-summary">{request.scopeUrls.map(url => <li key={url} className="mono">{url}</li>)}</ol></dd></div>
-              <div><dt>Deliverable</dt><dd><span className="tag-list">{request.deliverables.map(kind => <span className="tag" key={kind}>{deliverableCatalog[kind].label}</span>)}</span></dd></div>
-              <div><dt>Kriteria penerimaan</dt><dd><ol className="scope-summary">{request.acceptanceCriteria.map((item, index) => <li key={index}>{item}</li>)}</ol></dd></div>
-              <div><dt>Fokus</dt><dd className="preserve-lines">{request.suggestions || "Tidak ada"}</dd></div>
-              <div><dt>Larangan</dt><dd className="preserve-lines">{request.prohibitions || "Tidak ada"}</dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Cakupan</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0"><ol className="m-0 pl-[18px] list-decimal flex flex-col gap-[4px] text-[0.83rem]">{request.scopeUrls.map(url => <li key={url} className="mono">{url}</li>)}</ol></dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Deliverable</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0"><span className="tag-list">{request.deliverables.map(kind => <span className="tag" key={kind}>{deliverableCatalog[kind].label}</span>)}</span></dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Kriteria penerimaan</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0"><ol className="m-0 pl-[18px] list-decimal flex flex-col gap-[4px] text-[0.83rem]">{request.acceptanceCriteria.map((item, index) => <li key={index}>{item}</li>)}</ol></dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Fokus</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{request.suggestions || "Tidak ada"}</dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Larangan</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{request.prohibitions || "Tidak ada"}</dd></div>
             </dl>
           ) : (
-            <dl className="summary-list">
-              <div><dt>Cakupan</dt><dd className="preserve-lines">{job.scope}</dd></div>
-              <div><dt>Kriteria penerimaan</dt><dd><ol className="scope-summary">{job.acceptanceCriteria.map((item, index) => <li key={index}>{item}</li>)}</ol></dd></div>
+            <dl className="m-0 grid gap-[10px]">
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Cakupan</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{job.scope}</dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Kriteria penerimaan</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0"><ol className="m-0 pl-[18px] list-decimal flex flex-col gap-[4px] text-[0.83rem]">{job.acceptanceCriteria.map((item, index) => <li key={index}>{item}</li>)}</ol></dd></div>
             </dl>
           )}
 

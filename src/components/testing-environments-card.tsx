@@ -125,9 +125,9 @@ export default function TestingEnvironmentsCard({
   }
 
   return (
-    <div className="env-manager-box">
-      <div className="env-selector-head">
-        <label className="field-label" htmlFor="testing-env">Environment uji terdaftar</label>
+    <div className="flex flex-col gap-[10px] mb-[18px]">
+      <div className="flex items-baseline justify-between gap-[12px] flex-wrap">
+        <label className="field-label m-0" htmlFor="testing-env">Environment uji terdaftar</label>
         <button
           type="button"
           className="link-button"
@@ -142,10 +142,10 @@ export default function TestingEnvironmentsCard({
         </button>
       </div>
 
-      <div className="env-selector-row">
+      <div className="flex items-center gap-[9px] flex-wrap">
         <select
           id="testing-env"
-          className="input select"
+          className="input select flex-[1_1_240px] min-w-0"
           value={selected?.environmentId ?? ""}
           onChange={event => handleSelect(event.target.value)}
           disabled={disabled || creating || selecting}
@@ -160,7 +160,7 @@ export default function TestingEnvironmentsCard({
         {isReal && selected && (
           <button
             type="button"
-            className="button button-quiet"
+            className="button button-quiet max-[460px]:w-full"
             disabled={disabled || checking || creating || updating || deleting}
             onClick={() => void onCheckConnection(selected.environmentId)}
           >
@@ -170,9 +170,13 @@ export default function TestingEnvironmentsCard({
       </div>
 
       {selected && view && (
-        <div className="env-connection-card" role="status" data-status={selected.isBuiltIn ? "synthetic" : selectedStatus}>
-          <div className="env-connection-top">
-            <div className="run-row-title">
+        <div
+          className="px-[16px] py-[14px] border border-border rounded-[12px] bg-surface-subtle data-[status=ready]:border-done-border data-[status=ready]:bg-[#f5fcfb] data-[status=unregistered_target]:border-warn-border data-[status=unregistered_target]:bg-warn-soft data-[status=connection_blocked]:border-danger-border data-[status=connection_blocked]:bg-danger-soft"
+          role="status"
+          data-status={selected.isBuiltIn ? "synthetic" : selectedStatus}
+        >
+          <div className="flex items-center justify-between gap-[10px] flex-wrap">
+            <div className="flex items-center gap-[7px] flex-wrap">
               <strong>Status koneksi environment</strong>
               {selected.isBuiltIn ? (
                 <StatusChip tone="info">Fixture sintetis in-process</StatusChip>
@@ -181,35 +185,32 @@ export default function TestingEnvironmentsCard({
               )}
             </div>
             {view.checkedAt && !selected.isBuiltIn && (
-              <span className="env-checked-time">Dicek {formatDateTime(view.checkedAt)}</span>
+              <span className="text-muted text-[0.74rem]">Dicek {formatDateTime(view.checkedAt)}</span>
             )}
           </div>
 
           {!selected.isBuiltIn ? (
             <>
-              <dl className="env-check-rows">
+              <dl className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-y-[8px] gap-x-[14px] mt-[10px] mb-0 pt-[10px] border-t border-dashed border-border-strong">
                 {view.rows.map(row => (
-                  <div key={row.label}>
-                    <dt>{row.label}</dt>
-                    <dd className={row.label === "Status" ? "" : "mono"}>{row.value}</dd>
+                  <div key={row.label} className="last:col-span-full">
+                    <dt className="mb-[2px] text-muted text-[0.7rem] font-bold uppercase tracking-[0.05em]">{row.label}</dt>
+                    <dd className={row.label === "Status" ? "m-0 text-ink text-[0.8rem]" : "mono m-0 text-ink text-[0.8rem]"}>{row.value}</dd>
                   </div>
                 ))}
               </dl>
               {view.markerExpected && (
-                <p className="env-connection-marker">
+                <p className="mt-[8px] mb-0 text-[0.8rem]">
                   Teks harapan: <span className="mono">{view.markerExpected}</span>
                   {view.markerMatched === true && " · ditemukan"}
                   {view.markerMatched === false && " · belum ditemukan"}
                 </p>
               )}
               {view.guidance && (
-                <p className="env-check-guidance" role="note">{view.guidance}</p>
+                <p className="mt-[9px] mb-0 px-[11px] py-[9px] border border-warn-border rounded-sm bg-warn-soft text-warn-text text-[0.78rem]" role="note">{view.guidance}</p>
               )}
-              <p className="help">
-                Cek koneksi membuka satu halaman awal dari data environment yang tersimpan dan dijalankan oleh server (tanpa crawler/scan). Status koneksi ini <strong>terpisah dari hasil test case</strong> dan gangguan koneksi tidak membuat draf Bug Report.
-              </p>
 
-              <div className="env-item-actions">
+              <div className="flex items-center gap-[8px] flex-wrap mt-[10px]">
                 <button
                   type="button"
                   className="button button-quiet"
@@ -244,11 +245,11 @@ export default function TestingEnvironmentsCard({
               </div>
 
               {isConfirmingDelete && (
-                <div className="env-delete-confirm" role="alert">
-                  <p>
+                <div className="mt-[10px] px-[14px] py-[12px] border border-danger-border rounded-md bg-danger-soft flex flex-col gap-[8px]" role="alert">
+                  <p className="m-0 text-[0.8rem] text-danger-text">
                     Hapus environment <strong>{selected.name}</strong>? Environment hilang dari daftar dan tidak bisa dipakai pada sesi berikutnya.
                   </p>
-                  <div className="env-add-actions">
+                  <div className="flex items-center gap-[8px] flex-wrap">
                     <button
                       type="button"
                       className="button button-danger"
@@ -271,14 +272,14 @@ export default function TestingEnvironmentsCard({
               )}
 
               {isEditing && (
-                <div className="env-add-panel env-edit-panel" role="region" aria-label="Ubah target environment">
+                <div className="mt-[10px] p-[16px] border border-border-strong rounded-[12px] bg-surface flex flex-col gap-[10px]" role="region" aria-label="Ubah target environment">
                   <strong>Ubah target environment</strong>
                   <p className="help">
                     Perubahan disimpan di akunmu dan langsung dipakai pada Cek koneksi serta sesi Testing berikutnya. Tidak perlu mengubah konfigurasi deployment.
                   </p>
 
-                  <div className="runner-controls env-add-grid">
-                    <div className="field">
+                  <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[12px]">
+                    <div className="field m-0">
                       <label className="field-label" htmlFor="edit-env-name">Nama environment</label>
                       <input
                         id="edit-env-name"
@@ -291,7 +292,7 @@ export default function TestingEnvironmentsCard({
                       />
                     </div>
 
-                    <div className="field">
+                    <div className="field m-0">
                       <label className="field-label" htmlFor="edit-env-url">URL dasar HTTPS</label>
                       <input
                         id="edit-env-url"
@@ -305,7 +306,7 @@ export default function TestingEnvironmentsCard({
                       />
                     </div>
 
-                    <div className="field">
+                    <div className="field m-0">
                       <label className="field-label" htmlFor="edit-env-path">Path halaman awal</label>
                       <input
                         id="edit-env-path"
@@ -319,7 +320,7 @@ export default function TestingEnvironmentsCard({
                       />
                     </div>
 
-                    <div className="field">
+                    <div className="field m-0">
                       <label className="field-label" htmlFor="edit-env-marker">Judul atau teks yang diharapkan (opsional)</label>
                       <input
                         id="edit-env-marker"
@@ -338,7 +339,7 @@ export default function TestingEnvironmentsCard({
                     <p className="error-text" role="alert">{editIssue || updateError}</p>
                   )}
 
-                  <div className="env-add-actions">
+                  <div className="flex items-center gap-[8px] flex-wrap">
                     <button
                       type="button"
                       className="button button-primary"
@@ -370,17 +371,17 @@ export default function TestingEnvironmentsCard({
         </div>
       )}
 
-      {checkError && <p className="banner banner-error env-inline-banner" role="alert">{checkError}</p>}
+      {checkError && <p className="banner banner-error" role="alert">{checkError}</p>}
 
       {showAddForm && (
-        <div className="env-add-panel" role="region" aria-label="Tambah environment uji HTTPS">
+        <div className="p-[16px] border border-border-strong rounded-[12px] bg-surface flex flex-col gap-[10px]" role="region" aria-label="Tambah environment uji HTTPS">
           <strong>Tambah environment uji terdaftar</strong>
           <p className="help">
             Environment disimpan milik akunmu: nama, URL dasar HTTPS publik pada port standar (tanpa query, fragmen, atau kredensial), path halaman awal, dan teks harapan opsional. Browser tidak pernah memanggil URL target; server yang membuka satu halaman awal saat Cek koneksi.
           </p>
 
-          <div className="runner-controls env-add-grid">
-            <div className="field">
+          <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[12px]">
+            <div className="field m-0">
               <label className="field-label" htmlFor="new-env-name">Nama environment</label>
               <input
                 id="new-env-name"
@@ -394,7 +395,7 @@ export default function TestingEnvironmentsCard({
               />
             </div>
 
-            <div className="field">
+            <div className="field m-0">
               <label className="field-label" htmlFor="new-env-url">URL dasar HTTPS</label>
               <input
                 id="new-env-url"
@@ -409,7 +410,7 @@ export default function TestingEnvironmentsCard({
               />
             </div>
 
-            <div className="field">
+            <div className="field m-0">
               <label className="field-label" htmlFor="new-env-path">Path halaman awal</label>
               <input
                 id="new-env-path"
@@ -424,7 +425,7 @@ export default function TestingEnvironmentsCard({
               <p className="help">Default <span className="mono">/</span>. Harus same-origin, diawali <span className="mono">/</span>, tanpa <span className="mono">..</span>, query, atau fragmen.</p>
             </div>
 
-            <div className="field">
+            <div className="field m-0">
               <label className="field-label" htmlFor="new-env-marker">Judul atau teks yang diharapkan (opsional)</label>
               <input
                 id="new-env-marker"
@@ -444,7 +445,7 @@ export default function TestingEnvironmentsCard({
             <p className="error-text" role="alert">{addIssue || createError}</p>
           )}
 
-          <div className="env-add-actions">
+          <div className="flex items-center gap-[8px] flex-wrap">
             <button
               type="button"
               className="button button-primary"

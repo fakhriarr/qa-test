@@ -51,10 +51,10 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
   if (state === "missing") {
     return (
       <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel state-card" aria-labelledby="missing-bug-title">
+        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="missing-bug-title">
           <p className="eyebrow">DRAF BUG REPORT</p>
           <h1 id="missing-bug-title">Draf tidak ditemukan</h1>
-          <p className="auth-description">Draf Bug Report ini tidak tersedia untuk akunmu, atau tautannya salah.</p>
+          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">Draf Bug Report ini tidak tersedia untuk akunmu, atau tautannya salah.</p>
           <div className="actions"><Link className="button button-primary" href="/testing">Kembali ke Automation Testing</Link></div>
         </section>
       </DashboardShell>
@@ -64,10 +64,10 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
   if (state === "error" || !draft) {
     return (
       <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel state-card" aria-labelledby="error-bug-title">
+        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="error-bug-title">
           <p className="eyebrow">DRAF BUG REPORT</p>
           <h1 id="error-bug-title">Draf belum dapat dimuat</h1>
-          <p className="auth-description">{error}</p>
+          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">{error}</p>
           <div className="actions">
             <button type="button" className="button button-primary" onClick={() => void load()}>Coba lagi</button>
             <Link className="button button-quiet" href="/testing">Kembali ke Automation Testing</Link>
@@ -98,32 +98,32 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
         </div>
       </section>
 
-      <section className="panel detail-status-strip" aria-label="Status draf bug">
-        <div className="status-pair">
-          <span>Status draf</span>
+      <section className="panel flex items-center justify-between gap-[18px] flex-wrap px-[20px] py-[16px] mb-[18px]" aria-label="Status draf bug">
+        <div className="flex items-center gap-[10px]">
+          <span className="text-[0.78rem] font-semibold text-muted">Status draf</span>
           <span className="artifact-badge artifact-badge-draft">Draft</span>
         </div>
-        <div className="status-pair">
-          <span>Lingkungan</span>
+        <div className="flex items-center gap-[10px]">
+          <span className="text-[0.78rem] font-semibold text-muted">Lingkungan</span>
           <span className={`artifact-badge ${isFixtureDraft ? "artifact-badge-draft" : "artifact-badge-version"}`}>
             {isFixtureDraft ? "Fixture sintetis" : "Staging terdaftar"}
           </span>
         </div>
-        <div className="status-pair">
-          <span>Kemunculan</span>
+        <div className="flex items-center gap-[10px]">
+          <span className="text-[0.78rem] font-semibold text-muted">Kemunculan</span>
           <strong className="mono">{draft.occurrenceCount}× sesi</strong>
         </div>
       </section>
 
       {isFixtureDraft ? (
-        <div className="banner banner-warn fixture-banner" role="note">
+        <div className="banner banner-warn" role="note">
           <strong>Draf dari sesi fixture sintetis — bukan bug situs target asli.</strong>
           <p>
             Draf ini dideduplikasi otomatis berdasarkan identitas kegagalan. Pengulangan sesi yang gagal pada case yang sama menautkan sesi baru ke draf ini tanpa membuat draf ganda.
           </p>
         </div>
       ) : (
-        <div className="banner banner-info fixture-banner" role="note">
+        <div className="banner banner-info" role="note">
           <strong>Draf dari sesi environment staging terdaftar (skenario tetap baca-saja).</strong>
           <p>
             Draf ini dibuat hanya dari kegagalan assertion yang memiliki bukti (gangguan koneksi dicatat Terblokir dan tidak membuat draf).
@@ -133,23 +133,23 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
 
       <section className="panel" aria-labelledby="bug-details-title">
         <h2 id="bug-details-title">Detail kegagalan &amp; bukti</h2>
-        <dl className="summary-list bug-summary-list">
-          <div>
-            <dt>Expected</dt>
-            <dd className="preserve-lines">{draft.expected || "—"}</dd>
+        <dl className="m-0 mt-[14px] grid gap-[10px]">
+          <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]">
+            <dt className="text-muted text-[0.76rem] font-semibold">Expected</dt>
+            <dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{draft.expected || "—"}</dd>
           </div>
-          <div>
-            <dt>Actual</dt>
-            <dd className="preserve-lines">{draft.actual || "—"}</dd>
+          <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]">
+            <dt className="text-muted text-[0.76rem] font-semibold">Actual</dt>
+            <dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{draft.actual || "—"}</dd>
           </div>
-          <div>
-            <dt>Bukti</dt>
-            <dd className="preserve-lines">{draft.evidenceSummary || "—"}</dd>
+          <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]">
+            <dt className="text-muted text-[0.76rem] font-semibold">Bukti</dt>
+            <dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{draft.evidenceSummary || "—"}</dd>
           </div>
-          <div>
-            <dt>Sesi tertaut</dt>
-            <dd>
-              <ul className="linked-runs-list">
+          <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]">
+            <dt className="text-muted text-[0.76rem] font-semibold">Sesi tertaut</dt>
+            <dd className="m-0 text-[0.84rem] text-ink min-w-0">
+              <ul className="list-none m-0 p-0 flex flex-wrap gap-[10px]">
                 {linkedRuns.map(runId => (
                   <li key={runId}>
                     <Link className="link-button mono" href={`/testing/${runId}`}>

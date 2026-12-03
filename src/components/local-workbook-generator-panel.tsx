@@ -224,11 +224,11 @@ export default function LocalWorkbookGeneratorPanel({
   const canGenerate = Boolean(productType && !generating && !uploadingReq);
 
   return (
-    <section id="local-generator" className="panel generator-panel" aria-labelledby="local-generator-title">
+    <section id="local-generator" className="panel mt-[18px] border-brand-border" aria-labelledby="local-generator-title">
       <div className="panel-head">
         <div>
           <p className="eyebrow">GENERATOR WORKBOOK LOKAL</p>
-          <div className="run-row-title">
+          <div className="flex items-center gap-[7px] flex-wrap">
             <IconSpreadsheet size={18} />
             <h2 id="local-generator-title">Susun Workbook Test Case XLSX (Berbasis Aturan)</h2>
           </div>
@@ -236,13 +236,13 @@ export default function LocalWorkbookGeneratorPanel({
             Menyusun draf workbook <span className="mono">.xlsx</span> 15 kolom secara deterministik dari URL cakupan, kriteria, fokus, larangan, serta opsional teks <span className="mono">.pdf</span> atau <span className="mono">.docx</span> tanpa mengakses target dan tanpa AI eksternal.
           </p>
         </div>
-        <div className="flow-meta-row">
-          <span className="capability-pill capability-privacy">
+        <div className="flex flex-wrap gap-[6px]">
+          <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-info-soft text-info-text border-info-border">
             <IconShield size={13} />
             <span>Rule-based lokal · AI: none</span>
           </span>
-          <span className="capability-pill capability-ready">PDF &amp; DOCX lokal</span>
-          <span className="capability-pill capability-pending">Draf perlu tinjauan manual</span>
+          <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-done-soft text-done-text border-done-border">PDF &amp; DOCX lokal</span>
+          <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-warn-soft text-warn-text border-warn-border">Draf perlu tinjauan manual</span>
         </div>
       </div>
 
@@ -254,9 +254,16 @@ export default function LocalWorkbookGeneratorPanel({
         <legend className="field-label">
           Jenis produk <span className="required">*</span> (wajib dipilih eksplisit, tidak ditebak otomatis)
         </legend>
-        <div className="source-tabs" role="radiogroup" aria-label="Pilih jenis produk template Excel">
-          <label className={`source-tab ${productType === "dashboard" ? "is-active" : ""}`}>
+        <div className="grid grid-cols-2 gap-[10px] max-md:grid-cols-1" role="radiogroup" aria-label="Pilih jenis produk template Excel">
+          <label
+            className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${
+              productType === "dashboard"
+                ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]"
+                : "border-border-strong bg-surface"
+            }`}
+          >
             <input
+              className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
               type="radio"
               name="generatorProductType"
               value="dashboard"
@@ -267,13 +274,20 @@ export default function LocalWorkbookGeneratorPanel({
               }}
               disabled={generating}
             />
-            <span>
-              <strong>Dashboard (Back Office)</strong>
-              <small>Menghasilkan 1 sheet <span className="mono">Dashboard</span> dengan header 15 kolom baris 12</small>
+            <span className="flex flex-col gap-[3px] min-w-0">
+              <strong className="text-[0.85rem] text-ink">Dashboard (Back Office)</strong>
+              <small className="text-[0.75rem] text-muted leading-[1.4]">Menghasilkan 1 sheet <span className="mono">Dashboard</span> dengan header 15 kolom baris 12</small>
             </span>
           </label>
-          <label className={`source-tab ${productType === "landing_page" ? "is-active" : ""}`}>
+          <label
+            className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${
+              productType === "landing_page"
+                ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]"
+                : "border-border-strong bg-surface"
+            }`}
+          >
             <input
+              className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
               type="radio"
               name="generatorProductType"
               value="landing_page"
@@ -284,9 +298,9 @@ export default function LocalWorkbookGeneratorPanel({
               }}
               disabled={generating}
             />
-            <span>
-              <strong>Landing Page (Single Page Website)</strong>
-              <small>Menghasilkan 2 sheet: <span className="mono">Staging</span> dan <span className="mono">Production</span></small>
+            <span className="flex flex-col gap-[3px] min-w-0">
+              <strong className="text-[0.85rem] text-ink">Landing Page (Single Page Website)</strong>
+              <small className="text-[0.75rem] text-muted leading-[1.4]">Menghasilkan 2 sheet: <span className="mono">Staging</span> dan <span className="mono">Production</span></small>
             </span>
           </label>
         </div>
@@ -309,13 +323,13 @@ export default function LocalWorkbookGeneratorPanel({
         />
       </div>
 
-      <fieldset className="field requirement-box">
+      <fieldset className="field border border-border rounded-[12px] p-[16px] bg-surface-subtle [&_.field-label]:px-[4px]">
         <legend className="field-label">Dokumen Requirement Privat Opsional (PDF / DOCX lokal · maks. {formatBytes(REQUIREMENT_MAX_BYTES)})</legend>
-        <div className="requirement-head">
-          <div className="requirement-badges">
-            <span className="capability-pill capability-ready">PDF (teks lokal) &amp; DOCX (word/document.xml)</span>
-            <span className="capability-pill capability-pending">PDF scan tanpa teks ditolak (tanpa OCR)</span>
-            <span className="capability-pill capability-privacy">Penyimpanan privat per pemilik</span>
+        <div className="flex flex-col gap-[6px] mb-[12px]">
+          <div className="flex flex-wrap gap-[6px]">
+            <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-done-soft text-done-text border-done-border">PDF (teks lokal) &amp; DOCX (word/document.xml)</span>
+            <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-warn-soft text-warn-text border-warn-border">PDF scan tanpa teks ditolak (tanpa OCR)</span>
+            <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-info-soft text-info-text border-info-border">Penyimpanan privat per pemilik</span>
           </div>
           <p className="help">
             Diunggah ke bucket privat milikmu via <span className="mono">POST /api/v1/requirements</span> dan tidak pernah dikirim ke AI eksternal atau webhook. PDF diproses lokal khusus teks (maks. 40 halaman, 60.000 karakter, 10 detik); PDF scan/gambar tanpa teks atau terenkripsi ditolak (<span className="mono">422 REQUIREMENT_UNREADABLE</span>). Upload bersifat non-idempoten dan belum memiliki API daftar/baca/hapus.
@@ -343,16 +357,16 @@ export default function LocalWorkbookGeneratorPanel({
         </label>
 
         {pickedFile && (
-          <div className="requirement-selected-row">
-            <span className="requirement-file-pill">
+          <div className="flex items-center justify-between gap-[10px] flex-wrap mt-[10px]">
+            <span className="inline-flex items-center gap-[7px] px-[10px] py-[5px] rounded-sm border border-brand-border bg-brand-soft text-brand text-[0.78rem] font-semibold">
               <IconDocument size={14} />
               <span className="mono">{pickedFile.name}</span>
               <span>({formatBytes(pickedFile.size)})</span>
             </span>
-            <div className="artifact-actions">
+            <div className="flex items-center gap-[8px] flex-wrap">
               <button
                 type="button"
-                className="button button-primary button-sm"
+                className="button button-primary button-sm max-[460px]:w-full"
                 disabled={uploadingReq || generating}
                 onClick={() => void handleUploadRequirement()}
               >
@@ -371,17 +385,17 @@ export default function LocalWorkbookGeneratorPanel({
         )}
 
         {fileWarning && (
-          <p className="banner banner-info requirement-gap-note" role="note">{fileWarning}</p>
+          <p className="banner banner-info mt-[12px] mb-0 text-[0.78rem]" role="note">{fileWarning}</p>
         )}
         {fileError && (
-          <p className="banner banner-error requirement-gap-note" role="alert">{fileError}</p>
+          <p className="banner banner-error mt-[12px] mb-0 text-[0.78rem]" role="alert">{fileError}</p>
         )}
 
         {uploadedReq && (
-          <div className="requirement-uploaded-box" role="status">
-            <div className="requirement-selected-row">
+          <div className="mt-[12px] px-[14px] py-[12px] border border-done-border rounded-md bg-[#f5fcfb]" role="status">
+            <div className="flex items-center justify-between gap-[10px] flex-wrap mt-[10px]">
               <div>
-                <div className="run-row-title">
+                <div className="flex items-center gap-[7px] flex-wrap">
                   <strong>Requirement terunggah (privat)</strong>
                   <span className="artifact-badge artifact-badge-version mono">{uploadedReq.processingStatus}</span>
                 </div>
@@ -404,7 +418,7 @@ export default function LocalWorkbookGeneratorPanel({
         )}
 
         {!uploadedReq && (
-          <div className="field generator-req-id-field">
+          <div className="field mt-[14px]">
             <label className="field-label" htmlFor="gen-req-id">Atau tempel requirementFileId (UUID, opsional)</label>
             <div className="inline-row">
               <input
@@ -446,10 +460,10 @@ export default function LocalWorkbookGeneratorPanel({
       )}
 
       {result && (
-        <div className="grant-box generator-result-box" role="status">
-          <div className="grant-head">
+        <div className="px-[16px] py-[14px] border border-brand-border rounded-[12px] bg-brand-soft mb-[16px]" role="status">
+          <div className="flex items-start justify-between gap-[12px] flex-wrap">
             <div>
-              <div className="run-row-title">
+              <div className="flex items-center gap-[7px] flex-wrap">
                 <strong>Workbook Test Case XLSX tersimpan ({result.mode === "new_version" ? "Versi baru Draft" : "Deliverable awal Draft"})</strong>
                 {result.versionNumber !== null && (
                   <span className="artifact-badge artifact-badge-version mono">v{result.versionNumber}</span>
@@ -458,37 +472,37 @@ export default function LocalWorkbookGeneratorPanel({
                   <span className="artifact-badge artifact-badge-archived">Replay idempoten</span>
                 )}
               </div>
-              <p className="grant-meta">
+              <p className="mt-[4px] mb-0 text-muted text-[0.77rem]">
                 {result.fileName ?? "Workbook XLSX"}
                 {result.sizeBytes !== null && <> · {formatBytes(result.sizeBytes)}</>}
                 {result.sha256 && <> · SHA-256 <span className="mono">{result.sha256.slice(0, 12)}…</span></>}
               </p>
               {result.generation && (
-                <div className="run-counts">
-                  <span className="count-pill count-total">Mesin: {result.generation.engine}</span>
-                  <span className="count-pill count-total">AI: {result.generation.aiProvider}</span>
-                  <span className="count-pill count-passed">{result.generation.caseCount} case draf</span>
+                <div className="flex items-center gap-[6px] flex-wrap mt-[8px]">
+                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-pending-border bg-pending-soft text-pending-text">Mesin: {result.generation.engine}</span>
+                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-pending-border bg-pending-soft text-pending-text">AI: {result.generation.aiProvider}</span>
+                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">{result.generation.caseCount} case draf</span>
                   {result.generation.excludedByProhibitions > 0 && (
-                    <span className="count-pill count-blocked">{result.generation.excludedByProhibitions} disaring larangan</span>
+                    <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-warn-border bg-warn-soft text-warn-text">{result.generation.excludedByProhibitions} disaring larangan</span>
                   )}
                   {result.generation.requirement.used && (
-                    <span className="count-pill count-passed">
+                    <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">
                       {result.generation.requirement.format.toUpperCase()}: {result.generation.requirement.statements} pernyataan
                     </span>
                   )}
                 </div>
               )}
               {result.generation && result.generation.notes.length > 0 && (
-                <ul className="generator-notes">
+                <ul className="mt-[10px] mb-0 pl-[18px] list-disc text-[0.77rem] text-ink-secondary flex flex-col gap-[3px]">
                   {result.generation.notes.map((line, index) => <li key={index}>{line}</li>)}
                 </ul>
               )}
             </div>
-            <div className="artifact-actions">
+            <div className="flex items-center gap-[8px] flex-wrap">
               {result.downloadUrl && (
                 <button
                   type="button"
-                  className="button button-primary button-sm"
+                  className="button button-primary button-sm max-[460px]:w-full"
                   disabled={downloading}
                   onClick={() => void handleDownloadGenerated()}
                 >
@@ -498,7 +512,7 @@ export default function LocalWorkbookGeneratorPanel({
               )}
               {result.versionId && (
                 <Link
-                  className="button button-quiet button-sm"
+                  className="button button-quiet button-sm max-[460px]:w-full"
                   href={`/testing?source=job_version&jobId=${encodeURIComponent(job.jobId)}&deliverableId=${encodeURIComponent(deliverable.deliverableId)}&versionId=${encodeURIComponent(result.versionId)}`}
                 >
                   <IconBolt size={14} />
@@ -511,15 +525,15 @@ export default function LocalWorkbookGeneratorPanel({
         </div>
       )}
 
-      <div className="runner-submit-bar">
-        <p className="help">
+      <div className="flex items-center justify-between gap-[14px] flex-wrap pt-[14px] border-t border-border">
+        <p className="help m-0 flex-[1_1_240px]">
           {deliverableIsReady
             ? "Deliverable Test Case sudah memiliki versi sebelumnya; generator akan menyimpan versi Draft baru secara idempoten tanpa mengubah versi lama."
             : "Deliverable Test Case belum terisi; generator menyusun deliverable awal lewat jalur lokal langsung tanpa dispatch webhook dan tetap idempoten per Idempotency-Key."}
         </p>
         <button
           type="button"
-          className="button button-primary"
+          className="button button-primary max-[460px]:w-full"
           disabled={!canGenerate}
           onClick={() => void handleGenerate()}
         >

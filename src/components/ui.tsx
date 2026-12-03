@@ -39,22 +39,30 @@ export function KpiCard({
         : variant === "finished" ? <IconCheck size={13} />
           : <IconAlert size={13} />;
 
+  const iconBg =
+    variant === "progress" ? "bg-progress-solid"
+      : variant === "pending" ? "bg-pending-solid"
+        : variant === "finished" ? "bg-done-solid"
+          : "bg-danger-solid";
+
+  const shareColor = variant === "blocked" ? "text-danger-text" : "text-done-text";
+
   return (
-    <article className={`kpi-card kpi-${variant}`}>
-      <div className="kpi-head">
-        <span className="kpi-icon" aria-hidden="true">{icon}</span>
-        <span className="kpi-label">{label}</span>
+    <article className="bg-surface border border-border rounded-lg px-[20px] py-[18px] flex flex-col gap-[14px] shadow-xs transition-[border-color,box-shadow] duration-150 hover:border-border-strong hover:shadow-sm">
+      <div className="flex items-center gap-[9px]">
+        <span className={`w-[24px] h-[24px] rounded-full text-white grid place-items-center flex-none ${iconBg}`} aria-hidden="true">{icon}</span>
+        <span className="text-[0.84rem] font-medium text-muted">{label}</span>
       </div>
-      <div className="kpi-body">
-        <div className="kpi-values">
-          <strong className="kpi-number">{loading ? "—" : value}</strong>
-          <div className="kpi-sub">
-            <span className="kpi-share">{loading ? "Memuat…" : sublabel}</span>
-            {!loading && detail && <span className="kpi-detail">{detail}</span>}
+      <div className="flex items-end justify-between gap-[12px]">
+        <div className="flex flex-col gap-[5px] min-w-0">
+          <strong className="text-[1.75rem] font-bold tracking-[-0.03em] leading-[1.1] text-ink tabular-nums">{loading ? "—" : value}</strong>
+          <div className="flex items-baseline gap-[6px] flex-wrap text-[0.76rem]">
+            <span className={`font-bold tabular-nums ${shareColor}`}>{loading ? "Memuat…" : sublabel}</span>
+            {!loading && detail && <span className="text-muted">{detail}</span>}
           </div>
         </div>
         <svg
-          className="kpi-sparkline"
+          className="flex-none block"
           width="84"
           height="32"
           viewBox="0 0 84 32"
