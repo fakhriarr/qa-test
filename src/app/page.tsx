@@ -26,11 +26,11 @@ type StatusFilter = "all" | "active" | "not_started" | "done" | "problem";
 type FlowFilter = "all" | "generate" | "automation";
 
 const statusFilters: { key: StatusFilter; label: string }[] = [
-  { key: "all", label: "Semua status" },
-  { key: "active", label: "Sedang berjalan" },
-  { key: "not_started", label: "Draf / belum dimulai" },
-  { key: "done", label: "Selesai" },
-  { key: "problem", label: "Bermasalah / terblokir" },
+  { key: "all", label: "All" },
+  { key: "active", label: "Active" },
+  { key: "not_started", label: "Draft" },
+  { key: "done", label: "Done" },
+  { key: "problem", label: "Blocked" },
 ];
 
 type UnifiedRow = {
@@ -315,26 +315,21 @@ function DashboardOverview({ context }: { context: SessionContext }) {
     >
       <section className="page-header" aria-labelledby="page-title">
         <div className="page-header-copy">
-          <h1 id="page-title">Ringkasan QA</h1>
-          <p className="page-subtitle">
-            {state === "ready"
-              ? `${counts.generate} alur Generate Test Case · ${counts.automation} sesi Automation Testing milik akun aktif`
-              : "Pantau pembuatan dokumen test case dan eksekusi automation testing milik akunmu."}
-          </p>
+          <h1 id="page-title">Overview</h1>
         </div>
         <div className="page-header-actions">
           <Link className="button button-quiet" href="/testing">
             <IconBolt size={16} />
-            <span>Automation Testing</span>
+            <span>Testing</span>
           </Link>
           <Link className="button button-primary" href="/permintaan/baru">
             <IconPlus size={16} />
-            <span>Generate Test Case</span>
+            <span>Test Case</span>
           </Link>
         </div>
       </section>
 
-      <section className="kpi-grid" aria-label="Ringkasan status nyata">
+      <section className="grid grid-cols-4 max-[1180px]:grid-cols-2 max-md:grid-cols-1 gap-[16px] mb-[22px]" aria-label="Ringkasan status nyata">
         <KpiCard
           label="Sedang Berjalan"
           value={counts.active}
@@ -390,14 +385,14 @@ function DashboardOverview({ context }: { context: SessionContext }) {
         </div>
       )}
 
-      <section className="table-card" aria-label="Daftar aktivitas Generate Test Case dan Automation Testing">
-        <div className="table-toolbar">
-          <div className="search-input-wrap">
-            <IconSearch size={16} className="search-input-icon" />
+      <section className="bg-surface border border-border rounded-lg shadow-xs overflow-hidden" aria-label="Daftar aktivitas Generate Test Case dan Automation Testing">
+        <div className="flex items-center justify-between gap-[12px] flex-wrap px-[20px] py-[16px] max-md:p-[14px] border-b border-border">
+          <div className="relative flex-[1_1_260px] max-w-full min-w-0 max-md:max-w-none max-md:basis-full">
+            <IconSearch size={16} className="absolute left-[12px] top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
             <label className="visually-hidden" htmlFor="overview-search">Cari aktivitas QA</label>
             <input
               id="overview-search"
-              className="input search-input"
+              className="input !pl-[36px]"
               type="search"
               value={query}
               onChange={event => setQuery(event.target.value)}
@@ -405,17 +400,17 @@ function DashboardOverview({ context }: { context: SessionContext }) {
             />
           </div>
 
-          <div className="toolbar-controls">
-            <div className="segmented-control" role="group" aria-label="Filter alur">
+          <div className="flex items-center gap-[8px] flex-wrap max-md:w-full">
+            <div className="inline-flex p-[3px] rounded-md bg-surface-subtle border border-border max-md:w-full max-md:justify-between" role="group" aria-label="Filter alur">
               {([
-                ["all", `Semua (${counts.all})`],
+                ["all", `All (${counts.all})`],
                 ["generate", `Generate (${counts.generate})`],
                 ["automation", `Automation (${counts.automation})`],
               ] as const).map(([key, label]) => (
                 <button
                   key={key}
                   type="button"
-                  className={`segment-btn ${flowFilter === key ? "is-active" : ""}`}
+                  className={`border-0 px-[11px] py-[6px] rounded-[7px] text-[0.78rem] font-semibold transition-[background-color,color] duration-150 max-md:flex-1 max-md:text-center max-md:min-h-[44px] ${flowFilter === key ? "bg-surface text-brand shadow-xs" : "bg-transparent text-muted hover:text-ink"}`}
                   aria-pressed={flowFilter === key}
                   onClick={() => setFlowFilter(key)}
                 >
@@ -424,12 +419,12 @@ function DashboardOverview({ context }: { context: SessionContext }) {
               ))}
             </div>
 
-            <div className="select-icon-wrap">
-              <IconFilter size={15} className="select-prefix-icon" />
+            <div className="relative inline-flex items-center">
+              <IconFilter size={15} className="absolute left-[10px] text-muted pointer-events-none" />
               <label className="visually-hidden" htmlFor="overview-status-filter">Filter status</label>
               <select
                 id="overview-status-filter"
-                className="input select compact-select"
+                className="input select !min-h-[36px] !py-[6px] !pl-[30px] !w-auto text-[0.8rem]"
                 value={statusFilter}
                 onChange={event => setStatusFilter(event.target.value as StatusFilter)}
               >
@@ -441,18 +436,18 @@ function DashboardOverview({ context }: { context: SessionContext }) {
               </select>
             </div>
 
-            <div className="page-size-wrap">
-              <label className="page-size-label" htmlFor="overview-page-size">Tampil</label>
+            <div className="inline-flex items-center gap-[6px]">
+              <label className="text-[0.8rem] text-muted" htmlFor="overview-page-size">Tampil</label>
               <select
                 id="overview-page-size"
-                className="input select compact-select page-size-select"
+                className="input select !min-h-[36px] !py-[6px] !w-auto min-w-[72px] text-[0.8rem]"
                 value={pageSize}
                 onChange={event => setPageSize(Number(event.target.value))}
               >
                 <option value={10}>10</option>
                 <option value={25}>25</option>
                 <option value={50}>50</option>
-                <option value={0}>Semua</option>
+                <option value={0}>All</option>
               </select>
             </div>
 
@@ -463,7 +458,6 @@ function DashboardOverview({ context }: { context: SessionContext }) {
               disabled={state === "loading"}
             >
               <IconRefresh size={15} />
-              <span>{state === "loading" ? "" : ""}</span>
             </button>
           </div>
         </div>
@@ -509,14 +503,13 @@ function DashboardOverview({ context }: { context: SessionContext }) {
             </button>
           </div>
         ) : (
-          <div className="table-scroll">
+          <div className="overflow-x-auto">
             <table className="data-table">
               <caption className="visually-hidden">Daftar Generate Test Case dan Automation Testing milik akun aktif</caption>
               <thead>
                 <tr>
                   <th scope="col">Target / Dokumen</th>
                   <th scope="col">Alur</th>
-                  <th scope="col">Ringkasan</th>
                   <th scope="col">Diperbarui</th>
                   <th scope="col">Status</th>
                   <th scope="col"><span className="visually-hidden">Tindakan</span></th>
@@ -526,34 +519,29 @@ function DashboardOverview({ context }: { context: SessionContext }) {
                 {visible.map(row => (
                   <tr key={row.key}>
                     <td data-label="Target / Dokumen">
-                      <div className="row-entity">
+                      <div className="flex items-center gap-[12px] min-w-0">
                         <span
-                          className={`row-entity-icon ${row.flow === "generate" ? "is-generate" : "is-automation"}`}
+                          className={`w-[34px] h-[34px] rounded-[9px] grid place-items-center flex-none ${row.flow === "generate" ? "bg-brand-soft text-brand" : "bg-done-soft text-done-text"}`}
                           aria-hidden="true"
                         >
                           {row.flow === "generate" ? <IconDocument size={16} /> : <IconBolt size={16} />}
                         </span>
-                        <div className="row-entity-copy">
-                          <span className="row-title mono">{row.title}</span>
-                          <span className="row-subtitle">{row.subtitle}</span>
+                        <div className="flex flex-col gap-[2px] min-w-0">
+                          <span className="font-semibold text-ink break-words mono">{row.title}</span>
+                          <span className="text-[0.77rem] text-muted">{row.subtitle}</span>
                         </div>
                       </div>
                     </td>
-                    <td data-label="Alur" className="cell-flow">
+                    <td data-label="Alur" className="text-ink-secondary whitespace-nowrap font-medium">
                       <span>{row.flowLabel}</span>
                     </td>
-                    <td data-label="Ringkasan">
-                      <div className="tag-list">
-                        {row.tags.map(tag => <span className="tag" key={tag}>{tag}</span>)}
-                      </div>
-                    </td>
-                    <td data-label="Diperbarui" className="cell-date">
+                    <td data-label="Diperbarui" className="text-muted text-[0.8rem] whitespace-nowrap tabular-nums">
                       {formatDateTime(row.updatedAt)}
                     </td>
                     <td data-label="Status">
                       <StatusChip tone={row.tone}>{row.statusLabel}</StatusChip>
                     </td>
-                    <td data-label="Tindakan" className="cell-action">
+                    <td data-label="Tindakan" className="cell-action text-right whitespace-nowrap">
                       <Link className="button button-quiet button-sm" href={row.href}>
                         {row.actionLabel}
                       </Link>
@@ -565,8 +553,8 @@ function DashboardOverview({ context }: { context: SessionContext }) {
           </div>
         )}
 
-        <div className="table-footer">
-          <p className="table-footer-count" role="status" aria-atomic="true">
+        <div className="flex items-center justify-between gap-[12px] flex-wrap px-[20px] py-[13px] border-t border-border bg-surface-subtle">
+          <p className="m-0 text-muted text-[0.78rem] tabular-nums" role="status" aria-atomic="true">
             {state === "ready"
               ? `Menampilkan ${visible.length} dari ${filtered.length} aktivitas${filtered.length !== rows.length ? ` (total ${rows.length})` : ""}.`
               : "Menyiapkan daftar…"}

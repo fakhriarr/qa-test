@@ -92,9 +92,9 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="auth-shell">
-      <section className="panel auth-panel" aria-labelledby="login-title">
-        <div className="auth-brand">
+    <main className="min-h-screen px-[16px] py-[24px] flex flex-col justify-center bg-canvas">
+      <section className="panel w-full max-w-[460px] mx-auto p-[clamp(24px,4vw,36px)] shadow-md" aria-labelledby="login-title">
+        <div className="inline-flex items-center gap-[10px] mb-[18px] text-[1.05rem] text-ink">
           <BrandMark size={30} />
           <strong>Dashboard QA</strong>
         </div>
@@ -107,7 +107,7 @@ export default function LoginPage() {
                     : view === "error" ? "Sesi belum dapat diperiksa"
                       : "Memeriksa sesi…"}
         </h1>
-        <p className="auth-description">
+        <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">
           {view === "login" ? "Gunakan akun yang diundang operator. Pendaftaran publik tidak tersedia."
             : view === "invited" ? "Buat password baru untuk akun undangan. Password hanya dikirim ke endpoint Auth aplikasi."
               : view === "ready" ? "Akunmu sudah terverifikasi. Lanjutkan ke dashboard."
@@ -118,34 +118,34 @@ export default function LoginPage() {
         {message && <p className="banner banner-error" role="alert">{message}</p>}
 
         {view === "login" && (
-          <form onSubmit={handleLogin} noValidate>
-            <label className="field-label" htmlFor="login-email">Email</label>
+          <form className="flex flex-col" onSubmit={handleLogin} noValidate>
+            <label className="field-label mt-0 mb-[6px]" htmlFor="login-email">Email</label>
             <input id="login-email" className="input" type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} required maxLength={254} />
-            <label className="field-label" htmlFor="login-password">Password</label>
+            <label className="field-label mt-[14px] mb-[6px]" htmlFor="login-password">Password</label>
             <input id="login-password" className="input" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required />
-            <p className="field-help">Belum punya password? Minta tautan undangan ke operator. Pendaftaran mandiri tidak tersedia.</p>
-            <button className="button button-primary auth-submit" type="submit" disabled={busy}>{busy ? "Memeriksa akun…" : "Masuk"}</button>
+            <p className="mt-[10px] mb-0 text-muted text-[0.76rem] leading-[1.5]">Belum punya password? Minta tautan undangan ke operator. Pendaftaran mandiri tidak tersedia.</p>
+            <button className="button button-primary mt-[18px] w-full" type="submit" disabled={busy}>{busy ? "Memeriksa akun…" : "Masuk"}</button>
           </form>
         )}
 
         {view === "invited" && (
-          <form onSubmit={handlePassword} noValidate>
-            {email && <p className="account-hint">Akun: {email}</p>}
-            <label className="field-label" htmlFor="new-password">Password baru</label>
+          <form className="flex flex-col" onSubmit={handlePassword} noValidate>
+            {email && <p className="mt-0 mb-[12px] text-muted text-[0.82rem]">Akun: {email}</p>}
+            <label className="field-label mt-0 mb-[6px]" htmlFor="new-password">Password baru</label>
             <input id="new-password" className="input" type="password" autoComplete="new-password" value={newPassword} onChange={event => setNewPassword(event.target.value)} required minLength={12} />
-            <label className="field-label" htmlFor="confirm-password">Ulangi password baru</label>
+            <label className="field-label mt-[14px] mb-[6px]" htmlFor="confirm-password">Ulangi password baru</label>
             <input id="confirm-password" className="input" type="password" autoComplete="new-password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} required minLength={12} />
-            <p className="field-help">Minimal 12 karakter; kebijakan Supabase dapat mensyaratkan lebih.</p>
-            <button className="button button-primary auth-submit" type="submit" disabled={busy}>{busy ? "Menyimpan…" : "Simpan password"}</button>
+            <p className="mt-[10px] mb-0 text-muted text-[0.76rem] leading-[1.5]">Minimal 12 karakter; kebijakan Supabase dapat mensyaratkan lebih.</p>
+            <button className="button button-primary mt-[18px] w-full" type="submit" disabled={busy}>{busy ? "Menyimpan…" : "Simpan password"}</button>
           </form>
         )}
 
-        <div className="actions auth-actions">
+        <div className="actions mt-[18px]">
           {view === "ready" && <a className="button button-primary" href="/">Buka dashboard</a>}
           {view === "error" && <button className="button button-quiet" type="button" onClick={() => window.location.reload()}>Coba periksa lagi</button>}
           {(view === "forbidden" || view === "setup") && <a className="button button-quiet" href="/">Periksa sesi</a>}
         </div>
-        <p className="fineprint">Akses internal untuk alur Generate Test Case dan Automation Testing.</p>
+        <p className="mt-[10px] mb-0 text-muted text-[0.76rem] leading-[1.5]">Akses internal untuk alur Generate Test Case dan Automation Testing.</p>
       </section>
     </main>
   );

@@ -216,10 +216,10 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
   if (state === "missing") {
     return (
       <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel state-card" aria-labelledby="missing-run-title">
+        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="missing-run-title">
           <p className="eyebrow">AUTOMATION TESTING</p>
           <h1 id="missing-run-title">Sesi tidak ditemukan</h1>
-          <p className="auth-description">Sesi ini tidak tersedia untuk akunmu, atau tautannya salah.</p>
+          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">Sesi ini tidak tersedia untuk akunmu, atau tautannya salah.</p>
           <div className="actions"><Link className="button button-primary" href="/testing">Kembali ke Automation Testing</Link></div>
         </section>
       </DashboardShell>
@@ -229,10 +229,10 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
   if (state === "error" || !run) {
     return (
       <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel state-card" aria-labelledby="error-run-title">
+        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="error-run-title">
           <p className="eyebrow">AUTOMATION TESTING</p>
           <h1 id="error-run-title">Sesi belum dapat dimuat</h1>
-          <p className="auth-description">{error}</p>
+          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">{error}</p>
           <div className="actions">
             <button type="button" className="button button-primary" onClick={() => void load()}>Coba lagi</button>
             <Link className="button button-quiet" href="/testing">Kembali ke Automation Testing</Link>
@@ -258,7 +258,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
       <section className="page-header" aria-labelledby="run-title">
         <div className="page-header-copy">
           <p className="eyebrow">SESI AUTOMATION · #{shortId(run.runId)}</p>
-          <h1 id="run-title" className="detail-url">{run.fileName}</h1>
+          <h1 id="run-title" className="font-mono text-[clamp(1.15rem,2vw,1.48rem)] break-words">{run.fileName}</h1>
           <p className="page-subtitle">
             {run.sourceKind === "uploaded_xlsx"
               ? "Sumber: unggahan workbook privat (.xlsx)"
@@ -270,7 +270,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
             {" · "}Mulai {formatDateTime(run.startedAt ?? run.createdAt)}
             {run.finishedAt && <> · Selesai {formatDateTime(run.finishedAt)}</>}
           </p>
-          {run.note && <p className="artifact-note">Catatan: {run.note}</p>}
+          {run.note && <p className="mt-[6px] mb-0 text-ink-secondary text-[0.8rem]">Catatan: {run.note}</p>}
         </div>
         <div className="page-header-actions">
           <Link className="button button-quiet" href="/testing">Kembali ke Automation Testing</Link>
@@ -283,27 +283,27 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
         </div>
       )}
 
-      <section className="panel detail-status-strip" aria-label="Status sesi testing">
-        <div className="status-pair">
-          <span>Status sesi</span>
+      <section className="panel flex items-center justify-between gap-[18px] flex-wrap px-[20px] py-[16px] mb-[18px]" aria-label="Status sesi testing">
+        <div className="flex items-center gap-[10px]">
+          <span className="text-[0.78rem] font-semibold text-muted">Status sesi</span>
           <StatusChip tone={runStatusTone[run.status]}>{runStatusLabel[run.status]}</StatusChip>
         </div>
-        <div className="status-pair">
-          <span>Environment</span>
+        <div className="flex items-center gap-[10px]">
+          <span className="text-[0.78rem] font-semibold text-muted">Environment</span>
           <span className={`artifact-badge ${isFixtureRun ? "artifact-badge-draft" : "artifact-badge-version"}`}>
             {envLabel}
           </span>
         </div>
-        <div className="status-pair">
-          <span>Ekspor hasil</span>
-          <span className="capability-pill capability-ready">
+        <div className="flex items-center gap-[10px]">
+          <span className="text-[0.78rem] font-semibold text-muted">Ekspor hasil</span>
+          <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border border-done-border bg-done-soft text-done-text">
             {isXlsxRun ? "Workbook XLSX versi baru (Draft)" : "CSV hasil terpisah"}
           </span>
         </div>
       </section>
 
       {isFixtureRun ? (
-        <div className="banner banner-warn fixture-banner" role="note">
+        <div className="banner banner-warn" role="note">
           <strong>Hasil fixture sintetis — bukan hasil pengujian situs target asli.</strong>
           <p>
             Dokumen sumber tetap tersimpan utuh dan tidak pernah ditimpa. {isXlsxRun
@@ -312,7 +312,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
           </p>
         </div>
       ) : (
-        <div className="banner banner-info fixture-banner" role="note">
+        <div className="banner banner-info" role="note">
           <strong>Hasil skenario tetap baca-saja pada environment terdaftar ({envLabel}).</strong>
           <p>
             Gangguan koneksi, interaksi klik yang belum didukung, atau target yang belum siap dicatat sebagai <strong>Terblokir</strong> (terpisah dari kegagalan assertion aplikasi). Dokumen sumber tetap utuh dan terpisah dari file hasil.
@@ -321,10 +321,10 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
       )}
 
       {isXlsxRun && (
-        <section id="xlsx-export" className="panel xlsx-export-panel" aria-labelledby="xlsx-export-title">
+        <section id="xlsx-export" className="panel mb-[18px] border-brand-border" aria-labelledby="xlsx-export-title">
           <div className="panel-head">
             <div>
-              <div className="run-row-title">
+              <div className="flex items-center gap-[7px] flex-wrap">
                 <IconSpreadsheet size={18} />
                 <h2 id="xlsx-export-title">Ekspor Workbook Hasil XLSX (Versi Baru)</h2>
               </div>
@@ -335,10 +335,10 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                   : `Versi sumber v${run.versionNumber} tidak diubah dan TC ID kosong tetap kosong.`}
               </p>
             </div>
-            <div className="artifact-actions">
+            <div className="flex items-center gap-[8px] flex-wrap">
               <button
                 type="button"
-                className="button button-primary button-sm"
+                className="button button-primary button-sm max-[460px]:w-full"
                 disabled={!canTriggerXlsxExport}
                 onClick={() => void handleExportXlsx()}
               >
@@ -347,7 +347,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
               </button>
               <button
                 type="button"
-                className="button button-quiet button-sm"
+                className="button button-quiet button-sm max-[460px]:w-full"
                 disabled={downloading !== null || run.status !== "completed"}
                 onClick={() => void handleDownloadXlsx("xlsx_run")}
               >
@@ -358,20 +358,20 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
           </div>
 
           {run.status === "completed" && executedPassedOrFailedCount === 0 && (
-            <p className="banner banner-warn artifact-banner" role="note">
+            <p className="banner banner-warn m-0" role="note">
               Sesi ini belum memiliki case <strong>Lulus</strong> atau <strong>Gagal</strong> dengan hasil aktual. Case Terblokir/Dilewati tidak ditulis ke workbook.
             </p>
           )}
 
           {exportXlsxError && (
-            <p className="banner banner-error artifact-banner" role="alert">{exportXlsxError}</p>
+            <p className="banner banner-error m-0" role="alert">{exportXlsxError}</p>
           )}
 
           {exportedXlsx && (
-            <div className="grant-box xlsx-version-box" role="status">
-              <div className="grant-head">
+            <div className="mt-[12px] px-[16px] py-[14px] border border-brand-border rounded-[12px] bg-brand-soft" role="status">
+              <div className="flex items-start justify-between gap-[12px] flex-wrap">
                 <div>
-                  <div className="run-row-title">
+                  <div className="flex items-center gap-[7px] flex-wrap">
                     <strong>Versi hasil XLSX siap diunduh</strong>
                     <span className="artifact-badge artifact-badge-version mono">v{exportedXlsx.version.versionNumber}</span>
                     <span className={`artifact-badge artifact-badge-${exportedXlsx.version.documentStatus}`}>
@@ -381,15 +381,15 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                       <span className="artifact-badge artifact-badge-archived">Versi sudah ada (replay)</span>
                     )}
                   </div>
-                  <p className="grant-meta">
+                  <p className="mt-[4px] mb-0 text-muted text-[0.77rem]">
                     {exportedXlsx.version.fileName} · {formatBytes(exportedXlsx.version.sizeBytes)} · SHA-256{" "}
                     <span className="mono">{exportedXlsx.version.sha256.slice(0, 12)}…</span>
                   </p>
                 </div>
-                <div className="artifact-actions">
+                <div className="flex items-center gap-[8px] flex-wrap">
                   <button
                     type="button"
-                    className="button button-primary button-sm"
+                    className="button button-primary button-sm max-[460px]:w-full"
                     disabled={downloading !== null}
                     onClick={() => void handleDownloadXlsx("xlsx_run")}
                   >
@@ -406,14 +406,14 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                     <>
                       <button
                         type="button"
-                        className="button button-quiet button-sm"
+                        className="button button-quiet button-sm max-[460px]:w-full"
                         disabled={downloading !== null}
                         onClick={() => void handleDownloadXlsx("xlsx_version")}
                       >
                         <IconDownload size={14} />
                         <span>{downloading === "xlsx_version" ? "Mengunduh…" : `Unduh versi v${exportedXlsx.version.versionNumber}`}</span>
                       </button>
-                      <Link className="button button-quiet button-sm" href={`/job/${exportedXlsx.version.jobId}`}>
+                      <Link className="button button-quiet button-sm max-[460px]:w-full" href={`/job/${exportedXlsx.version.jobId}`}>
                         Lihat di riwayat job
                       </Link>
                     </>
@@ -433,11 +433,11 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
               {run.counts.total} total · {run.counts.passed} lulus · {run.counts.failed} gagal · {run.counts.blocked} terblokir · {run.counts.skipped} dilewati
             </p>
           </div>
-          <div className="artifact-actions">
+          <div className="flex items-center gap-[8px] flex-wrap">
             {!isXlsxRun && (
               <button
                 type="button"
-                className="button button-primary button-sm"
+                className="button button-primary button-sm max-[460px]:w-full"
                 disabled={downloading !== null || run.status !== "completed"}
                 onClick={() => void handleDownload("export")}
               >
@@ -447,23 +447,23 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
             )}
             <button
               type="button"
-              className="button button-quiet button-sm"
+              className="button button-quiet button-sm max-[460px]:w-full"
               disabled={downloading !== null}
               onClick={() => void handleDownload("source")}
             >
               {downloading === "source" ? "Mengunduh…" : isXlsxRun ? "Unduh sumber asli (.xlsx)" : "Unduh sumber asli (.csv)"}
             </button>
-            <button type="button" className="button button-quiet button-sm" onClick={() => void load()}>
+            <button type="button" className="button button-quiet button-sm max-[460px]:w-full" onClick={() => void load()}>
               <IconRefresh size={14} />
               <span>Muat ulang</span>
             </button>
-            {run.jobId && <Link className="button button-quiet button-sm" href={`/job/${run.jobId}`}>Lihat job asal</Link>}
+            {run.jobId && <Link className="button button-quiet button-sm max-[460px]:w-full" href={`/job/${run.jobId}`}>Lihat job asal</Link>}
           </div>
         </div>
 
         {downloadError && <p className="banner banner-error" role="alert">{downloadError}</p>}
 
-        <div className="run-counts run-detail-filters" role="group" aria-label="Filter status case">
+        <div className="flex items-center gap-[6px] flex-wrap mb-[14px]" role="group" aria-label="Filter status case">
           {([
             ["all", `Semua (${run.counts.total})`],
             ["passed", `Lulus (${run.counts.passed})`],
@@ -474,7 +474,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
             <button
               key={key}
               type="button"
-              className={`count-filter ${caseFilter === key ? "is-active" : ""}`}
+              className={`px-[12px] py-[6px] rounded-full border text-[0.76rem] font-semibold transition-[background-color,border-color,color] duration-150 max-md:min-h-[44px] ${caseFilter === key ? "border-brand bg-brand text-white" : "border-border-strong bg-surface text-ink-secondary hover:bg-surface-subtle"}`}
               aria-pressed={caseFilter === key}
               onClick={() => setCaseFilter(key)}
             >
@@ -486,26 +486,30 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
         {visibleCases.length === 0 ? (
           <p className="empty-inline">Tidak ada case dengan status ini.</p>
         ) : (
-          <ol className="run-cases-list">
+          <ol className="list-none m-0 p-0 flex flex-col gap-[10px]">
             {visibleCases.map(item => (
-              <li className="run-case-card" key={item.runCaseId} data-status={item.status}>
-                <div className="run-case-head">
-                  <div className="run-row-title">
+              <li
+                className="px-[16px] py-[14px] border border-border rounded-[12px] bg-surface-subtle data-[status=failed]:border-danger-border data-[status=failed]:bg-[#fff9f9] data-[status=blocked]:border-warn-border data-[status=blocked]:bg-[#fffdf5]"
+                key={item.runCaseId}
+                data-status={item.status}
+              >
+                <div className="flex items-start justify-between gap-[10px] flex-wrap">
+                  <div className="flex items-center gap-[7px] flex-wrap">
                     <strong className="mono">{item.caseKey}</strong>
                     <span>{item.caseTitle}</span>
                     <StatusChip tone={caseStatusTone[item.status]}>{caseStatusLabel[item.status]}</StatusChip>
                   </div>
-                  <div className="run-case-right">
-                    <span className="run-case-time mono">{formatDuration(item.durationMs)}</span>
+                  <div className="flex items-center gap-[8px]">
+                    <span className="mono text-muted text-[0.76rem]">{formatDuration(item.durationMs)}</span>
                     {item.bugDraftId && (
-                      <Link className="button button-quiet bug-draft-link" href={`/testing/bug-drafts/${item.bugDraftId}`}>
+                      <Link className="button button-quiet min-h-[32px] px-[10px] py-[5px] text-[0.74rem]" href={`/testing/bug-drafts/${item.bugDraftId}`}>
                         Draf Bug Report
                       </Link>
                     )}
                   </div>
                 </div>
 
-                <p className="run-case-scenario">
+                <p className="mt-[6px] mb-0 text-muted text-[0.77rem]">
                   Skenario:{" "}
                   {item.scenarioId
                     ? <><strong className="mono">{item.scenarioId}</strong> ({item.scenarioTitle})</>
@@ -513,31 +517,31 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                   {item.finishedAt && <> · Selesai {formatDateTime(item.finishedAt)}</>}
                 </p>
 
-                <dl className="run-case-dl">
+                <dl className="mt-[10px] mb-0 grid gap-[6px] text-[0.81rem]">
                   {summarizeActionPlan(item.actionPlan, item.stagingPlan) && (
-                    <div>
-                      <dt>Rencana aksi</dt>
-                      <dd className="mono">{summarizeActionPlan(item.actionPlan, item.stagingPlan)}</dd>
+                    <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
+                      <dt className="text-muted text-[0.73rem] font-semibold">Rencana aksi</dt>
+                      <dd className="mono m-0 text-ink">{summarizeActionPlan(item.actionPlan, item.stagingPlan)}</dd>
                     </div>
                   )}
-                  <div>
-                    <dt>Expected</dt>
-                    <dd className="preserve-lines">{item.expected || item.referenceExpected || "—"}</dd>
+                  <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
+                    <dt className="text-muted text-[0.73rem] font-semibold">Expected</dt>
+                    <dd className="preserve-lines m-0 text-ink">{item.expected || item.referenceExpected || "—"}</dd>
                   </div>
-                  <div>
-                    <dt>Actual</dt>
-                    <dd className="preserve-lines">{item.actual || "—"}</dd>
+                  <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
+                    <dt className="text-muted text-[0.73rem] font-semibold">Actual</dt>
+                    <dd className="preserve-lines m-0 text-ink">{item.actual || "—"}</dd>
                   </div>
                   {item.evidenceSummary && (
-                    <div>
-                      <dt>Bukti</dt>
-                      <dd className="preserve-lines">{item.evidenceSummary}</dd>
+                    <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
+                      <dt className="text-muted text-[0.73rem] font-semibold">Bukti</dt>
+                      <dd className="preserve-lines m-0 text-ink">{item.evidenceSummary}</dd>
                     </div>
                   )}
                   {(item.blockReason || item.translationReason) && (
-                    <div>
-                      <dt>{item.blockReason ? "Alasan terblokir" : "Catatan translasi"}</dt>
-                      <dd className={`preserve-lines ${item.blockReason ? "run-case-block-reason" : ""}`}>
+                    <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
+                      <dt className="text-muted text-[0.73rem] font-semibold">{item.blockReason ? "Alasan terblokir" : "Catatan translasi"}</dt>
+                      <dd className={`preserve-lines m-0 ${item.blockReason ? "text-warn-text font-semibold" : "text-ink"}`}>
                         {item.blockReason || item.translationReason}
                       </dd>
                     </div>
@@ -550,23 +554,23 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
       </section>
 
       {bugDrafts.length > 0 && (
-        <section className="panel test-runs-panel" aria-labelledby="session-bug-drafts-title">
+        <section className="panel mt-[18px]" aria-labelledby="session-bug-drafts-title">
           <div className="panel-head">
             <div>
               <h2 id="session-bug-drafts-title">Draf Bug Report terkait sesi ini ({bugDrafts.length})</h2>
               <p className="panel-lede">Hanya kegagalan assertion dengan bukti yang membuat atau menautkan draf Bug Report.</p>
             </div>
           </div>
-          <ul className="bug-drafts-list">
+          <ul className="list-none m-0 p-0 flex flex-col gap-[10px]">
             {bugDrafts.map(draft => (
-              <li key={draft.bugDraftId} className="bug-draft-item">
-                <div className="run-row-title">
+              <li key={draft.bugDraftId} className="px-[14px] py-[13px] border border-border rounded-[12px] bg-surface-subtle flex flex-col gap-[6px] items-start">
+                <div className="flex items-center gap-[7px] flex-wrap">
                   <strong className="mono">{draft.caseKey}</strong>
                   <span className="artifact-badge artifact-badge-draft">Draft</span>
                   <span className="artifact-badge artifact-badge-archived">{draft.occurrenceCount}× sesi</span>
                 </div>
-                <p className="bug-draft-title">{draft.title}</p>
-                <p className="run-row-meta">{draft.evidenceSummary}</p>
+                <p className="m-0 text-[0.85rem] font-[650] text-ink">{draft.title}</p>
+                <p className="mt-[5px] mb-0 text-muted text-[0.77rem]">{draft.evidenceSummary}</p>
                 <Link className="link-button" href={`/testing/bug-drafts/${draft.bugDraftId}`}>
                   Buka draf Bug Report
                 </Link>
