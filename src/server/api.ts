@@ -19,6 +19,7 @@ import {
 import { discoverLinks } from "./discovery";
 import { uploadPrivateRequirement } from "./requirements";
 import { previewXlsx } from "./testing-xlsx";
+import { downloadReviewedWorkbook, reviewTestingWorkbook } from "./testing-review";
 import { generateWorkbookForJob, generateWorkbookSchema } from "./testing-generator";
 import { downloadTestingRunXlsx, downloadUploadedTestingWorkbook, exportTestingRunXlsx } from "./testing-xlsx-export";
 import { handleDrafts, REQUEST_SCOPE_MARKER, submittedRequest } from "./requests";
@@ -123,6 +124,12 @@ export async function handleRequest(request: Request): Promise<Response> {
       return send({ updated: true });
     }
     const store = new Store(session.client);
+    if (url.pathname === "/api/v1/testing/reviews" || url.pathname === "/api/v1/testing/reviews/export.xlsx") {
+      assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      const context = { client: session.client, config, ownerId: user.id };
+      if (url.pathname.endsWith("/export.xlsx")) return session.apply(await downloadReviewedWorkbook(request, context));
+      return send(await reviewTestingWorkbook(request, context));
+    }
     if (url.pathname === "/api/v1/testing/workbooks/preview") {
       assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
       const contentType = request.headers.get("content-type") ?? "";

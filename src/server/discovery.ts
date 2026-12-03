@@ -121,7 +121,7 @@ export function visibleLinkCandidates(html: string, page: URL): string[] {
   return [...urls];
 }
 
-export async function discoverLinks(target: string): Promise<string[]> {
+export async function readPublicHtml(target: string): Promise<{ html: string; url: URL }> {
   assert(!target.includes("#"), 422, "DISCOVERY_TARGET_DENIED", "Gunakan URL publik tanpa fragmen.");
   const url = new URL(target);
   assert(allowedHost(url), 422, "DISCOVERY_TARGET_DENIED", "Gunakan host HTTPS publik pada port standar.");
@@ -131,5 +131,10 @@ export async function discoverLinks(target: string): Promise<string[]> {
   const signal = AbortSignal.timeout(TIMEOUT_MS);
   const address = await resolvePublicIPv4(url.hostname, signal);
   const html = await fetchHtml(url, address, signal);
+  return { html, url };
+}
+
+export async function discoverLinks(target: string): Promise<string[]> {
+  const { html, url } = await readPublicHtml(target);
   return visibleLinkCandidates(html, url);
 }

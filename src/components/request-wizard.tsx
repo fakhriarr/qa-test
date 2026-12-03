@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import TestCaseNav from "@/components/test-case-nav";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JobResponse } from "@/contracts";
@@ -696,6 +697,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
   return (
     <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout} containContentScroll>
+      <TestCaseNav active="generate" />
       <section className="page-header shrink-0" aria-labelledby="wizard-page-title">
         <div className="page-header-copy">
           <h1 id="wizard-page-title">{draftId ? "Lanjutkan Generate Test Case" : "Generate Test Case"}</h1>

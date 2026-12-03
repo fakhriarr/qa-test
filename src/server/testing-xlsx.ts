@@ -1,8 +1,9 @@
 import "./only";
+import type { ReviewProposal } from "../contracts/testing-review";
 import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import ExcelJS from "exceljs";
-import { applyExecutedWorkbookResults, previewWorkbookModel, type ExecutedWorkbookResult, type WorkbookModel } from "./testing-workbook-model";
+import { WORKBOOK_COLUMNS, applyExecutedWorkbookResults, previewWorkbookModel, type ExecutedWorkbookResult, type WorkbookModel } from "./testing-workbook-model";
 
 export const TESTING_XLSX_MAX_BYTES = 3 * 1024 * 1024;
 const MAX_ARCHIVE = TESTING_XLSX_MAX_BYTES;
@@ -104,6 +105,27 @@ export async function renderXlsxResults(bytes: Buffer, expectedFileHash: string,
   const output = Buffer.from(await workbook.xlsx.writeBuffer());
   if (stableDate) stableZipTimestamps(output, stableDate);
   return { bytes: output, sha256: sha(output), sourceSha256: expectedFileHash };
+}
+
+export async function appendWorkbookReview(bytes: Buffer, proposals: ReviewProposal[]) {
+  const { workbook, model } = await readWorkbook(bytes);
+  if (!proposals.length || previewWorkbookModel(model).cases.length + proposals.length > 1000 ||
+      workbook.worksheets.length >= 10) reject("Workbook has no capacity for the review sheet");
+  const names = new Set(workbook.worksheets.map(sheet => sheet.name.toLowerCase()));
+  let sheetName = "Review Draft";
+  for (let index = 2; names.has(sheetName.toLowerCase()); index++) sheetName = `Review Draft ${index}`;
+  const sheet = workbook.addWorksheet(sheetName);
+  sheet.getRow(12).values = [...WORKBOOK_COLUMNS];
+  for (const proposal of proposals) {
+    const row = sheet.addRow([
+      "", "Review", proposal.kind, proposal.title, proposal.title, "Halaman publik yang direview.",
+      "Functional", proposal.steps, proposal.expected,
+    ]);
+    row.getCell(12).value = `${proposal.evidence} ${proposal.reason}`;
+  }
+  const result = Buffer.from(await workbook.xlsx.writeBuffer());
+  checkXlsxArchive(result);
+  return result;
 }
 
 const csvCell = (value: string) => `"${value.replace(/"/g, '""')}"`;

@@ -45,8 +45,8 @@ export function authStateFor(error: unknown): "login" | "forbidden" | "setup" | 
   return null;
 }
 
-export async function downloadDeliverable(path: string, fileName: string, signal: AbortSignal): Promise<void> {
-  const response = await fetch(path, { credentials: "same-origin", cache: "no-store", redirect: "error", signal });
+export async function downloadDeliverable(path: string, fileName: string, signal: AbortSignal, init?: Pick<RequestInit, "method" | "body" | "headers">): Promise<void> {
+  const response = await fetch(path, { ...init, credentials: "same-origin", cache: "no-store", redirect: "error", signal });
   if (!response.ok) {
     const body = await response.json().catch(() => null) as ApiError | null;
     const fault = body?.error;
