@@ -11,11 +11,12 @@ import {
   IconMenu,
   IconOverview,
   IconPlus,
+  IconSearch,
   IconServer,
   IconSparkles,
 } from "@/components/icons";
 
-export type ActiveNav = "overview" | "generate" | "automation";
+export type ActiveNav = "overview" | "generate" | "review" | "automation";
 
 type DashboardShellProps = {
   active: ActiveNav;
@@ -54,6 +55,7 @@ export default function DashboardShell({
   const workspaceLabel = userEmail ? userEmail.split("@")[0] : "QA Workspace";
   const showAutoBadge = typeof automationBadgeCount === "number" && automationBadgeCount > 0;
   const showGenBadge = typeof generateBadgeCount === "number" && generateBadgeCount > 0;
+  const showAutomationAction = active === "generate" || active === "review";
 
   const sidebarLinkBase =
     "flex items-center gap-[10px] px-[12px] py-[10px] rounded-md text-ink-secondary text-[0.86rem] font-medium no-underline transition-[background-color,color] duration-150 hover:bg-surface-hover hover:text-ink aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand aria-[current=page]:font-[650] max-md:min-h-[44px]";
@@ -152,6 +154,15 @@ export default function DashboardShell({
               </Link>
               <Link
                 className={sidebarLinkBase}
+                href="/permintaan/review"
+                aria-current={active === "review" ? "page" : undefined}
+                onClick={() => setMobileNavOpen(false)}
+              >
+                <IconSearch size={17} />
+                <span className="flex-1 min-w-0">Test Case Review</span>
+              </Link>
+              <Link
+                className={sidebarLinkBase}
                 href="/testing"
                 aria-current={active === "automation" ? "page" : undefined}
                 onClick={() => setMobileNavOpen(false)}
@@ -165,20 +176,20 @@ export default function DashboardShell({
 
           <div className="p-[16px] rounded-lg bg-gradient-to-br from-[#f3f8ff] to-[#e7f0ff] border border-[#dbeafe] flex flex-col gap-[8px]">
             <div className="flex items-center justify-between gap-[8px]">
-              <strong className="text-[0.88rem] text-ink">{active === "generate" ? "Alur Automation" : "Generate Test Case"}</strong>
+              <strong className="text-[0.88rem] text-ink">{showAutomationAction ? "Alur Automation" : "Generate Test Case"}</strong>
               <span className="text-brand inline-flex" aria-hidden="true"><IconSparkles size={18} /></span>
             </div>
             <p className="m-0 text-[0.76rem] leading-[1.45] text-ink-secondary">
-              {active === "generate"
+              {showAutomationAction
                 ? "Jalankan test case dari dashboard atau unggahan dan pantau hasil per case."
                 : "Pindai URL publik, atur fokus & larangan, lalu siapkan dokumen test case."}
             </p>
             <Link
               className="button button-primary w-full mt-[4px]"
-              href={active === "generate" ? "/testing" : "/permintaan/baru"}
+              href={showAutomationAction ? "/testing" : "/permintaan/baru"}
               onClick={() => setMobileNavOpen(false)}
             >
-              {active === "generate" ? (
+              {showAutomationAction ? (
                 <>
                   <IconBolt size={15} />
                   <span>Buka Automation</span>

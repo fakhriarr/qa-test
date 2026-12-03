@@ -166,7 +166,7 @@ export default function TestCaseReview({ context }: { context: SessionContext })
   }
 
   return (
-    <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout}>
+    <DashboardShell active="review" userEmail={user.email} onLogout={onLogout}>
       <TestCaseNav active="review" />
       <section className="page-header" aria-labelledby="review-title">
         <div className="page-header-copy">
