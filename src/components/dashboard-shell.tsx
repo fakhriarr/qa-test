@@ -75,23 +75,6 @@ export default function DashboardShell({
             <BrandMark size={28} />
             <span className="app-brand-name">Dashboard QA</span>
           </Link>
-
-          <nav className="app-topnav" aria-label="Navigasi utama">
-            <Link className="topnav-link" href="/" aria-current={active === "overview" ? "page" : undefined}>
-              <IconOverview size={16} />
-              <span>Ringkasan</span>
-            </Link>
-            <Link className="topnav-link" href="/permintaan/baru" aria-current={active === "generate" ? "page" : undefined}>
-              <IconSparkles size={16} />
-              <span>Generate Test Case</span>
-              {showGenBadge && <span className="nav-count-pill">{generateBadgeCount}</span>}
-            </Link>
-            <Link className="topnav-link" href="/testing" aria-current={active === "automation" ? "page" : undefined}>
-              <IconBolt size={16} />
-              <span>Automation Testing</span>
-              {showAutoBadge && <span className="nav-count-pill">{automationBadgeCount}</span>}
-            </Link>
-          </nav>
         </div>
 
         <div className="app-topbar-right">

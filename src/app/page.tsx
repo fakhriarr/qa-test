@@ -373,58 +373,6 @@ function DashboardOverview({ context }: { context: SessionContext }) {
         />
       </section>
 
-      <section className="flow-cards-grid" aria-label="Dua alur utama dashboard">
-        <article className="flow-card">
-          <div className="flow-card-head">
-            <span className="flow-icon flow-icon-blue" aria-hidden="true">
-              <IconSpreadsheet size={18} />
-            </span>
-            <div>
-              <span className="flow-kicker">Alur Utama 1</span>
-              <h2>Generate Test Case</h2>
-            </div>
-          </div>
-          <p className="flow-desc">
-            Masukkan URL target, pindai halaman publik atau tambah URL manual, tentukan fokus &amp; larangan pengujian, serta siapkan dokumen requirement opsional (PDF/DOCX tanpa AI eksternal).
-          </p>
-          <div className="flow-meta-row">
-            <span className="capability-pill capability-ready">Tersedia: Scan URL, fokus/larangan, generator XLSX rule-based (PDF/DOCX lokal), CSV</span>
-            <span className="capability-pill capability-pending">Batas: Berbasis aturan (bukan AI, perlu tinjauan manual), PDF scan tanpa teks ditolak</span>
-          </div>
-          <div className="flow-card-foot">
-            <Link className="button button-primary" href="/permintaan/baru">
-              <IconSparkles size={15} />
-              <span>Mulai Generate Test Case</span>
-            </Link>
-          </div>
-        </article>
-
-        <article className="flow-card">
-          <div className="flow-card-head">
-            <span className="flow-icon flow-icon-teal" aria-hidden="true">
-              <IconBolt size={18} />
-            </span>
-            <div>
-              <span className="flow-kicker">Alur Utama 2</span>
-              <h2>Automation Testing</h2>
-            </div>
-          </div>
-          <p className="flow-desc">
-            Pilih versi test case dari dashboard atau unggah dokumen test case, verifikasi environment uji, jalankan pengujian, lalu unduh dokumen hasil yang diperbarui tanpa menimpa dokumen sumber.
-          </p>
-          <div className="flow-meta-row">
-            <span className="capability-pill capability-ready">Tersedia: Preview, run baca-halaman &amp; ekspor XLSX (dashboard &amp; unggahan privat), serta CSV</span>
-            <span className="capability-pill capability-pending">Batas: Klik staging tetap Terblokir (ditunda); dokumen sumber tidak pernah ditimpa</span>
-          </div>
-          <div className="flow-card-foot">
-            <Link className="button button-quiet" href="/testing">
-              <IconBolt size={15} />
-              <span>Buka Automation Testing</span>
-            </Link>
-          </div>
-        </article>
-      </section>
-
       {state === "error" && rows.length > 0 && (
         <div className="banner banner-error" role="alert">
           <strong>Daftar mungkin sudah berubah.</strong>
@@ -515,7 +463,7 @@ function DashboardOverview({ context }: { context: SessionContext }) {
               disabled={state === "loading"}
             >
               <IconRefresh size={15} />
-              <span>{state === "loading" ? "Memuat…" : "Muat ulang"}</span>
+              <span>{state === "loading" ? "" : ""}</span>
             </button>
           </div>
         </div>
