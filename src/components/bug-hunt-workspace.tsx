@@ -1,21 +1,69 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorText, HttpError } from "@/components/api-client";
 import { bugHuntClient } from "@/components/bug-hunt-client";
-import type { Brief, BugHuntClient, Draft, Focus, HuntEnvironment, HuntRun, Scan, Snapshot, Target, RunCursor } from "@/components/bug-hunt-client";
+import type { Brief, BugHuntClient, Draft, Focus, HuntEnvironment, HuntRun, RunCursor, RunStatus, Scan, Snapshot, Target } from "@/components/bug-hunt-client";
 import BugHuntRun, { focusLabel } from "@/components/bug-hunt-run";
-import BugHuntTargets from "@/components/bug-hunt-targets";
+import BugHuntTargets, { kindLabel } from "@/components/bug-hunt-targets";
 import { dispatchAction, isReportReady, mergeScanTargets, validHuntUrl } from "@/components/bug-hunt-scope";
 import { bugHuntPublicUrl } from "@/contracts/bug-hunt";
 import DashboardShell from "@/components/dashboard-shell";
+import { IconCheck, IconPlus, IconRefresh } from "@/components/icons";
 import SessionGate, { type SessionContext } from "@/components/session-gate";
+import { StatusChip, type Tone } from "@/components/ui";
 
 type Operation = "scan" | "save" | "start" | "status" | "download" | "reload" | "list" | "dispatch";
 type DraftRevision = Pick<Draft, "draftId" | "revision">;
 type StartAttempt = DraftRevision & { key: string; snapshot: Snapshot };
+type WorkspaceView = "wizard" | "history";
+
 const emptyBrief: Brief = { environmentId: "", startUrl: "", prohibitions: [], instructions: "", focus: [] };
 const focuses: Focus[] = ["functional", "visual", "content"];
+
+const focusDescription: Record<Focus, string> = {
+  functional: "Alur interaksi, tombol, formulir, dan navigasi halaman.",
+  visual: "Tata letak, responsivitas, kontras, dan konsistensi tampilan.",
+  content: "Teks, label, informasi produk, dan kelengkapan pesan.",
+};
+
+const stepList = [
+  { title: "Brief & Target Awal", hint: "URL awal dan environment uji" },
+  { title: "Target Pemeriksaan", hint: "Pindai halaman atau tambah manual" },
+  { title: "Fokus & Batasan", hint: "Fokus uji, larangan, dan instruksi" },
+  { title: "Tinjau & Mulai", hint: "Periksa cakupan sebelum dikunci" },
+] as const;
+
+const stepSubtitle = [
+  "Tentukan URL awal HTTPS dan environment pemeriksaan. Perubahan URL atau environment akan mereset daftar target.",
+  "Pindai halaman awal secara baca-saja untuk menemukan kandidat, lalu centang atau tambahkan target manual.",
+  "Pilih area pemeriksaan dan tentukan batasan agar Bug Analyst hanya memeriksa ruang lingkup yang diizinkan.",
+  "Periksa ringkasan per bagian. Setelah hunting dimulai, cakupan dikunci dan dikirim ke Bug Analyst.",
+] as const;
+
+const historyStatusLabel: Record<RunStatus, string> = {
+  handoff_pending: "Menunggu pengiriman",
+  scope_locked: "Cakupan terkunci",
+  dispatched: "Terkirim",
+  inspecting: "Pemeriksaan berjalan",
+  running: "Pemeriksaan berjalan",
+  failed: "Gagal",
+  result_received: "Hasil diterima",
+  report_pending: "Menunggu laporan XLSX",
+  ready: "Laporan siap",
+};
+
+const historyStatusTone: Record<RunStatus, Tone> = {
+  handoff_pending: "neutral",
+  scope_locked: "neutral",
+  dispatched: "info",
+  inspecting: "active",
+  running: "active",
+  failed: "problem",
+  result_received: "info",
+  report_pending: "active",
+  ready: "done",
+};
 
 function friendlyError(error: unknown) {
   if (error instanceof HttpError) {
@@ -39,12 +87,16 @@ export function ConnectedBugHuntWorkspace({ environments, fixture }: {
     context={context} fixture={fixture} />}</SessionGate>;
 }
 
+function parseProhibitions(raw: string) {
+  return raw.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+}
+
 function scopeFrom(brief: Brief, prohibitions: string, targets: Target[]) {
   return {
     ...brief,
     startUrl: brief.startUrl.trim(),
     instructions: brief.instructions.trim(),
-    prohibitions: prohibitions.split(/\r?\n/u).map(line => line.trim()).filter(Boolean),
+    prohibitions: parseProhibitions(prohibitions),
     targets: targets.filter(target => target.selected),
   };
 }
@@ -55,6 +107,9 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   context?: SessionContext;
   fixture?: boolean;
 }) {
+  const [view, setView] = useState<WorkspaceView>("wizard");
+  const [step, setStep] = useState(0);
+  const [stepError, setStepError] = useState("");
   const [brief, setBrief] = useState(emptyBrief);
   const [prohibitions, setProhibitions] = useState("");
   const [targets, setTargets] = useState<Target[]>([]);
@@ -68,11 +123,18 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const [history, setHistory] = useState<HuntRun[]>([]);
   const [cursor, setCursor] = useState<RunCursor>(null);
   const [savedNotice, setSavedNotice] = useState("");
+
   const request = useRef<AbortController | null>(null);
   const draft = useRef<DraftRevision | null>(null);
   const attempt = useRef<StartAttempt | null>(null);
-  const selectedCount = targets.filter(target => target.selected).length;
+  const formPanelRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  const selectedTargets = targets.filter(target => target.selected);
+  const selectedCount = selectedTargets.length;
+  const prohibitionLines = parseProhibitions(prohibitions);
   const editorLocked = Boolean(operation || conflict || retryStart);
+  const hasHistory = Boolean(!fixture && client.listRuns);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -94,6 +156,13 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     return () => window.clearTimeout(timer);
   }, [started, run, operation, issue]);
 
+  function focusHeading() {
+    window.requestAnimationFrame(() => {
+      formPanelRef.current?.scrollTo({ top: 0 });
+      headingRef.current?.focus({ preventScroll: true });
+    });
+  }
+
   async function perform(task: Operation, action: (signal: AbortSignal) => Promise<void>) {
     if (request.current || context?.signal.aborted) return;
     const controller = new AbortController();
@@ -112,6 +181,49 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       request.current = null;
       if (!signal.aborted) setOperation(null);
     }
+  }
+
+  function stepIssue(index: number): string | null {
+    const scope = scopeFrom(brief, prohibitions, targets);
+    if (index === 0) {
+      if (!validHuntUrl(scope.startUrl)) return "Masukkan URL HTTPS yang valid tanpa kredensial.";
+      if (!fixture && !bugHuntPublicUrl.safeParse(scope.startUrl).success) {
+        return "Gunakan URL HTTPS publik lengkap (misalnya https://example.com/) tanpa query, fragmen, port, atau kredensial.";
+      }
+      if (!environments.some(environment => environment.environmentId === scope.environmentId)) {
+        return "Pilih environment yang tersedia untuk Bug Hunt.";
+      }
+      return null;
+    }
+    if (index === 1) {
+      if (scope.targets.length === 0) return "Pilih minimal satu target pemeriksaan.";
+      return null;
+    }
+    if (index === 2) {
+      if (scope.focus.length === 0) return "Pilih minimal satu fokus pemeriksaan.";
+      if (scope.prohibitions.length > 25) return "Masukkan maksimal 25 baris larangan.";
+      if (scope.prohibitions.some(line => line.length > 2000)) return "Batasi setiap baris larangan hingga 2.000 karakter.";
+      if (scope.instructions.length > 2000) return "Instruksi tambahan maksimal 2.000 karakter.";
+      return null;
+    }
+    return null;
+  }
+
+  function goTo(index: number, skipValidation = false) {
+    if (!skipValidation) {
+      for (let cursorIndex = 0; cursorIndex < index; cursorIndex++) {
+        const problem = stepIssue(cursorIndex);
+        if (problem) {
+          setStep(cursorIndex);
+          setStepError(problem);
+          focusHeading();
+          return;
+        }
+      }
+    }
+    setStep(index);
+    setStepError("");
+    focusHeading();
   }
 
   function validate(task: "scan" | "save" | "start", scope: Snapshot) {
@@ -145,6 +257,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     setTargets([]);
     setScanInfo(null);
     setIssue(null);
+    setStepError("");
     setSavedNotice("");
   }
 
@@ -157,11 +270,11 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     });
   }
 
-  function scan(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function scan() {
     const { targets: _selectedTargets, ...nextBrief } = scopeFrom(brief, prohibitions, targets);
     if (editorLocked || !validate("scan", { ...nextBrief, targets: [] })) return;
     setScanInfo(null);
+    setStepError("");
     void perform("scan", async signal => {
       const current = await saveDraft(nextBrief, signal);
       const result = await client.scan(current.draftId, current.revision, signal);
@@ -204,7 +317,10 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       setRetryStart(false);
       attempt.current = null;
       const loaded = await client.getRun(runId, signal);
-      if (!signal.aborted) setRun(loaded);
+      if (!signal.aborted) {
+        setRun(loaded);
+        setHistory(previous => [loaded, ...previous.filter(item => item.runId !== loaded.runId)]);
+      }
     });
   }
 
@@ -212,7 +328,10 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     if (!started) return;
     void perform("status", async signal => {
       const loaded = await client.getRun(started.runId, signal);
-      if (!signal.aborted) setRun(loaded);
+      if (!signal.aborted) {
+        setRun(loaded);
+        setHistory(previous => previous.map(item => item.runId === loaded.runId ? loaded : item));
+      }
     });
   }
 
@@ -230,7 +349,10 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   function openRun(id: string) {
     void perform("status", async signal => {
       const loaded = await client.getRun(id, signal);
-      if (!signal.aborted) { setRun(loaded); setStarted({ runId: id, snapshot: loaded.snapshot }); }
+      if (!signal.aborted) {
+        setRun(loaded);
+        setStarted({ runId: id, snapshot: loaded.snapshot });
+      }
     });
   }
 
@@ -248,7 +370,22 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     if (request.current) return;
     setStarted(null); setRun(null); draft.current = null; attempt.current = null;
     setBrief(emptyBrief); setProhibitions(""); setTargets([]); setScanInfo(null);
-    setConflict(false); setRetryStart(false); setIssue(null); setSavedNotice("");
+    setConflict(false); setRetryStart(false); setIssue(null); setStepError(""); setSavedNotice("");
+    setStep(0); setView("wizard");
+  }
+
+  function openHistoryTab() {
+    if (request.current) return;
+    setStarted(null);
+    setRun(null);
+    setView("history");
+  }
+
+  function openWizardTab() {
+    if (request.current) return;
+    setStarted(null);
+    setRun(null);
+    setView("wizard");
   }
 
   function reloadDraft() {
@@ -273,133 +410,495 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
 
   const errorBanner = issue && <p className="banner banner-error" role="alert">{issue.message}</p>;
   const snapshot = run?.snapshot ?? started?.snapshot;
+  const environmentName = environments.find(item => item.environmentId === brief.environmentId)?.name ?? (brief.environmentId || "Belum dipilih");
+  const isWizardMode = !snapshot && view === "wizard";
+  const tabClass = "inline-flex min-h-[44px] items-center gap-[8px] rounded-md px-4 text-sm font-semibold text-ink-secondary transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-brand aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand";
 
   return (
-    <DashboardShell active="bug-hunt" userEmail={context?.user.email} onLogout={context?.onLogout}>
-      <section className="page-header" aria-labelledby="hunt-title">
-        <div className="page-header-copy">
-          <h1 id="hunt-title">Bug Hunt</h1>
-          <p>Siapkan cakupan pemeriksaan Fungsional, Tampilan, dan Konten untuk Bug Analyst.</p>
-        </div>
-      </section>
-      {fixture && <p className="banner banner-warn">Mode fixture lokal. Gunakan <code>https://bug-hunt.example.test/</code> dan environment Staging fixture. Hasil dan template XLSX adalah simulasi nonresmi.</p>}
-      {!fixture && client.listRuns && <section className="panel mb-5" aria-label="Riwayat hunting">
-        <div className="panel-head"><h2 className="text-base font-semibold">Riwayat hunting</h2>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="button button-quiet" disabled={Boolean(operation)} onClick={() => list()}>Muat riwayat</button>
-            {snapshot && <button type="button" className="button button-quiet" disabled={Boolean(operation)} onClick={newDraft}>Draf baru</button>}
-          </div>
-        </div>
-        {history.length === 0 && <p className="text-sm text-muted">Belum ada run yang dimuat.</p>}
-        <ul className="divide-y divide-border">{history.map(item => <li key={item.runId} className="py-2">
-          <button type="button" className="button button-quiet max-w-full text-left [overflow-wrap:anywhere]" disabled={Boolean(operation)} onClick={() => openRun(item.runId)}>
-            {item.snapshot.startUrl} · {item.status}
+    <DashboardShell active="bug-hunt" userEmail={context?.user.email} onLogout={context?.onLogout} containContentScroll={isWizardMode}>
+      {hasHistory && (
+        <nav aria-label="Mode Bug Hunt" className="mb-4 flex shrink-0 flex-wrap gap-2">
+          <button
+            type="button"
+            className={tabClass}
+            aria-current={!snapshot && view === "wizard" ? "page" : undefined}
+            disabled={Boolean(operation)}
+            onClick={openWizardTab}
+          >
+            Buat Bug Hunt
           </button>
-        </li>)}</ul>
-        {cursor && <button type="button" className="button button-quiet mt-2" disabled={Boolean(operation)} onClick={() => list(true)}>Muat lebih banyak</button>}
-      </section>}
-      {issue?.operation === "list" && !snapshot && errorBanner}
+          <button
+            type="button"
+            className={tabClass}
+            aria-current={!snapshot && view === "history" ? "page" : undefined}
+            disabled={Boolean(operation)}
+            onClick={openHistoryTab}
+          >
+            <span>Riwayat Hunting</span>
+            {history.length > 0 && (
+              <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-surface-subtle px-[6px] py-[1px] text-[0.72rem] font-bold text-ink-secondary tabular-nums border border-border">
+                {history.length}
+              </span>
+            )}
+          </button>
+        </nav>
+      )}
+
+      <section className="page-header shrink-0" aria-labelledby="hunt-title">
+        <div className="page-header-copy">
+          <h1 id="hunt-title">{snapshot ? "Detail Bug Hunt" : view === "history" ? "Riwayat Bug Hunt" : "Bug Hunt"}</h1>
+          <p className="page-subtitle">
+            {snapshot
+              ? "Pantau status pemeriksaan, hasil per target, dan unduh laporan Bug Report.xlsx setelah selesai."
+              : view === "history"
+                ? "Daftar sesi Bug Hunt pada akunmu. Pilih salah satu untuk melihat status atau mengunduh laporan."
+                : "Siapkan cakupan pemeriksaan Fungsional, Tampilan, dan Konten untuk Bug Analyst."}
+          </p>
+        </div>
+        {(snapshot || view === "history") && (
+          <div className="page-header-actions">
+            {snapshot && hasHistory && (
+              <button type="button" className="button button-quiet" disabled={Boolean(operation)} onClick={openHistoryTab}>
+                Riwayat hunting
+              </button>
+            )}
+            <button type="button" className="button button-primary" disabled={Boolean(operation)} onClick={newDraft}>
+              <IconPlus size={15} />
+              <span>Draf baru</span>
+            </button>
+          </div>
+        )}
+      </section>
+
+      {fixture && (
+        <p className="banner banner-warn shrink-0">
+          Mode fixture lokal. Gunakan <code>https://bug-hunt.example.test/</code> dan environment Staging fixture. Hasil dan template XLSX adalah simulasi nonresmi.
+        </p>
+      )}
 
       {snapshot ? (
         <>
           {errorBanner}
-          <BugHuntRun run={run} snapshot={snapshot}
+          <BugHuntRun
+            run={run}
+            snapshot={snapshot}
             environmentName={environments.find(item => item.environmentId === snapshot.environmentId)?.name ?? snapshot.environmentId}
-            refresh={refresh} refreshing={Boolean(operation)} download={download} downloading={operation === "download"}
-            dispatch={client.dispatch && !fixture ? dispatch : undefined} />
+            refresh={refresh}
+            refreshing={Boolean(operation)}
+            download={download}
+            downloading={operation === "download"}
+            dispatch={client.dispatch && !fixture ? dispatch : undefined}
+          />
         </>
-      ) : (
-        <>
-          {environments.length === 0 && <p className="banner banner-warn">Cakupan Bug Hunt belum dapat dimulai. Daftar environment dengan otorisasi QA belum terhubung.</p>}
-          {conflict && <div className="banner banner-warn" role="alert">
-            <p>Draf sudah berubah. Memuat revisi terbaru akan menggantikan edit lokal pada halaman ini.</p>
-            <button type="button" className="button button-quiet mt-2" onClick={reloadDraft} disabled={Boolean(operation)}>
-              {operation === "reload" ? "Memuat revisi…" : "Muat revisi terbaru"}
+      ) : view === "history" && hasHistory ? (
+        <section className="panel" aria-label="Riwayat hunting">
+          <div className="panel-head">
+            <div>
+              <h2 className="text-base font-semibold">Sesi Bug Hunt tersimpan</h2>
+              <p className="panel-lede">Klik salah satu sesi untuk memeriksa progres atau mengunduh laporan XLSX.</p>
+            </div>
+            <button type="button" className="button button-quiet button-sm" disabled={Boolean(operation)} onClick={() => list()}>
+              <IconRefresh size={14} />
+              <span>{operation === "list" ? "Memuat…" : "Muat ulang"}</span>
             </button>
-          </div>}
-          {(issue?.operation === "reload" || issue?.operation === "save" || issue?.operation === "status") && errorBanner}
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <form className="panel" onSubmit={scan} aria-labelledby="hunt-brief">
-              <h2 id="hunt-brief" className="mb-4 text-base font-semibold">Brief pemeriksaan</h2>
-              <fieldset disabled={editorLocked || environments.length === 0} className="min-w-0">
-                <label className="field">
-                  <span className="field-label">URL awal</span>
-                  <input type="url" className="input" required maxLength={2048} value={brief.startUrl}
-                    onChange={event => changeScope({ ...brief, startUrl: event.target.value })} />
-                </label>
-                <label className="field">
-                  <span className="field-label">Environment</span>
-                  <select className="input select" required value={brief.environmentId}
-                    onChange={event => changeScope({ ...brief, environmentId: event.target.value })}>
-                    <option value="">Pilih environment</option>
-                    {environments.map(item => <option key={item.environmentId} value={item.environmentId}>{item.name}</option>)}
-                  </select>
-                  {targets.length > 0 && <small className="mt-1 text-muted">Mengubah environment atau URL awal akan mereset target.</small>}
-                </label>
-                <label className="field">
-                  <span className="field-label">Larangan tambahan</span>
-                  <textarea className="input textarea" rows={3} value={prohibitions} onChange={event => setProhibitions(event.target.value)}
-                    aria-describedby="hunt-prohibitions-help" />
-                  <small id="hunt-prohibitions-help" className="mt-1 text-muted">Satu larangan per baris, misalnya jangan submit formulir. Kebijakan environment tetap berlaku.</small>
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  <button type="submit" className="button button-primary">{operation === "scan" ? "Memindai…" : "Scan target"}</button>
-                  <button type="button" className="button button-quiet" onClick={save}>{operation === "save" ? "Menyimpan…" : "Simpan draf"}</button>
-                </div>
-                {savedNotice && <p className="mt-2 text-sm" role="status">{savedNotice}</p>}
-              </fieldset>
-            </form>
-
-            <section className="panel" aria-labelledby="hunt-targets">
-              <h2 id="hunt-targets" className="text-base font-semibold">Target pemeriksaan</h2>
-              <p className="panel-lede mb-4">Scan baca-saja membaca satu halaman. Konten yang membutuhkan JavaScript bisa terlewat. Pemicu popup dideteksi tanpa membuka popup.</p>
-              {operation === "scan" && <p className="banner banner-info" role="status">Sedang memindai kandidat target…</p>}
-              {issue?.operation === "scan" && (
-                <div className="banner banner-error" role="alert"><strong>Scan gagal</strong><p>{issue.message}</p><p>Anda tetap bisa menambah target manual jika draf dapat diedit.</p></div>
-              )}
-              {scanInfo && (
-                <div className={`banner ${scanInfo.partial ? "banner-warn" : "banner-info"}`} role="status">
-                  <strong>{scanInfo.partial ? "Hasil scan parsial" : "Scan selesai"}</strong>
-                  {scanInfo.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
-                  {scanInfo.partial && <p>Tinjau kandidat dan tambahkan target yang terlewat secara manual.</p>}
-                </div>
-              )}
-              <fieldset disabled={editorLocked || environments.length === 0} className="min-w-0">
-                <BugHuntTargets key={JSON.stringify([brief.startUrl, brief.environmentId])} targets={targets}
-                  startUrl={brief.startUrl.trim()} onChange={setTargets} />
-              </fieldset>
-            </section>
           </div>
 
-          <section className="panel mt-5" aria-labelledby="hunt-scope">
-            <h2 id="hunt-scope" className="mb-4 text-base font-semibold">Cakupan hunting</h2>
-            <fieldset disabled={editorLocked || environments.length === 0} className="mb-4">
-              <legend className="field-label">Fokus pemeriksaan</legend>
-              <div className="flex flex-wrap gap-x-5">
-                {focuses.map(focus => <label key={focus} className="inline-flex min-h-[44px] items-center gap-2 text-sm">
-                  <input type="checkbox" className="accent-brand" checked={brief.focus.includes(focus)} onChange={event => {
-                    const checked = event.target.checked;
-                    setBrief(previous => ({ ...previous, focus: checked
-                      ? [...previous.focus, focus] : previous.focus.filter(item => item !== focus) }));
-                  }} />{focusLabel[focus]}
-                </label>)}
+          {issue?.operation === "list" && errorBanner}
+
+          {history.length === 0 ? (
+            <div className="empty-box">
+              <strong>Belum ada riwayat hunting</strong>
+              <p className="m-0 text-sm text-muted">Mulai draf Bug Hunt baru untuk mengirim pemeriksaan pertama ke Bug Analyst.</p>
+              <div className="empty-actions">
+                <button type="button" className="button button-primary" onClick={newDraft}>Buat Bug Hunt</button>
               </div>
-              <label className="field mt-3">
-                <span className="field-label">Instruksi tambahan (opsional)</span>
-                <textarea className="input textarea" rows={3} maxLength={2000} value={brief.instructions}
-                  onChange={event => setBrief({ ...brief, instructions: event.target.value })} />
-              </label>
-            </fieldset>
-            {issue?.operation === "start" && errorBanner}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="m-0 text-sm text-muted" role="status">{selectedCount} target dipilih. Cakupan dikunci saat hunting dimulai.</p>
-              <button type="button" className="button button-primary" onClick={start}
-                disabled={Boolean(operation || conflict || environments.length === 0)}>
-                {operation === "start" ? "Memulai hunting…" : retryStart ? "Coba lagi pengiriman run" : "Mulai Hunting"}
+            </div>
+          ) : (
+            <ul className="m-0 list-none divide-y divide-border border-y border-border p-0">
+              {history.map(item => (
+                <li key={item.runId} className="flex flex-wrap items-center justify-between gap-[12px] py-[12px]">
+                  <div className="min-w-0 flex-1">
+                    <p className="mono m-0 text-[0.85rem] font-semibold text-ink [overflow-wrap:anywhere]">{item.snapshot.startUrl}</p>
+                    <div className="mt-[6px] flex flex-wrap items-center gap-[8px]">
+                      <StatusChip tone={historyStatusTone[item.status]}>{historyStatusLabel[item.status]}</StatusChip>
+                      <span className="text-[0.76rem] text-muted">
+                        {environments.find(env => env.environmentId === item.snapshot.environmentId)?.name ?? item.snapshot.environmentId}
+                      </span>
+                      <span className="text-[0.76rem] text-muted tabular-nums">
+                        {item.snapshot.targets.length} target
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="button button-quiet button-sm shrink-0"
+                    disabled={Boolean(operation)}
+                    onClick={() => openRun(item.runId)}
+                  >
+                    Buka detail
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {cursor && (
+            <div className="mt-[16px]">
+              <button type="button" className="button button-quiet button-sm" disabled={Boolean(operation)} onClick={() => list(true)}>
+                {operation === "list" ? "Memuat…" : "Muat lebih banyak"}
               </button>
             </div>
+          )}
+        </section>
+      ) : (
+        <div className="grid min-h-0 flex-1 grid-cols-[256px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-[20px] max-lg:grid-cols-1 max-lg:grid-rows-[auto_minmax(0,1fr)] max-md:gap-[10px]">
+          <nav className="min-w-0 self-start" aria-label="Langkah Bug Hunt">
+            <ol className="list-none m-0 mb-[14px] p-0 flex flex-col gap-[6px] max-lg:flex-row max-lg:overflow-x-auto max-lg:pb-[4px]">
+              {stepList.map((item, index) => (
+                <li key={item.title} className="max-lg:flex-[1_0_155px]">
+                  <button
+                    type="button"
+                    className="group flex items-start gap-[11px] w-full p-[12px] border border-transparent rounded-[12px] bg-transparent text-left text-ink-secondary transition-[background-color,border-color] duration-150 hover:bg-surface-hover aria-[current=step]:bg-brand-soft aria-[current=step]:border-brand-border max-md:min-h-[44px]"
+                    aria-current={index === step ? "step" : undefined}
+                    data-done={index < step ? "true" : undefined}
+                    onClick={() => goTo(index, index < step)}
+                  >
+                    <span className="grid place-items-center flex-none w-[26px] h-[26px] rounded-full border border-border-strong bg-surface text-muted text-[0.78rem] font-bold tabular-nums group-aria-[current=step]:border-brand group-aria-[current=step]:bg-brand group-aria-[current=step]:text-white group-data-[done=true]:border-done-border group-data-[done=true]:bg-done-soft group-data-[done=true]:text-done-text">
+                      {index < step ? <IconCheck size={14} /> : index + 1}
+                    </span>
+                    <span className="flex flex-col gap-[2px] min-w-0">
+                      <strong className="text-[0.85rem] text-ink group-aria-[current=step]:text-brand">{item.title}</strong>
+                      <span className="text-[0.74rem] text-muted leading-[1.38] max-lg:hidden">{item.hint}</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+            <p className="foot-note">Draf dapat disimpan kapan saja di akunmu sebelum hunting dimulai.</p>
+          </nav>
+
+          <section
+            ref={formPanelRef}
+            className="min-h-0 min-w-0 overflow-y-auto overscroll-y-contain bg-surface border border-border rounded-lg shadow-xs p-[26px] max-md:p-[16px]"
+            aria-labelledby="hunt-step-title"
+            tabIndex={0}
+          >
+            <div className="pb-[18px] mb-[20px] border-b border-border">
+              <div className="flex flex-wrap items-baseline justify-between gap-[10px]">
+                <h2 className="text-[1.32rem] font-bold tracking-[-0.02em] focus:outline-none" id="hunt-step-title" ref={headingRef} tabIndex={-1}>
+                  {stepList[step].title}
+                </h2>
+                <span className="text-[0.76rem] font-semibold text-muted tabular-nums">
+                  Langkah {step + 1} dari {stepList.length}
+                </span>
+              </div>
+              <p className="mt-[6px] mb-0 text-muted text-[0.86rem]">{stepSubtitle[step]}</p>
+            </div>
+
+            {environments.length === 0 && (
+              <p className="banner banner-warn">
+                Cakupan Bug Hunt belum dapat dimulai. Daftar environment dengan otorisasi QA belum terhubung.
+              </p>
+            )}
+
+            {conflict && (
+              <div className="banner banner-warn" role="alert">
+                <p>Draf sudah berubah. Memuat revisi terbaru akan menggantikan edit lokal pada halaman ini.</p>
+                <button type="button" className="button button-quiet button-sm mt-2" onClick={reloadDraft} disabled={Boolean(operation)}>
+                  {operation === "reload" ? "Memuat revisi…" : "Muat revisi terbaru"}
+                </button>
+              </div>
+            )}
+
+            {(issue?.operation === "reload" || issue?.operation === "save" || issue?.operation === "status") && errorBanner}
+            {stepError && <p className="banner banner-error" role="alert">{stepError}</p>}
+
+            {step === 0 && (
+              <fieldset disabled={editorLocked || environments.length === 0} className="min-w-0 border-0 p-0 m-0">
+                <div className="two-col-fields grid-cols-1 md:grid-cols-[minmax(0,1fr)_14rem]">
+                  <div className="field">
+                    <label className="field-label" htmlFor="hunt-start-url">URL awal <span className="required">*</span></label>
+                    <input
+                      id="hunt-start-url"
+                      type="url"
+                      inputMode="url"
+                      className="input mono"
+                      required
+                      maxLength={2048}
+                      placeholder={fixture ? "https://bug-hunt.example.test/" : "https://aplikasi.contoh.id/"}
+                      value={brief.startUrl}
+                      aria-invalid={stepError ? true : undefined}
+                      onChange={event => changeScope({ ...brief, startUrl: event.target.value })}
+                    />
+                    <p className="help">
+                      {fixture
+                        ? "Gunakan URL fixture lokal https://bug-hunt.example.test/."
+                        : "Gunakan URL HTTPS publik lengkap tanpa query, fragmen, port, atau kredensial."}
+                    </p>
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label" htmlFor="hunt-environment">Environment <span className="required">*</span></label>
+                    <select
+                      id="hunt-environment"
+                      className="input select max-w-full"
+                      required
+                      value={brief.environmentId}
+                      onChange={event => changeScope({ ...brief, environmentId: event.target.value })}
+                    >
+                      <option value="">Pilih environment</option>
+                      {environments.map(item => <option key={item.environmentId} value={item.environmentId}>{item.name}</option>)}
+                    </select>
+                  </div>
+                </div>
+
+                {targets.length > 0 && (
+                  <p className="banner banner-info mb-0">
+                    Saat ini ada <strong>{targets.length} target</strong> tersimpan untuk URL ini. Mengubah URL awal atau environment akan mereset daftar target.
+                  </p>
+                )}
+              </fieldset>
+            )}
+
+            {step === 1 && (
+              <div>
+                <div className="flex items-center gap-[14px] flex-wrap m-0 mb-[18px] px-[16px] py-[14px] border border-border rounded-[12px] bg-surface-subtle">
+                  <button
+                    type="button"
+                    className="button button-primary button-sm"
+                    disabled={editorLocked || environments.length === 0}
+                    onClick={scan}
+                  >
+                    {operation === "scan" ? "Memindai…" : "Scan target"}
+                  </button>
+                  <p className="help m-0 flex-[1_1_260px]" role="status">
+                    {operation === "scan"
+                      ? "Sedang memindai kandidat target dari halaman awal…"
+                      : "Scan baca-saja membaca satu halaman. Konten yang membutuhkan JavaScript bisa terlewat; pemicu popup dideteksi tanpa membukanya."}
+                  </p>
+                </div>
+
+                {issue?.operation === "scan" && (
+                  <div className="banner banner-error" role="alert">
+                    <strong>Scan gagal</strong>
+                    <p>{issue.message}</p>
+                    <p>Anda tetap bisa menambah target manual di bawah jika draf dapat diedit.</p>
+                  </div>
+                )}
+
+                {scanInfo && (
+                  <div className={`banner ${scanInfo.partial ? "banner-warn" : "banner-info"}`} role="status">
+                    <strong>{scanInfo.partial ? "Hasil scan parsial" : "Scan selesai"}</strong>
+                    {scanInfo.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+                    {scanInfo.partial && <p>Tinjau kandidat dan tambahkan target yang terlewat secara manual.</p>}
+                  </div>
+                )}
+
+                <fieldset disabled={editorLocked || environments.length === 0} className="min-w-0 border-0 p-0 m-0">
+                  <BugHuntTargets
+                    key={JSON.stringify([brief.startUrl, brief.environmentId])}
+                    targets={targets}
+                    startUrl={brief.startUrl.trim()}
+                    onChange={next => {
+                      setTargets(next);
+                      setStepError("");
+                    }}
+                  />
+                </fieldset>
+              </div>
+            )}
+
+            {step === 2 && (
+              <fieldset disabled={editorLocked || environments.length === 0} className="min-w-0 border-0 p-0 m-0">
+                <fieldset className="field border-0 p-0">
+                  <legend className="field-label">Fokus pemeriksaan <span className="required">*</span></legend>
+                  <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-3">
+                    {focuses.map(focus => {
+                      const checked = brief.focus.includes(focus);
+                      return (
+                        <label
+                          key={focus}
+                          className={`flex items-start gap-[10px] rounded-[12px] border p-[14px] transition-[border-color,background-color] duration-150 cursor-pointer hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${checked ? "border-brand bg-brand-soft" : "border-border-strong bg-surface"}`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="mt-[2px] h-[16px] w-[16px] flex-none accent-brand"
+                            checked={checked}
+                            onChange={event => {
+                              const isChecked = event.target.checked;
+                              setBrief(previous => ({
+                                ...previous,
+                                focus: isChecked ? [...previous.focus, focus] : previous.focus.filter(item => item !== focus),
+                              }));
+                              setStepError("");
+                            }}
+                          />
+                          <span className="flex min-w-0 flex-col gap-[3px]">
+                            <strong className="text-[0.86rem] text-ink">{focusLabel[focus]}</strong>
+                            <span className="text-[0.76rem] leading-[1.4] text-muted">{focusDescription[focus]}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+
+                <div className="two-col-fields">
+                  <div className="field">
+                    <label className="field-label" htmlFor="hunt-prohibitions">Larangan tambahan</label>
+                    <textarea
+                      id="hunt-prohibitions"
+                      className="input textarea"
+                      rows={4}
+                      value={prohibitions}
+                      onChange={event => setProhibitions(event.target.value)}
+                      placeholder="Satu larangan per baris, misalnya:&#10;Jangan submit formulir&#10;Jangan hapus data pengguna"
+                      aria-describedby="hunt-prohibitions-help"
+                    />
+                    <div className="mt-[6px] flex items-center justify-between gap-[8px]">
+                      <p id="hunt-prohibitions-help" className="help m-0">Satu larangan per baris. Kebijakan environment tetap berlaku.</p>
+                      <span className="text-[0.74rem] text-muted tabular-nums shrink-0">{prohibitionLines.length}/25 baris</span>
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label" htmlFor="hunt-instructions">Instruksi tambahan (opsional)</label>
+                    <textarea
+                      id="hunt-instructions"
+                      className="input textarea"
+                      rows={4}
+                      maxLength={2000}
+                      value={brief.instructions}
+                      onChange={event => setBrief({ ...brief, instructions: event.target.value })}
+                      placeholder="Contoh: utamakan pengecekan tampilan mobile dan validasi input kosong."
+                    />
+                    <div className="mt-[6px] flex items-center justify-between gap-[8px]">
+                      <p className="help m-0">Catatan tambahan untuk memandu Bug Analyst.</p>
+                      <span className="text-[0.74rem] text-muted tabular-nums shrink-0">{brief.instructions.trim().length}/2.000</span>
+                    </div>
+                  </div>
+                </div>
+              </fieldset>
+            )}
+
+            {step === 3 && (
+              <div>
+                <div className="grid gap-[14px] mb-[16px]">
+                  <section className="border border-border rounded-[12px] bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-hunt-brief">
+                    <div className="flex items-baseline justify-between gap-[12px] mb-[12px] pb-[9px] border-b border-border">
+                      <h3 id="review-hunt-brief">Brief &amp; Target Awal</h3>
+                      <button type="button" className="link-button" onClick={() => goTo(0, true)}>Ubah</button>
+                    </div>
+                    <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[0.76rem] [&_dt]:font-semibold [&_dd]:m-0 [&_dd]:text-[0.84rem] [&_dd]:text-ink [&_dd]:min-w-0">
+                      <div><dt>URL awal</dt><dd className="mono">{brief.startUrl.trim() || "Belum diisi"}</dd></div>
+                      <div><dt>Environment</dt><dd>{environmentName}</dd></div>
+                    </dl>
+                  </section>
+
+                  <section className="border border-border rounded-[12px] bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-hunt-targets">
+                    <div className="flex items-baseline justify-between gap-[12px] mb-[12px] pb-[9px] border-b border-border">
+                      <h3 id="review-hunt-targets">Target Pemeriksaan ({selectedCount})</h3>
+                      <button type="button" className="link-button" onClick={() => goTo(1, true)}>Ubah</button>
+                    </div>
+                    {selectedCount === 0 ? (
+                      <p className="empty-inline">Belum ada target dipilih.</p>
+                    ) : (
+                      <ol className="m-0 pl-[18px] flex flex-col gap-[6px] text-[0.83rem]">
+                        {selectedTargets.map(target => (
+                          <li key={target.id}>
+                            <strong>{target.label}</strong>{" "}
+                            <span className="text-muted">({kindLabel[target.kind]})</span>{" "}
+                            <span className="mono block text-[0.78rem] text-muted">{target.url}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </section>
+
+                  <section className="border border-border rounded-[12px] bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-hunt-scope">
+                    <div className="flex items-baseline justify-between gap-[12px] mb-[12px] pb-[9px] border-b border-border">
+                      <h3 id="review-hunt-scope">Fokus &amp; Batasan</h3>
+                      <button type="button" className="link-button" onClick={() => goTo(2, true)}>Ubah</button>
+                    </div>
+                    <div className="tag-list mb-[12px]">
+                      {brief.focus.length === 0
+                        ? <span className="empty-inline">Belum ada fokus dipilih.</span>
+                        : brief.focus.map(focus => <span className="tag" key={focus}>{focusLabel[focus]}</span>)}
+                    </div>
+                    <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[0.76rem] [&_dt]:font-semibold [&_dd]:m-0 [&_dd]:text-[0.84rem] [&_dd]:text-ink [&_dd]:min-w-0">
+                      <div>
+                        <dt>Larangan tambahan</dt>
+                        <dd>
+                          {prohibitionLines.length === 0 ? (
+                            <span className="empty-inline">Tidak ada larangan tambahan.</span>
+                          ) : (
+                            <ul className="m-0 pl-[18px] flex flex-col gap-[4px] text-[0.83rem]">
+                              {prohibitionLines.map((line, index) => <li key={index}>{line}</li>)}
+                            </ul>
+                          )}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Instruksi tambahan</dt>
+                        <dd className="preserve-lines">
+                          {brief.instructions.trim() || <span className="empty-inline">Tidak ada instruksi tambahan.</span>}
+                        </dd>
+                      </div>
+                    </dl>
+                  </section>
+                </div>
+
+                {issue?.operation === "start" && errorBanner}
+                <p className="m-0 text-[0.8rem] text-muted" role="status">
+                  {selectedCount} target dipilih. Cakupan dikunci saat hunting dimulai.
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-[12px] flex-wrap mt-[24px] pt-[18px] border-t border-border max-md:flex-col max-md:items-stretch">
+              <div className="flex items-center gap-[9px] flex-wrap">
+                {step > 0 && (
+                  <button type="button" className="button button-quiet" onClick={() => goTo(step - 1, true)} disabled={Boolean(operation)}>
+                    Kembali
+                  </button>
+                )}
+                <p className="m-0 text-muted text-[0.75rem]" role="status">
+                  {savedNotice || (draft.current ? "Draf aktif siap disimpan" : "Draf belum disimpan")}
+                </p>
+              </div>
+
+              <div className="flex gap-[9px] flex-wrap">
+                <button
+                  type="button"
+                  className="button button-quiet max-md:flex-1"
+                  onClick={save}
+                  disabled={editorLocked || environments.length === 0}
+                >
+                  {operation === "save" ? "Menyimpan…" : "Simpan draf"}
+                </button>
+                {step < stepList.length - 1 ? (
+                  <button
+                    type="button"
+                    className="button button-primary max-md:flex-1"
+                    onClick={() => goTo(step + 1)}
+                    disabled={Boolean(operation || environments.length === 0)}
+                  >
+                    Lanjut
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="button button-primary max-md:flex-1"
+                    onClick={start}
+                    disabled={Boolean(operation || conflict || environments.length === 0)}
+                  >
+                    {operation === "start" ? "Memulai hunting…" : retryStart ? "Coba lagi pengiriman run" : "Mulai Hunting"}
+                  </button>
+                )}
+              </div>
+            </div>
           </section>
-        </>
+        </div>
       )}
     </DashboardShell>
   );

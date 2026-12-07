@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { bugHuntClient, type HuntRun } from "../src/components/bug-hunt-client";
 import BugHuntRun from "../src/components/bug-hunt-run";
+import BugHuntWorkspace from "../src/components/bug-hunt-workspace";
 import { dispatchAction, isReportReady } from "../src/components/bug-hunt-scope";
 import { BUG_HUNT_ZERO_MESSAGE, type BugHuntProductionRun } from "../src/contracts/bug-hunt";
 
@@ -77,4 +78,21 @@ test("delivery recovery never redispatches running, failed, ready or report uplo
   for (const [deliveryStatus, action] of [["not_sent", "dispatch"], ["failed", "retry"], ["unknown", "reconcile"], ["sending", "reconcile"], ["accepted", "reconcile"]] as const) {
     assert.equal(dispatchAction({ ...display(), status: "scope_locked", deliveryStatus }), action);
   }
+});
+
+test("BugHuntWorkspace renders 4-step wizard with separated history tab", () => {
+  const markup = renderToStaticMarkup(createElement(BugHuntWorkspace, {
+    client: bugHuntClient,
+    environments: [{ environmentId: "staging", name: "Staging" }],
+  }));
+  assert.match(markup, /Buat Bug Hunt/);
+  assert.match(markup, /Riwayat Hunting/);
+  assert.match(markup, /Brief &amp; Target Awal/);
+  assert.match(markup, /Target Pemeriksaan/);
+  assert.match(markup, /Fokus &amp; Batasan/);
+  assert.match(markup, /Tinjau &amp; Mulai/);
+  assert.match(markup, /aria-current="step"/);
+  assert.match(markup, /Langkah 1 dari 4/);
+  assert.match(markup, />Lanjut</);
+  assert.doesNotMatch(markup, />Mulai Hunting</);
 });
