@@ -11,8 +11,40 @@ const MAX_EXPANDED = 16 * 1024 * 1024;
 function reject(message: string): never { throw new Error(message); }
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
+function xmlAttribute(value: string) {
+  return value.replace(/&([^;]+);/g, (_entity, code: string) => {
+    const named: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">" };
+    if (Object.hasOwn(named, code)) return named[code];
+    const point = /^#x[0-9a-f]+$/i.test(code) ? parseInt(code.slice(2), 16) : /^#[0-9]+$/.test(code) ? Number(code.slice(1)) : 0;
+    if (!point || point > 0x10ffff) reject("Invalid XML entity");
+    return String.fromCodePoint(point);
+  });
+}
+function checkRelationships(name: string, xml: string, allow: boolean) {
+  for (const match of xml.matchAll(/<(?:[\w.-]+:)?Relationship(?=[\s/>])([^<>]*)\/?>/g)) {
+    const attrs = new Map<string, string>();
+    for (const attr of match[1].matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+      if (attrs.has(attr[1])) reject("Duplicate relationship attribute");
+      attrs.set(attr[1], xmlAttribute(attr[2] ?? attr[3]));
+    }
+    const mode = attrs.get("TargetMode");
+    if (!mode || mode === "Internal") {
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(attrs.get("Target") ?? "")) reject("Unsafe external target");
+      continue;
+    }
+    if (mode !== "External" || !allow || !/^xl\/worksheets\/_rels\/sheet\d+\.xml\.rels$/.test(name) ||
+      attrs.get("Type") !== "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink") reject("Unsafe external relationship");
+    const raw = attrs.get("Target") ?? "";
+    let target: URL;
+    try { target = new URL(raw); } catch { return reject("Unsafe hyperlink"); }
+    if (!/^https?:\/\//i.test(raw) || !["https:", "http:"].includes(target.protocol) || target.username || target.password ||
+      /[\\\s]/.test(raw)) reject("Unsafe hyperlink");
+  }
+}
+
 // Validate before passing untrusted ZIP bytes to the workbook parser.
-export function checkXlsxArchive(bytes: Buffer): void {
+export function checkXlsxArchive(bytes: Buffer, allowEntry?: (name: string, data: Buffer) => boolean,
+  options: { allowWorksheetExternalHyperlinks?: boolean } = {}): void {
   if (bytes.length < 22 || bytes.length > MAX_ARCHIVE) reject("Invalid XLSX size");
   let end = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
@@ -33,7 +65,8 @@ export function checkXlsxArchive(bytes: Buffer): void {
     const nameBytes = bytes.subarray(cursor + 46, cursor + 46 + nameLen);
     const name = nameBytes.toString("utf8");
     if (!Buffer.from(name, "utf8").equals(nameBytes) || !name || name.startsWith("/") || name.includes("\\") || name.split("/").includes("..") || names.has(name)) reject("Unsafe ZIP path");
-    if (/vbaProject|externalLinks|embeddings|connections\.xml|activeX|\.bin$/i.test(name)) reject("Unsupported active workbook content");
+    if (/vbaProject|externalLinks|embeddings|connections\.xml|activeX|\.bin$/i.test(name) ||
+      (options.allowWorksheetExternalHyperlinks && /^xl\/(?:media|drawings)\//i.test(name))) reject("Unsupported active workbook content");
     names.add(name);
     if (bytes.readUInt32LE(local) !== 0x04034b50 || bytes.readUInt16LE(local + 6) !== flags || bytes.readUInt16LE(local + 8) !== method) reject("Invalid local ZIP entry");
     const localNameLen = bytes.readUInt16LE(local + 26), localExtra = bytes.readUInt16LE(local + 28);
@@ -49,8 +82,17 @@ export function checkXlsxArchive(bytes: Buffer): void {
     if (/\.(xml|rels)$/i.test(name)) {
       let xml: string;
       try { xml = new TextDecoder("utf-8", { fatal: true }).decode(data); } catch { return reject("Invalid XML encoding"); }
-      if (xml.includes("\u0000") || /<!\s*(?:doctype|entity)|TargetMode\s*=\s*["']External["']|<(?:\w+:)?f(?:\s|\/|>)/i.test(xml)) reject("Unsafe workbook XML");
+      if (xml.includes("\u0000") || /<!\s*(?:doctype|entity)|<(?:[\w.-]+:)?f(?:\s|\/|>)/i.test(xml)) reject("Unsafe workbook XML");
+      if (options.allowWorksheetExternalHyperlinks && /macroEnabled|macroSheet|<(?:[\w.-]+:)?(?:oleObject|control)(?:[\s/>])/i.test(xml)) reject("Unsupported active workbook content");
+      if (options.allowWorksheetExternalHyperlinks) {
+        if (/<(?:[\w.-]+:)?definedName(?:[\s/>])/i.test(xml)) reject("Unsupported defined formula");
+        for (const formula of xml.matchAll(/<(?:[\w.-]+:)?formula[12](?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?formula[12]>/gi)) {
+          if (!/^"[^"<>]*"$/.test(xmlAttribute(formula[1]))) reject("Unsupported validation formula");
+        }
+      }
+      if (/\.rels$/i.test(name)) checkRelationships(name, xml, Boolean(options.allowWorksheetExternalHyperlinks));
     }
+    if (allowEntry && !allowEntry(name, data)) reject("Unsupported workbook entry");
     cursor = next;
   }
   if (cursor !== end || !names.has("[Content_Types].xml") || !names.has("xl/workbook.xml")) reject("Invalid XLSX structure");

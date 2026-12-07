@@ -1,0 +1,87 @@
+import { API_ROOT } from "@/contracts";
+import type {
+  BugHuntBrief, BugHuntDraft, BugHuntResult, BugHuntRun, BugHuntScan, BugHuntStart, BugHuntTarget,
+  BugHuntProductionRun, BugHuntProductionStart, BugHuntProductionResult, BugHuntRunList, BugHuntDispatchResponse,
+} from "@/contracts/bug-hunt";
+import { apiRequest, downloadDeliverable } from "@/components/api-client";
+
+export type Brief = BugHuntBrief;
+export type Target = BugHuntTarget;
+export type Focus = Brief["focus"][number];
+export type TargetKind = Target["kind"];
+export type HuntEnvironment = { environmentId: string; name: string };
+export type Draft = BugHuntDraft;
+export type Scan = BugHuntScan;
+export type Snapshot = Brief & { targets: Target[] };
+export type RunStart = BugHuntStart | BugHuntProductionStart;
+export type RunStatus = BugHuntRun["status"] | BugHuntProductionRun["status"] | "inspecting" | "result_received";
+export type HuntResult = BugHuntResult;
+// The display uses a flattened snapshot and supports the intermediate states of the standalone UI fixture.
+export type HuntRun = Omit<BugHuntRun, "snapshot" | "status" | "snapshotHash" | "result"> & {
+  status: RunStatus;
+  snapshot: Snapshot;
+  result: BugHuntResult | BugHuntProductionResult | null;
+  deliveryStatus?: BugHuntProductionRun["deliveryStatus"];
+};
+export type RunCursor = BugHuntRunList["nextCursor"];
+export type DispatchAction = "dispatch" | "retry" | "reconcile";
+export type RunList = { runs: HuntRun[]; nextCursor: RunCursor };
+
+export interface BugHuntClient {
+  createDraft(body: Pick<Draft, "brief" | "targets">, signal: AbortSignal): Promise<Pick<Draft, "draftId" | "revision">>;
+  getDraft(id: string, signal: AbortSignal): Promise<Draft>;
+  saveDraft(id: string, body: Omit<Draft, "draftId">, signal: AbortSignal): Promise<Pick<Draft, "revision">>;
+  scan(id: string, revision: number, signal: AbortSignal): Promise<Scan>;
+  startRun(id: string, revision: number, key: string, signal: AbortSignal): Promise<RunStart>;
+  getRun(id: string, signal: AbortSignal): Promise<HuntRun>;
+  listRuns?(cursor: RunCursor, signal: AbortSignal): Promise<RunList>;
+  dispatch?(id: string, action: DispatchAction, signal: AbortSignal): Promise<BugHuntDispatchResponse>;
+  download(id: string, signal: AbortSignal): Promise<void>;
+}
+
+const root = "/bug-hunts";
+const draftPath = (id: string) => `${root}/drafts/${encodeURIComponent(id)}`;
+const runPath = (id: string) => `${root}/runs/${encodeURIComponent(id)}`;
+function displayRun(run: BugHuntRun | BugHuntProductionRun): HuntRun {
+  const { brief, targets } = run.snapshot;
+  return { ...run, snapshot: { ...brief, targets } };
+}
+export const bugHuntClient: BugHuntClient = {
+  createDraft: (body, signal) => apiRequest(`${root}/drafts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  }),
+  getDraft: (id, signal) => apiRequest(draftPath(id), { signal }),
+  saveDraft: (id, body, signal) => apiRequest(draftPath(id), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  }),
+  scan: (id, revision, signal) => apiRequest(`${draftPath(id)}/scans`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ revision }),
+    signal,
+  }),
+  startRun: (id, revision, key, signal) => apiRequest(`${draftPath(id)}/runs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+    body: JSON.stringify({ revision }),
+    signal,
+  }),
+  async getRun(id, signal) {
+    return displayRun(await apiRequest<BugHuntRun | BugHuntProductionRun>(runPath(id), { signal }));
+  },
+  async listRuns(cursor, signal) {
+    const query = new URLSearchParams({ limit: "20", ...(cursor ?? {}) });
+    const page = await apiRequest<BugHuntRunList>(`${root}/runs?${query}`, { signal });
+    return { ...page, runs: page.runs.map(displayRun) };
+  },
+  dispatch: (id, action, signal) => apiRequest(`${runPath(id)}/${action}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal,
+  }),
+  download: (id, signal) => downloadDeliverable(`${API_ROOT}${runPath(id)}/report.xlsx`, "Bug Report.xlsx", signal),
+};

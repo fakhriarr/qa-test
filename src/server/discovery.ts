@@ -81,12 +81,9 @@ const voidTags = new Set("area base br col embed hr img input link meta param so
 const ignored = new Set("head script style template noscript textarea title xmp iframe noembed noframes svg math select object dialog details".split(" "));
 const rawText = new Set("script style textarea title xmp iframe noembed noframes".split(" "));
 
-export function visibleLinkCandidates(html: string, page: URL): string[] {
-  const base = new URL(page.href);
-  base.hash = "";
+export function* staticHtmlElements(html: string) {
   const tokens = /<!--[\s\S]*?(?:-->|$)|<![^>]*>|<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^'"<>])*)>/g;
   const ancestors: { tag: string; hidden: boolean }[] = [];
-  const urls = new Set<string>();
   for (const match of html.matchAll(tokens)) {
     if (!match[2]) continue;
     const tag = match[2].toLowerCase();
@@ -103,11 +100,20 @@ export function visibleLinkCandidates(html: string, page: URL): string[] {
       const key = attr[1].toLowerCase();
       if (!attrs.has(key)) attrs.set(key, attr[2] ?? attr[3] ?? attr[4] ?? "");
     }
-    if (tag === "base" && attrs.has("href")) return [];
     const hidden = Boolean(parent?.hidden || ignored.has(tag) || attrs.has("hidden") || attrs.has("inert") ||
       attrs.get("aria-hidden")?.toLowerCase() === "true" ||
       /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(attrs.get("style") ?? ""));
     if (!voidTags.has(tag)) ancestors.push({ tag, hidden });
+    yield { tag, attrs, hidden };
+  }
+}
+
+export function visibleLinkCandidates(html: string, page: URL): string[] {
+  const base = new URL(page.href);
+  base.hash = "";
+  const urls = new Set<string>();
+  for (const { tag, attrs, hidden } of staticHtmlElements(html)) {
+    if (tag === "base" && attrs.has("href")) return [];
     // Skip constructs that depend on markup or navigation state we do not emulate.
     const raw = attrs.get("href")?.trim();
     if (hidden || tag !== "a" || !raw || attrs.has("download")) continue;

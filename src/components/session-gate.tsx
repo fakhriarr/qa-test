@@ -24,8 +24,9 @@ export default function SessionGate({ children }: { children: (context: SessionC
 
 export function DashboardSessionProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  // Login owns its session checks and invitation flow.
-  const isLogin = pathname === "/login";
+  // The fixture page owns its server-side environment guard. Render its children
+  // in Production too so Next can return the page's notFound() as an HTTP 404.
+  const bypassDashboardSession = pathname === "/login" || pathname === "/bug-hunt/fixture";
 
   const [view, setView] = useState<View>("loading");
   const [user, setUser] = useState<SessionUser | null>(null);
@@ -55,10 +56,10 @@ export function DashboardSessionProvider({ children }: { children: ReactNode }) 
   }, []);
 
   useEffect(() => {
-    if (isLogin) return;
+    if (bypassDashboardSession) return;
     void loadSession();
     return () => { seq.current++; controllerRef.current?.abort(); };
-  }, [isLogin, loadSession]);
+  }, [bypassDashboardSession, loadSession]);
 
   const onAuthFailure = useCallback((error: unknown) => {
     const next = authStateFor(error);
@@ -89,7 +90,7 @@ export function DashboardSessionProvider({ children }: { children: ReactNode }) 
     }
   }, []);
 
-  if (isLogin) return <>{children}</>;
+  if (bypassDashboardSession) return <>{children}</>;
 
   const controller = controllerRef.current;
   if (view === "ready" && user && controller) {

@@ -16,7 +16,7 @@ import {
   IconSparkles,
 } from "@/components/icons";
 
-export type ActiveNav = "overview" | "generate" | "review" | "automation";
+export type ActiveNav = "overview" | "generate" | "review" | "automation" | "bug-hunt";
 
 type DashboardShellProps = {
   active: ActiveNav;
@@ -170,6 +170,15 @@ export default function DashboardShell({
                 <IconBolt size={17} />
                 <span className="flex-1 min-w-0">Testing</span>
                 {showAutoBadge && <span className={countPillClass}>{automationBadgeCount}</span>}
+              </Link>
+              <Link
+                className={sidebarLinkBase}
+                href="/bug-hunt"
+                aria-current={active === "bug-hunt" ? "page" : undefined}
+                onClick={() => setMobileNavOpen(false)}
+              >
+                <IconSearch size={17} />
+                <span className="flex-1 min-w-0">Bug Hunt</span>
               </Link>
             </nav>
           </div>

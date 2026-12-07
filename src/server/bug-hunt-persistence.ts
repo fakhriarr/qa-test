@@ -1,0 +1,281 @@
+import "./only";
+import { randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
+import { bugHuntPublicUrl, bugHuntProductionBrief, type BugHuntBrief, type BugHuntDraft, type BugHuntScan,
+  type BugHuntTarget, type BugHuntProductionRun, type BugHuntDispatchResponse, type BugHuntProductionStart,
+  type BugHuntRunList } from "../contracts/bug-hunt";
+import { createPublicClient } from "./auth";
+import { boundedBytes, parse, rawJsonBody, trustedHost } from "./boundary";
+import { readConfig, readBugHuntWebhookConfig, type AppConfig } from "./config";
+import { bugHuntSha, validateBugHuntReportXlsx } from "./bug-hunt-xlsx";
+import { bugHuntCallbackToken, bugHuntReportToken, bugHuntStorageCapability, requireBugHuntToken,
+  sendBugHuntDispatch, verifyBugHuntCallback } from "./bug-hunt-webhook";
+import { databaseFault } from "./database-errors";
+import { readPublicHtml, staticHtmlElements, visibleLinkCandidates } from "./discovery";
+import { assert, Fault } from "./errors";
+
+const scopeSchema = z.strictObject({ revision: z.number().int().positive(), origin: z.url(), startUrl: bugHuntPublicUrl });
+
+const messages: Record<string, [number, string]> = {
+  NOT_FOUND: [404, "Sumber daya tidak tersedia."],
+  REVISION_CONFLICT: [409, "Revisi draf sudah berubah."],
+  SCOPE_DENIED: [422, "Gunakan environment standar dan URL HTTPS publik dalam origin yang sama."],
+  INVALID_TARGETS: [422, "Target anak harus merujuk ke halaman induk dalam cakupan."],
+  EMPTY_SCOPE: [422, "Pilih minimal satu fokus dan satu target."],
+};
+
+export function bugHuntPersistenceFault(error: { code?: string; message?: string }) {
+  const message = error.message && Object.hasOwn(messages, error.message) ? messages[error.message] : undefined;
+  if (message && error.code === `PT${message[0]}`) return new Fault(message[0], error.message!, message[1]);
+  return databaseFault(error);
+}
+
+const found = <T>(row: T | null): T => {
+  assert(row, 404, "NOT_FOUND", "Sumber daya tidak tersedia.");
+  return row;
+};
+
+export function buildReadOnlyInventory(html: string, start: URL, allowedUrls: string[] | null, revision: number): BugHuntScan {
+  const exactUrls = new Set(allowedUrls ?? []);
+  const allow = (url: URL) => {
+    const source = new URL(url.href);
+    source.hash = "";
+    return !url.username && !url.password && !url.search && url.origin === start.origin && (!allowedUrls || exactUrls.has(source.href));
+  };
+  const page: BugHuntTarget = {
+    id: randomUUID(), kind: "page", parentId: null, label: start.pathname,
+    url: start.href, locator: null, source: "scan", selected: true,
+  };
+  const targets = [page];
+  const anchorIds = new Set<string>();
+  const warnings = ["Inventaris HTML statis. JavaScript, interaksi, dan halaman tertaut belum diperiksa."];
+  for (const candidate of visibleLinkCandidates(html, start)) {
+    if (targets.length >= 100) break;
+    const url = new URL(candidate);
+    if (!allow(url) || url.href.length > 2048) continue;
+    const document = new URL(url.href);
+    document.hash = "";
+    if (url.hash && document.href !== start.href) continue;
+    if (url.hash) {
+      try { anchorIds.add(decodeURIComponent(url.hash.slice(1))); }
+      catch { continue; }
+    }
+    targets.push({ ...page, id: randomUUID(), url: url.href,
+      kind: url.hash ? "anchor" : "page", parentId: url.hash ? page.id : null,
+      label: (url.hash || url.pathname).slice(0, 200), selected: Boolean(url.hash) });
+  }
+  for (const { tag, attrs, hidden } of staticHtmlElements(html)) {
+    if (targets.length >= 100) break;
+    if (hidden) continue;
+    const popup = (tag === "button" || attrs.get("role") === "button") &&
+      attrs.get("aria-haspopup")?.toLowerCase() === "dialog";
+    const section = /^(section|article|main|aside|header|footer|nav)$/.test(tag);
+    if (!popup && !section) continue;
+    const id = attrs.get("id");
+    if (!popup && id && anchorIds.has(id)) continue;
+    const locator = id && /^[A-Za-z_][A-Za-z0-9_-]{0,100}$/.test(id) ? "#" + id : null;
+    const label = (attrs.get("aria-label")?.trim() || id || (popup ? "Pemicu dialog" : tag)).slice(0, 200);
+    targets.push({ ...page, id: randomUUID(), kind: popup ? "popup_trigger" : "section", label, locator, parentId: page.id });
+  }
+  return { scanId: randomUUID(), revision, targets, warnings, partial: true };
+}
+
+const bucket = "qa-bug-hunt-reports";
+const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+type ArtifactRow = { file_name: "Bug Report.xlsx"; sha256: string; size_bytes: number; ready_at: string | null; object_name: string };
+type RunRow = {
+  run_id: string; status: BugHuntProductionRun["status"]; delivery_status: BugHuntProductionRun["deliveryStatus"];
+  result: BugHuntProductionRun["result"]; last_error: BugHuntProductionRun["error"]; version: number;
+  created_at: string; updated_at: string;
+  snapshot: { snapshot: BugHuntProductionRun["snapshot"]; sha256: string }; artifact: ArtifactRow | null;
+};
+const runColumns = "run_id,status,delivery_status,result,last_error,version,created_at,updated_at,snapshot:qa_bug_hunt_snapshots!inner(snapshot,sha256),artifact:qa_bug_hunt_artifacts(file_name,sha256,size_bytes,ready_at,object_name)";
+const artifactDto = (a: ArtifactRow) => ({ fileName: a.file_name, sha256: a.sha256, sizeBytes: a.size_bytes, status: "ready" as const });
+function runDto(r: RunRow): BugHuntProductionRun {
+  return { runId: r.run_id, status: r.status, deliveryStatus: r.delivery_status, snapshot: r.snapshot.snapshot,
+    snapshotHash: r.snapshot.sha256, result: r.result, error: r.last_error, version: r.version,
+    createdAt: r.created_at, updatedAt: r.updated_at, artifact: r.artifact?.ready_at ? artifactDto(r.artifact) : null };
+}
+
+export class BugHuntPersistentStore {
+  constructor(private client: SupabaseClient, private readHtml = readPublicHtml) {}
+
+  private async rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
+    const { error, data } = await this.client.rpc(name, args);
+    if (error) throw bugHuntPersistenceFault(error);
+    assert(data, 503, "DATABASE_UNAVAILABLE", "Layanan data atau migrasi belum siap.");
+    return data as T;
+  }
+
+  async createDraft(_ownerId: string, brief: BugHuntBrief, targets: BugHuntTarget[]) {
+    parse(bugHuntProductionBrief, brief);
+    const { draftId, revision } = await this.rpc<BugHuntDraft>("qa_bug_hunt_write_draft",
+      { p_id: null, p_revision: null, p_brief: brief, p_targets: targets });
+    return { draftId, revision };
+  }
+
+  async replaceDraft(_ownerId: string, draftId: string, revision: number, brief: BugHuntBrief, targets: BugHuntTarget[]) {
+    parse(bugHuntProductionBrief, brief);
+    return this.rpc<BugHuntDraft>("qa_bug_hunt_write_draft",
+      { p_id: draftId, p_revision: revision, p_brief: brief, p_targets: targets });
+  }
+
+  async getDraft(ownerId: string, draftId: string): Promise<BugHuntDraft> {
+    const { error, data } = await this.client.from("qa_bug_hunt_drafts").select("draft_id,revision,brief,targets")
+      .eq("owner_id", ownerId).eq("draft_id", draftId).maybeSingle();
+    if (error) throw bugHuntPersistenceFault(error);
+    const draft = found(data);
+    return { draftId: draft.draft_id, revision: draft.revision, brief: draft.brief, targets: draft.targets };
+  }
+
+  async scan(_ownerId: string, draftId: string, revision: number): Promise<BugHuntScan> {
+    const resolveScope = async () => {
+      const row = scopeSchema.safeParse(await this.rpc<unknown>("qa_bug_hunt_scan_scope", { p_id: draftId, p_revision: revision }));
+      assert(row.success && new URL(row.data.startUrl).origin === row.data.origin,
+        422, "SCOPE_DENIED", "Cakupan scan tidak valid.");
+      return row.data;
+    };
+    const scope = await resolveScope(), start = new URL(scope.startUrl);
+    const { html, url } = await this.readHtml(start.href).catch(error => {
+      if (error instanceof Fault && ["DISCOVERY_UNAVAILABLE", "DISCOVERY_TARGET_DENIED"].includes(error.code)) {
+        throw new Fault(422, "SCAN_UNAVAILABLE", "HTML tidak dapat dibaca. Tambahkan target manual.");
+      }
+      throw error;
+    });
+    assert(url.href === start.href, 422, "SCAN_UNAVAILABLE", "Respons HTML tidak sesuai dengan URL awal.");
+    const current = await resolveScope();
+    assert(current.revision === scope.revision && current.startUrl === scope.startUrl, 409,
+      "REVISION_CONFLICT", "Draf berubah saat scan berlangsung.");
+    return buildReadOnlyInventory(html, start, null, revision);
+  }
+
+  async start(ownerId: string, draftId: string, revision: number, key: string): Promise<BugHuntProductionStart> {
+    // Never lock a new snapshot when dispatch cannot be configured.
+    readBugHuntWebhookConfig();
+    const started = await this.rpc<BugHuntProductionStart>("qa_bug_hunt_start", { p_id: draftId, p_revision: revision, p_key: key });
+    if (started.replay) return { ...started, deliveryStatus: (await this.getRun(ownerId, started.runId)).deliveryStatus };
+    const dispatched = await this.dispatch(ownerId, started.runId);
+    return { ...started, status: dispatched.status, deliveryStatus: dispatched.deliveryStatus };
+  }
+
+  async getRun(ownerId: string, runId: string): Promise<BugHuntProductionRun> {
+    const { error, data } = await this.client.from("qa_bug_hunt_runs").select(runColumns)
+      .eq("owner_id", ownerId).eq("run_id", runId).maybeSingle<RunRow>();
+    if (error) throw bugHuntPersistenceFault(error);
+    return runDto(found(data));
+  }
+
+  async listRuns(ownerId: string, input: { limit: number; before?: string; beforeId?: string }): Promise<BugHuntRunList> {
+    let query = this.client.from("qa_bug_hunt_runs").select(runColumns).eq("owner_id", ownerId);
+    if (input.before && input.beforeId) query = query.or(`created_at.lt.${input.before},and(created_at.eq.${input.before},run_id.lt.${input.beforeId})`);
+    const { data, error } = await query.order("created_at", { ascending: false }).order("run_id", { ascending: false })
+      .limit(input.limit + 1).returns<RunRow[]>();
+    if (error) throw bugHuntPersistenceFault(error);
+    const rows = found(data), page = rows.slice(0, input.limit), last = page.at(-1);
+    return { runs: page.map(runDto), nextCursor: rows.length > input.limit && last
+      ? { before: last.created_at, beforeId: last.run_id } : null };
+  }
+
+  async dispatch(ownerId: string, runId: string, action: "dispatch" | "retry" | "reconcile" = "dispatch"): Promise<BugHuntDispatchResponse> {
+    const webhook = readBugHuntWebhookConfig(), config = readConfig(), run = await this.getRun(ownerId, runId);
+    const token = bugHuntCallbackToken(webhook.callbackKeyMaterial, runId, run.snapshot.snapshotId);
+    const claim = await this.rpc<{ attemptId: string | null; replay: boolean; status: BugHuntProductionRun["status"]; deliveryStatus: BugHuntProductionRun["deliveryStatus"] }>(
+      "qa_bug_hunt_claim_dispatch", { p_run_id: runId, p_callback_token_hash: bugHuntSha(token),
+        p_storage_cap_hash: bugHuntSha(bugHuntStorageCapability(webhook.callbackKeyMaterial, runId)),
+        p_retry: action === "retry", p_reconcile: action === "reconcile" });
+    if (claim.replay) return { runId, status: claim.status, deliveryStatus: claim.deliveryStatus, replay: true };
+    const outcome = await sendBugHuntDispatch(config.origin, webhook, run);
+    return this.rpc<BugHuntDispatchResponse>("qa_bug_hunt_record_webhook_outcome", {
+      p_run_id: runId, p_attempt_id: claim.attemptId, p_outcome: outcome.outcome,
+      p_error_code: outcome.outcome === "rejected" ? outcome.code : null,
+      p_error_message: outcome.outcome === "rejected" ? outcome.message : null,
+    });
+  }
+
+  async downloadReport(ownerId: string, runId: string, config: AppConfig): Promise<Buffer> {
+    const run = await this.getRun(ownerId, runId);
+    assert(run.status === "ready" && run.artifact, 409, "ARTIFACT_NOT_READY", "Laporan belum siap.");
+    const { data: auth, error } = await this.client.auth.getSession();
+    assert(!error && auth.session?.access_token && auth.session.user.id === ownerId, 401, "AUTH_REQUIRED", "Sesi berakhir.");
+    const path = `${ownerId}/${runId}/report.xlsx`;
+    let response = await fetch(new URL(`/storage/v1/object/authenticated/${bucket}/${path}`, config.supabaseUrl), {
+      headers: { apikey: config.publishableKey, Authorization: `Bearer ${auth.session.access_token}` }, cache: "no-store",
+      redirect: "error", signal: AbortSignal.timeout(8000),
+    }).catch(() => null);
+    if (response && [400, 403, 404].includes(response.status)) {
+      await response.body?.cancel().catch(() => {});
+      const cap = bugHuntStorageCapability(readBugHuntWebhookConfig().callbackKeyMaterial, runId);
+      const fallback = await createPublicClient(config, { "x-qa-storage-capability": cap }).storage.from(bucket).download(path);
+      response = fallback.data ? new Response(fallback.data) : null;
+    }
+    assert(response?.ok, 503, "ARTIFACT_STORAGE_UNAVAILABLE", "Laporan tidak dapat diunduh.");
+    const bytes = await boundedBytes(response, 3145728);
+    assert(bytes.length === run.artifact.sizeBytes && bugHuntSha(bytes) === run.artifact.sha256,
+      503, "ARTIFACT_INTEGRITY_FAILED", "Integritas laporan gagal.");
+    return bytes;
+  }
+}
+
+export async function handleBugHuntMachine(request: Request): Promise<Response> {
+  const config = readConfig();
+  trustedHost(request, config.origin);
+  assert(!request.headers.has("origin") && !request.headers.has("cookie"), 403, "MACHINE_REQUEST_REQUIRED", "Gunakan callback mesin tanpa cookie dan Origin.");
+  const path = new URL(request.url);
+  assert(!path.search, 400, "INVALID_REQUEST", "Parameter query tidak didukung.");
+  if (path.pathname === "/api/v1/callbacks/bug-hunt") {
+    assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Gunakan POST.");
+    const { rawBytes, json } = await rawJsonBody(request);
+    const { event, token } = verifyBugHuntCallback(readBugHuntWebhookConfig(), request, rawBytes, json);
+    const applied = await createPublicClient(config).rpc("qa_apply_bug_hunt_callback", { p_callback_token: token, p_event: event });
+    if (applied.error) throw bugHuntPersistenceFault(applied.error);
+    return Response.json(applied.data, { headers: { "Cache-Control": "no-store" } });
+  }
+  const match = path.pathname.match(/^\/api\/v1\/callbacks\/bug-hunt\/runs\/([^/]+)\/report$/);
+  assert(match, 404, "ROUTE_NOT_FOUND", "Endpoint tidak ditemukan.");
+  assert(request.method === "PUT", 405, "METHOD_NOT_ALLOWED", "Gunakan PUT.");
+  const runId = parse(z.uuid(), match[1]);
+  const webhook = readBugHuntWebhookConfig(), cap = bugHuntStorageCapability(webhook.callbackKeyMaterial, runId);
+  const client = createPublicClient(config, { "x-qa-storage-capability": cap });
+  const context = await client.rpc("qa_bug_hunt_upload_context", { p_run_id: runId });
+  if (context.error) throw bugHuntPersistenceFault(context.error);
+  assert(context.data, 404, "NOT_FOUND", "Run tidak tersedia.");
+  const token = bugHuntCallbackToken(webhook.callbackKeyMaterial, runId, context.data.snapshotId);
+  requireBugHuntToken(request.headers.get("authorization")?.match(/^Bearer ([0-9a-f]{64})$/)?.[1] ?? null, bugHuntReportToken(token, runId));
+  assert(["report_pending", "ready"].includes(context.data.status) && Number.isInteger(context.data.verifiedBugCount),
+    409, "ARTIFACT_NOT_READY", "Kirim hasil terverifikasi sebelum laporan XLSX.");
+  const type = request.headers.get("content-type") ?? "";
+  assert(/^multipart\/form-data\s*;/i.test(type), 415, "MULTIPART_REQUIRED", "Gunakan multipart/form-data.");
+  const raw = await boundedBytes(request, 3145728 + 65536);
+  const form = await new Response(new Uint8Array(raw), { headers: { "Content-Type": type } }).formData()
+    .catch(() => { throw new Fault(400, "INVALID_MULTIPART", "Form multipart tidak valid."); });
+  const entries = [...form.entries()], file = form.get("file"), sha = form.get("sha256");
+  assert(entries.length === 2 && new Set(entries.map(([name]) => name)).size === 2 && file instanceof File &&
+    typeof sha === "string" && /^[0-9a-f]{64}$/.test(sha), 400, "INVALID_MULTIPART", "Kirim satu file dan satu sha256.");
+  assert(file.name === "Bug Report.xlsx" && file.size > 0, 422, "INVALID_WORKBOOK", "Gunakan Bug Report.xlsx.");
+  assert(file.size <= 3145728, 413, "BODY_TOO_LARGE", "File melebihi 3 MiB.");
+  const bytes = Buffer.from(await file.arrayBuffer());
+  assert(bugHuntSha(bytes) === sha, 422, "HASH_MISMATCH", "SHA-256 file tidak cocok.");
+  try { await validateBugHuntReportXlsx(bytes, context.data.verifiedBugCount); }
+  catch { throw new Fault(422, "INVALID_WORKBOOK", "XLSX tidak sesuai skema 12 kolom atau verifiedBugCount."); }
+  return Response.json(await storeBugHuntReport(client, runId, bytes, sha), { headers: { "Cache-Control": "no-store" } });
+}
+
+// Reserve before Storage I/O; after a partial failure only the same immutable bytes may finish this run.
+export async function storeBugHuntReport(client: SupabaseClient, runId: string, bytes: Buffer, sha: string) {
+  const identity = { p_run_id: runId };
+  const reserved = await client.rpc("qa_reserve_bug_hunt_artifact", { ...identity, p_name: "Bug Report.xlsx", p_size: bytes.length, p_sha: sha });
+  if (reserved.error) throw bugHuntPersistenceFault(reserved.error);
+  const row = reserved.data.artifact as ArtifactRow;
+  if (row.ready_at) return { artifact: artifactDto(row), replay: true };
+  const storage = client.storage.from(bucket);
+  const upload = await storage.upload(row.object_name, new Uint8Array(bytes), { contentType: mime, upsert: false });
+  if (upload.error) {
+    const existing = await storage.download(row.object_name);
+    assert(existing.data && existing.data.size === bytes.length && bugHuntSha(Buffer.from(await existing.data.arrayBuffer())) === sha,
+      503, "ARTIFACT_STORAGE_UNAVAILABLE", "Ulangi upload dengan file yang sama, tanpa mengulang hunting.");
+  }
+  const finished = await client.rpc("qa_finish_bug_hunt_artifact", { ...identity, p_sha: sha });
+  if (finished.error) throw bugHuntPersistenceFault(finished.error);
+  return { artifact: artifactDto(finished.data.artifact), replay: Boolean(reserved.data.replay || upload.error || finished.data.replay) };
+}

@@ -35,3 +35,15 @@ export function readWebhookConfig(env: Record<string, string | undefined> = proc
       ));
   return { webhookUrl: parsed.toString(), webhookSecret, callbackKeyMaterial };
 }
+
+export function readBugHuntWebhookConfig(env: Record<string, string | undefined> = process.env): WebhookConfig {
+  const config = readWebhookConfig({
+    QA_WEBHOOK_URL: env.QA_BUG_HUNT_WEBHOOK_URL,
+    QA_WEBHOOK_SECRET: env.QA_BUG_HUNT_WEBHOOK_SECRET,
+    QA_CALLBACK_SECRET: env.QA_BUG_HUNT_CALLBACK_SECRET,
+  });
+  if (!env.QA_BUG_HUNT_CALLBACK_SECRET?.trim()) config.callbackKeyMaterial = new Uint8Array(hkdfSync(
+    "sha256", Buffer.from(config.webhookSecret), "qa-bug-hunt:callback-subkey-salt:v1", "qa-bug-hunt:callback-key-material:v1", 32,
+  ));
+  return config;
+}
