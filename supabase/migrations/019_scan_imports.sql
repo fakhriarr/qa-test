@@ -13,9 +13,10 @@ CREATE TABLE public.qa_bug_hunt_scan_imports (
 );
 ALTER TABLE public.qa_bug_hunt_scan_imports ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.qa_bug_hunt_scan_imports FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON public.qa_bug_hunt_scan_imports TO authenticated;
+-- anon SELECT exists so the upsert RETURNING clause passes; writes stay token-guarded in the app.
+GRANT SELECT ON public.qa_bug_hunt_scan_imports TO authenticated, anon;
 GRANT INSERT, UPDATE ON public.qa_bug_hunt_scan_imports TO anon;
-CREATE POLICY qa_bug_hunt_scan_imports_read ON public.qa_bug_hunt_scan_imports FOR SELECT TO authenticated
+CREATE POLICY qa_bug_hunt_scan_imports_read ON public.qa_bug_hunt_scan_imports FOR SELECT TO authenticated, anon
   USING (true);
 CREATE POLICY qa_bug_hunt_scan_imports_insert ON public.qa_bug_hunt_scan_imports FOR INSERT TO anon
   WITH CHECK (true);

@@ -28,8 +28,8 @@ Import kedaluwarsa tidak di-TTL: klik bookmarklet lagi = refresh (upsert).
 ## Migrasi & environment
 
 - `supabase/migrations/019_scan_imports.sql` — tabel additive + RLS: SELECT untuk `authenticated`
-  (dibaca store sesi), INSERT/UPDATE untuk `anon` (endpoint mesin via publishable key; token dijaga
-  di lapisan aplikasi).
+  (dibaca store sesi) dan `anon` (hanya demi klausa RETURNING pada upsert; policy `USING (true)`),
+  INSERT/UPDATE untuk `anon` (endpoint mesin via publishable key; token dijaga di lapisan aplikasi).
 - `QA_SCAN_IMPORT_TOKEN` — token acak (mis. `openssl rand -hex 24`), scope Production/Preview di
   Vercel. Template `.env.example` sengaja kosong.
 
