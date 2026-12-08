@@ -221,9 +221,20 @@ test("ScanImportHint renders the draggable bookmarklet link with a surviving jav
   assert.ok(html.includes("bookmark bar"));
 });
 
-test("readScanImportLinks reuses the bookmarklet inventory and filters cross-origin links", async t => {
+test("readScanImportLinks includes main URL, same-origin links and popup anchors", async t => {
   t.after(setEnv(configuredEnv(token)));
-  const row = { payload: { ...payload, links: [...payload.links, "https://other.example.com/x"] } };
+  const row = {
+    payload: {
+      ...payload,
+      links: [...payload.links, "https://other.example.com/x"],
+      popups: [
+        ...payload.popups,
+        { label: "Tanpa locator", parentUrl: startUrl, triggerLabel: null, triggerSelector: null, locator: null },
+        { label: "Cross origin", parentUrl: "https://other.example.com/", triggerLabel: null, triggerSelector: null, locator: "#x" },
+      ],
+    },
+  };
+  const expected = [startUrl, ...payload.links, startUrl + "#kontak"];
   const seen: string[] = [];
   const clientFrom = (data: { payload: unknown } | null) => ({
     from: (table: string) => {
@@ -238,11 +249,23 @@ test("readScanImportLinks reuses the bookmarklet inventory and filters cross-ori
       };
     },
   });
-  assert.deepEqual(await readScanImportLinks(clientFrom(row) as unknown as SupabaseClient, startUrl), payload.links);
+  assert.deepEqual(await readScanImportLinks(clientFrom(row) as unknown as SupabaseClient, startUrl), expected);
   // Request wizard accepts URLs without a trailing slash or with query params; canonicalize to match start_url.
-  assert.deepEqual(await readScanImportLinks(clientFrom(row) as unknown as SupabaseClient, startUrl.replace(/\/$/, "")), payload.links);
-  assert.deepEqual(await readScanImportLinks(clientFrom(row) as unknown as SupabaseClient, "https://TARGET.EXAMPLE.COM/?ref=wizard"), payload.links);
+  assert.deepEqual(await readScanImportLinks(clientFrom(row) as unknown as SupabaseClient, startUrl.replace(/\/$/, "")), expected);
+  assert.deepEqual(await readScanImportLinks(clientFrom(row) as unknown as SupabaseClient, "https://TARGET.EXAMPLE.COM/?ref=wizard"), expected);
   assert.deepEqual(seen, [startUrl, startUrl, startUrl]);
+
+  // One-page site with 0 links and 1 popup still produces main URL + popup anchor.
+  const onePage = clientFrom({
+    payload: {
+      ...payload,
+      links: [],
+      sections: [],
+      popups: [{ label: "Send Inquiry", parentUrl: startUrl, triggerLabel: null, triggerSelector: null, locator: "#inquiry-dialog" }],
+    },
+  });
+  assert.deepEqual(await readScanImportLinks(onePage as unknown as SupabaseClient, startUrl), [startUrl, startUrl + "#inquiry-dialog"]);
+
   assert.equal(await readScanImportLinks(clientFrom(null) as unknown as SupabaseClient, startUrl), null);
   const bad = clientFrom({ payload: { links: "bukan-array" } });
   assert.equal(await readScanImportLinks(bad as unknown as SupabaseClient, startUrl), null);

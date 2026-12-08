@@ -2,6 +2,7 @@ import "./only";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { scanImportSchema } from "../contracts/bug-hunt";
+import { scopeUrl } from "../contracts/requests";
 import { createPublicClient } from "./auth";
 import { boundedBytes, trustedHost } from "./boundary";
 import { readConfig, readScanImportToken, type AppConfig } from "./config";
@@ -200,9 +201,12 @@ function canonicalImportKey(raw: string): string | null {
   }
 }
 
+const HASH_ID_LOCATOR = /^#[A-Za-z_][A-Za-z0-9_-]{0,100}$/;
+
 // Flat URL candidates for the Generate Test Case flow: reuses the bookmarklet import
 // inventory (same table and key as the Bug Hunt scan) so Cloudflare-challenged targets
-// can populate scope candidates without a server-side fetch.
+// and one-page sites populate scope candidates (main URL + links + popup anchors)
+// without a server-side fetch.
 export async function readScanImportLinks(client: SupabaseClient, startUrl: string): Promise<string[] | null> {
   const key = canonicalImportKey(startUrl);
   if (!key) return null;
@@ -212,7 +216,20 @@ export async function readScanImportLinks(client: SupabaseClient, startUrl: stri
   const parsed = scanImportSchema.safeParse(data.payload);
   if (!parsed.success) return null;
   const origin = new URL(key).origin;
-  return parsed.data.links.filter(link => {
-    try { return new URL(link).origin === origin; } catch { return false; }
-  });
+  const candidates = new Set<string>();
+  const add = (candidate: string) => {
+    if (candidates.size >= 100) return;
+    try {
+      if (new URL(candidate).origin === origin && scopeUrl.safeParse(candidate).success) candidates.add(candidate);
+    } catch { /* ignore invalid candidate */ }
+  };
+  add(key);
+  for (const link of parsed.data.links) add(link);
+  for (const popup of parsed.data.popups) {
+    if (!popup.locator || !HASH_ID_LOCATOR.test(popup.locator)) continue;
+    const base = canonicalImportKey(popup.parentUrl);
+    if (!base) continue;
+    add(base + popup.locator);
+  }
+  return [...candidates];
 }
