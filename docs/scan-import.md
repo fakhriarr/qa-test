@@ -17,6 +17,7 @@ Server hanya memvalidasi dan menyimpan — tidak ada crawling dari container.
 - Batas: body 256 KiB (`413 BODY_TOO_LARGE`), `Content-Type: application/json` (`415`), tanpa query string.
 - Kontrak payload = bentuk `DeepScanResult` + `startUrl`: `startUrl` (kanonik, `bugHuntPublicUrl`), `finalUrl`, `links` ≤100, `sections` ≤100 (`label`, `locator`, `url`), `popups` ≤100, `warnings` ≤10.
 - Skrip bookmarklet mendeteksi halaman challenge (`Just a moment…`) dan tidak mengirim bila verifikasi belum selesai.
+- Deteksi popup: dialog yang terbuka, dialog **tertutup** yang membawa konten (form/heading/label/id — mis. modal form "Contact Us"), dan trigger ber-atribut dialog tanpa filter kata "risky" (bookmarklet tidak mengklik). Worker deep scan memakai aturan dialog tertutup yang sama.
 
 ## Consumption (scan Bug Hunt)
 

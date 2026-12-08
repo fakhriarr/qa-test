@@ -89,19 +89,24 @@ export function bookmarkletScript(config: AppConfig, token: string | null): stri
     seenPopup[key] = 1;
     popups.push({ label: label, parentUrl: baseHref, triggerLabel: null, triggerSelector: null, locator: locator });
   }
-  document.querySelectorAll("dialog[open], [role='dialog'], [aria-modal='true']").forEach(function (el) {
-    if (!isVisible(el)) return;
+  // Dialogs/modals: open ones as before; closed ones (hidden until triggered) count when they
+  // carry content (form/heading/label/id) — e.g. a "Contact Us" form modal on the page.
+  document.querySelectorAll("dialog, [role='dialog'], [aria-modal='true']").forEach(function (el) {
+    var open = el.tagName === "DIALOG" ? el.hasAttribute("open") : isVisible(el);
     var id = (el.getAttribute("id") || "").trim();
     var heading = el.querySelector("h1, h2, h3, [role='heading']");
-    addPopup(clean(el.getAttribute("aria-label") || (heading && heading.textContent) || id) || "Popup awal",
-      id && validId(id) ? "#" + id : null);
+    var form = el.querySelector("form");
+    if (!open && !heading && !form && !el.getAttribute("aria-label")) return;
+    var label = clean(el.getAttribute("aria-label") || (heading && heading.textContent)
+      || (form && form.getAttribute("aria-label")) || id || (open ? "Popup awal" : "Dialog tertutup"));
+    addPopup(label || (open ? "Popup awal" : "Dialog tertutup"), id && validId(id) ? "#" + id : null);
   });
-  var risky = /\b(submit|delete|remove|logout|log out|sign ?out|keluar|pay|bayar|checkout|send|kirim|contact|hapus|save|simpan|confirm|order|beli)\b/i;
+  // Triggers: no risky-word filter — the bookmarklet never clicks, so a "Contact Us" trigger
+  // is a candidate like any other.
   document.querySelectorAll("button, [role='button'], [aria-haspopup], [popovertarget], [data-bs-toggle='modal'], [data-bs-toggle='offcanvas']").forEach(function (el) {
     if (popups.length >= 30 || !isVisible(el)) return;
     if (el.closest("form") && (el.getAttribute("type") || "").toLowerCase() === "submit") return;
     var text = clean(el.getAttribute("aria-label") || el.textContent || el.getAttribute("title"));
-    if (risky.test(text + " " + (el.id || "") + " " + (el.getAttribute("name") || ""))) return;
     if (!el.hasAttribute("aria-haspopup") && !el.hasAttribute("popovertarget") && !el.hasAttribute("aria-controls") && !el.hasAttribute("data-bs-toggle")) return;
     var id = (el.getAttribute("id") || "").trim();
     var ref = (el.getAttribute("popovertarget") || el.getAttribute("data-bs-target") || el.getAttribute("aria-controls") || el.getAttribute("data-modal-target") || "").replace(/^#/, "");

@@ -110,6 +110,9 @@ test("GET serves the bookmarklet script and machine routes reject wrong host, me
   assert.ok(script.includes(token));
   assert.ok(script.includes("querySelectorAll"));
   assert.ok(script.includes("qa-scan-import-toast"));
+  // Closed-dialog rule (form modals like "Contact Us") and no risky-word filter (bookmarklet never clicks).
+  assert.ok(script.includes("dialog, [role='dialog'], [aria-modal='true']"));
+  assert.ok(!script.includes("risky.test"));
   assert.doesNotThrow(() => new Function(script));
   const hostMismatch = new Request(origin + "/api/v1/scan-import", { headers: { host: "other.example.com" } });
   assert.equal((await handleScanImport(hostMismatch)).status, 403);
