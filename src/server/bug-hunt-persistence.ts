@@ -12,7 +12,7 @@ import { bugHuntSha, validateBugHuntReportXlsx } from "./bug-hunt-xlsx";
 import { bugHuntCallbackToken, bugHuntReportToken, bugHuntStorageCapability, requireBugHuntToken,
   sendBugHuntDispatch, verifyBugHuntCallback } from "./bug-hunt-webhook";
 import { databaseFault } from "./database-errors";
-import { discoverSitemapLinks, readPublicHtml, staticHtmlElements, visibleLinkCandidates } from "./discovery";
+import { callDeepScanWorker, discoverSitemapLinks, readPublicHtml, staticHtmlElements, visibleLinkCandidates, type DeepScanResult } from "./discovery";
 import { assert, Fault } from "./errors";
 
 const scopeSchema = z.strictObject({ revision: z.number().int().positive(), origin: z.url(), startUrl: bugHuntPublicUrl });
@@ -132,6 +132,66 @@ function runDto(r: RunRow): BugHuntProductionRun {
     createdAt: r.created_at, updatedAt: r.updated_at, artifact: r.artifact?.ready_at ? artifactDto(r.artifact) : null };
 }
 
+export function buildDeepScanInventory(deep: DeepScanResult, start: URL, revision: number): BugHuntScan {
+  const finalUrl = new URL(deep.finalUrl);
+  finalUrl.hash = "";
+  const page: BugHuntTarget = {
+    id: randomUUID(), kind: "page", parentId: null, label: finalUrl.pathname,
+    url: finalUrl.href, locator: null, source: "scan", selected: true,
+  };
+  const targets: BugHuntTarget[] = [page];
+  const seenUrls = new Set<string>([finalUrl.href]);
+  const anchorIds = new Set<string>();
+  const seenPopups = new Set<string>();
+
+  for (const raw of deep.links) {
+    if (targets.length >= 100) break;
+    let url: URL;
+    try { url = new URL(raw); }
+    catch { continue; }
+    if (url.username || url.password || url.search || url.origin !== start.origin || url.href.length > 2048 || seenUrls.has(url.href)) continue;
+    const doc = new URL(url.href);
+    doc.hash = "";
+    if (url.hash && doc.href !== finalUrl.href) continue;
+    if (url.hash) {
+      try { anchorIds.add(decodeURIComponent(url.hash.slice(1))); }
+      catch { continue; }
+    }
+    seenUrls.add(url.href);
+    targets.push({
+      ...page, id: randomUUID(), url: url.href,
+      kind: url.hash ? "anchor" : "page", parentId: url.hash ? page.id : null,
+      label: (url.hash || url.pathname).slice(0, 200), selected: Boolean(url.hash),
+    });
+  }
+
+  for (const sec of deep.sections) {
+    if (targets.length >= 100) break;
+    const locator = typeof sec.locator === "string" && /^#[A-Za-z_][A-Za-z0-9_-]{0,100}$/.test(sec.locator) ? sec.locator : null;
+    if (locator && anchorIds.has(locator.slice(1))) continue;
+    const label = (sec.label || locator || "section").trim().slice(0, 200);
+    if (!label) continue;
+    targets.push({ ...page, id: randomUUID(), kind: "section", label, locator, parentId: page.id, selected: true });
+  }
+
+  for (const pop of deep.popups) {
+    if (targets.length >= 100) break;
+    const locator = typeof pop.locator === "string" && pop.locator.trim().length > 0 && pop.locator.trim().length <= 500
+      ? pop.locator.trim() : null;
+    const label = (pop.label || pop.triggerLabel || "Popup").trim().slice(0, 200);
+    if (!label) continue;
+    const key = (locator || label).toLowerCase();
+    if (seenPopups.has(key)) continue;
+    seenPopups.add(key);
+    targets.push({ ...page, id: randomUUID(), kind: "popup_trigger", label, locator, parentId: page.id, selected: true });
+  }
+
+  const warnings = deep.warnings.length > 0
+    ? deep.warnings
+    : ["Inventaris Deep Scan (headless Chromium read-only)."];
+  return { scanId: randomUUID(), revision, targets, warnings, partial: true };
+}
+
 export class BugHuntPersistentStore {
   constructor(
     private client: SupabaseClient,
@@ -139,6 +199,9 @@ export class BugHuntPersistentStore {
     private readSitemap: (page: URL) => Promise<string[]> = readHtml === readPublicHtml
       ? discoverSitemapLinks
       : async () => [],
+    private runDeepScan: (url: string) => Promise<DeepScanResult | null> = readHtml === readPublicHtml
+      ? (u: string) => callDeepScanWorker(u)
+      : async () => null,
   ) {}
 
   private async rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
@@ -177,18 +240,37 @@ export class BugHuntPersistentStore {
       return row.data;
     };
     const scope = await resolveScope(), start = new URL(scope.startUrl);
-    const { html, url } = await this.readHtml(start.href).catch(error => {
+    let fastScan: BugHuntScan | null = null;
+    let fastError: unknown = null;
+    try {
+      const { html, url } = await this.readHtml(start.href);
+      assert(url.origin === start.origin, 422, "SCAN_UNAVAILABLE", "Respons HTML tidak sesuai dengan origin URL awal.");
+      const sitemapUrls = await this.readSitemap(url).catch(() => []);
+      fastScan = buildReadOnlyInventory(html, url, null, revision, sitemapUrls);
+    } catch (error) {
       if (error instanceof Fault && ["DISCOVERY_UNAVAILABLE", "DISCOVERY_TARGET_DENIED"].includes(error.code)) {
-        throw new Fault(422, "SCAN_UNAVAILABLE", "HTML tidak dapat dibaca. Tambahkan target manual.");
+        fastError = new Fault(422, "SCAN_UNAVAILABLE", "HTML tidak dapat dibaca. Tambahkan target manual.");
+      } else {
+        throw error;
       }
-      throw error;
-    });
-    assert(url.origin === start.origin, 422, "SCAN_UNAVAILABLE", "Respons HTML tidak sesuai dengan origin URL awal.");
-    const sitemapUrls = await this.readSitemap(url).catch(() => []);
+    }
+
+    let result = fastScan;
+    if (!result || result.targets.length <= 1) {
+      const deep = await this.runDeepScan(start.href).catch(() => null);
+      if (deep) {
+        const deepUrl = new URL(deep.finalUrl);
+        if (deepUrl.origin === start.origin) {
+          result = buildDeepScanInventory(deep, start, revision);
+        }
+      }
+    }
+    if (!result) throw fastError ?? new Fault(422, "SCAN_UNAVAILABLE", "HTML tidak dapat dibaca. Tambahkan target manual.");
+
     const current = await resolveScope();
     assert(current.revision === scope.revision && current.startUrl === scope.startUrl, 409,
       "REVISION_CONFLICT", "Draf berubah saat scan berlangsung.");
-    return buildReadOnlyInventory(html, url, null, revision, sitemapUrls);
+    return result;
   }
 
   async start(ownerId: string, draftId: string, revision: number, key: string): Promise<BugHuntProductionStart> {

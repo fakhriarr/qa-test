@@ -1,4 +1,5 @@
 import "./only";
+import { createHmac } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
@@ -305,14 +306,131 @@ export async function readPublicHtml(target: string, deps?: PublicFetchDeps): Pr
   return { html: text, url };
 }
 
-export async function discoverLinks(target: string, deps?: PublicFetchDeps): Promise<string[]> {
-  const { html, url } = await readPublicHtml(target, deps);
-  const links = new Set<string>(visibleLinkCandidates(html, url));
-  if (links.size < 40) {
-    for (const candidate of await discoverSitemapLinks(url, deps)) {
-      links.add(candidate);
-      if (links.size >= 40) break;
+export type DeepScanConfig = {
+  url: string;
+  secret: string;
+  cfClientId?: string;
+  cfClientSecret?: string;
+};
+
+export type DeepScanResult = {
+  finalUrl: string;
+  links: string[];
+  sections: Array<{ label: string; locator: string; url: string }>;
+  popups: Array<{
+    label: string;
+    parentUrl: string;
+    triggerLabel: string | null;
+    triggerSelector: string | null;
+    locator: string | null;
+  }>;
+  warnings: string[];
+};
+
+export function readDeepScanConfig(env: Record<string, string | undefined> = process.env): DeepScanConfig | null {
+  const rawUrl = env.QA_DEEP_SCAN_URL?.trim();
+  const secret = env.QA_DEEP_SCAN_SECRET?.trim();
+  if (!rawUrl || !secret) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" || !parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) {
+      return null;
+    }
+    const base = parsed.origin + parsed.pathname.replace(/\/+$/, "");
+    const cfClientId = env.QA_DEEP_SCAN_CF_CLIENT_ID?.trim() || undefined;
+    const cfClientSecret = env.QA_DEEP_SCAN_CF_CLIENT_SECRET?.trim() || undefined;
+    return { url: base, secret, cfClientId, cfClientSecret };
+  } catch {
+    return null;
+  }
+}
+
+export async function callDeepScanWorker(
+  targetUrl: string,
+  config: DeepScanConfig | null = readDeepScanConfig(),
+  fetchImpl: typeof fetch = fetch,
+): Promise<DeepScanResult | null> {
+  if (!config) return null;
+  const endpoint = config.url.endsWith("/v1/deep-scan") ? config.url : `${config.url}/v1/deep-scan`;
+  const body = JSON.stringify({ url: targetUrl });
+  const ts = String(Math.floor(Date.now() / 1000));
+  const sig = "sha256=" + createHmac("sha256", config.secret).update(`${ts}.${body}`, "utf8").digest("hex");
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    "x-qa-deepscan-timestamp": ts,
+    "x-qa-deepscan-signature": sig,
+  };
+  if (config.cfClientId && config.cfClientSecret) {
+    headers["CF-Access-Client-Id"] = config.cfClientId;
+    headers["CF-Access-Client-Secret"] = config.cfClientSecret;
+  }
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers,
+      body,
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (response.status !== 200) return null;
+    const data = await response.json() as Partial<DeepScanResult>;
+    if (!data || typeof data.finalUrl !== "string" || !Array.isArray(data.links)) return null;
+    return {
+      finalUrl: data.finalUrl,
+      links: data.links.filter((u): u is string => typeof u === "string"),
+      sections: Array.isArray(data.sections) ? data.sections : [],
+      popups: Array.isArray(data.popups) ? data.popups : [],
+      warnings: Array.isArray(data.warnings) ? data.warnings.filter((w): w is string => typeof w === "string") : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function discoverLinks(
+  target: string,
+  deps?: PublicFetchDeps & { deepScan?: (url: string) => Promise<DeepScanResult | null> },
+): Promise<string[]> {
+  let base: URL | null = null;
+  const links = new Set<string>();
+  let fastError: unknown = null;
+  try {
+    const { html, url } = await readPublicHtml(target, deps);
+    base = url;
+    for (const c of visibleLinkCandidates(html, url)) links.add(c);
+    if (links.size < 40) {
+      for (const candidate of await discoverSitemapLinks(url, deps)) {
+        links.add(candidate);
+        if (links.size >= 40) break;
+      }
+    }
+  } catch (error) {
+    if (error instanceof Fault && error.code === "DISCOVERY_TARGET_DENIED") throw error;
+    fastError = error;
+  }
+
+  if (links.size === 0) {
+    const runDeep = deps?.deepScan ?? (deps ? null : (u: string) => callDeepScanWorker(u));
+    if (runDeep) {
+      const deep = await runDeep(base?.href ?? target);
+      if (deep) {
+        const ref = new URL(deep.finalUrl);
+        ref.hash = "";
+        for (const raw of deep.links) {
+          try {
+            const u = new URL(raw);
+            if (!u.hash) u.hash = "";
+            if (u.origin === ref.origin && u.href !== ref.href && scopeUrl.safeParse(u.href).success) {
+              links.add(u.href);
+            }
+          } catch { continue; }
+          if (links.size >= 40) break;
+        }
+        return [...links];
+      }
     }
   }
+  if (fastError) throw fastError;
   return [...links];
 }

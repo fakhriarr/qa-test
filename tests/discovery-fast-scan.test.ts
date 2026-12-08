@@ -6,13 +6,15 @@ import {
   DISCOVERY_BODY_LIMIT,
   DISCOVERY_MAX_REDIRECTS,
   DISCOVERY_TIMEOUT_MS,
+  callDeepScanWorker,
   discoverLinks,
   fetchPublicText,
   parseSitemapUrls,
   readBoundedStream,
+  readDeepScanConfig,
   type PublicFetchDeps,
 } from "../src/server/discovery";
-import { buildReadOnlyInventory } from "../src/server/bug-hunt-persistence";
+import { buildDeepScanInventory, buildReadOnlyInventory } from "../src/server/bug-hunt-persistence";
 
 test("Fast Scan constants relax size, timeout, and redirect bounds safely", () => {
   assert.equal(DISCOVERY_BODY_LIMIT, 2 * 1024 * 1024);
@@ -190,4 +192,49 @@ test("buildReadOnlyInventory detects static popups/dialogs/popovers and merges s
     { label: "Pengaturan Cookie", locator: "#cookie-dialog" },
     { label: "Newsletter", locator: "#newsletter-modal" },
   ]);
+});
+
+test("callDeepScanWorker signs HMAC request and discoverLinks falls back on empty SPA HTML", async () => {
+  const cfg = readDeepScanConfig({
+    QA_DEEP_SCAN_URL: "https://scanner.acme.org/",
+    QA_DEEP_SCAN_SECRET: "test-deep-scan-secret",
+    QA_DEEP_SCAN_CF_CLIENT_ID: "cf-id",
+    QA_DEEP_SCAN_CF_CLIENT_SECRET: "cf-sec",
+  });
+  assert.ok(cfg);
+  assert.equal(cfg.url, "https://scanner.acme.org");
+
+  let capturedUrl = "";
+  let capturedHeaders: Record<string, string> = {};
+  const workerRes = await callDeepScanWorker("https://spa.acme.org/", cfg, async (input, init) => {
+    capturedUrl = String(input);
+    capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+    return new Response(JSON.stringify({
+      finalUrl: "https://spa.acme.org/",
+      links: ["https://spa.acme.org/#about", "https://spa.acme.org/projects", "https://evil.other/x"],
+      sections: [{ label: "About", locator: "#about", url: "https://spa.acme.org/#about" }, { label: "Pricing", locator: "#pricing", url: "https://spa.acme.org/#pricing" }],
+      popups: [{ label: "Demo Modal", parentUrl: "https://spa.acme.org/", triggerLabel: "Watch Demo", triggerSelector: "#demo-btn", locator: "#demo-modal" }],
+      warnings: ["Deep Scan OK"],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  });
+  assert.equal(capturedUrl, "https://scanner.acme.org/v1/deep-scan");
+  assert.match(capturedHeaders["x-qa-deepscan-signature"], /^sha256=[0-9a-f]{64}$/);
+  assert.equal(capturedHeaders["CF-Access-Client-Id"], "cf-id");
+  assert.ok(workerRes);
+
+  const fallbackLinks = await discoverLinks("https://spa.acme.org/", {
+    resolveIp: async () => "93.184.216.34",
+    fetchOne: async url => {
+      if (url.pathname === "/") return { kind: "body", text: "<html><body><div id='root'></div></body></html>" };
+      throw new Error("no sitemap");
+    },
+    deepScan: async () => workerRes,
+  });
+  assert.deepEqual(fallbackLinks, ["https://spa.acme.org/#about", "https://spa.acme.org/projects"]);
+
+  const inv = buildDeepScanInventory(workerRes, new URL("https://spa.acme.org/"), 2);
+  assert.equal(inv.targets.some(t => t.kind === "anchor" && t.url === "https://spa.acme.org/#about"), true);
+  assert.equal(inv.targets.some(t => t.kind === "page" && t.url === "https://spa.acme.org/projects"), true);
+  assert.equal(inv.targets.some(t => t.kind === "section" && t.locator === "#pricing"), true);
+  assert.equal(inv.targets.some(t => t.kind === "popup_trigger" && t.locator === "#demo-modal"), true);
 });
