@@ -54,3 +54,11 @@ Import kedaluwarsa tidak di-TTL: klik bookmarklet lagi = refresh (upsert).
    ```
 
 Target lain yang tidak ber-Challenge tidak perlu bookmarklet (fast/deep scan server tetap jalan).
+
+## Generate Test Case (wizard permintaan)
+
+`POST /api/v1/discovery` membaca tabel import yang sama: bila ada baris untuk URL target,
+kandidat cakupan datang dari inventaris browser (`source: "scan-import"`) alih-alih fetch HTML
+server, lalu wizard menampilkan pesan "N URL dari inventaris browser (scan import)". Petunjuk
+drag-link **QA Scan Import** juga tampil di step pemindaian wizard sehingga import bisa dibuat
+dari flow Generate Test Case, bukan hanya Bug Hunt.

@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 // React 19 replaces a javascript: href with its security-precaution Error string, which would
 // save a broken bookmark ("React has blocked a javascript: URL..."). Render the drag-link
 // anchor as raw HTML so its href survives and the bookmark bar receives a real bookmarklet.
@@ -12,4 +14,14 @@ export function ScanImportHint({ href }: { href: string }) {
       {" "}ke bookmark bar. Klik tombol itu di halaman target, lalu tekan Scan lagi di dashboard.
     </p>
   );
+}
+
+// The bookmark href needs the live origin, so it only exists after hydration.
+export function useBookmarkletHref(): string | null {
+  const [href, setHref] = useState<string | null>(null);
+  useEffect(() => {
+    const source = window.location.origin + "/api/v1/scan-import";
+    setHref("javascript:void((function(){var s=document.createElement('script');s.src='" + source + "';document.body.appendChild(s)})())");
+  }, []);
+  return href;
 }

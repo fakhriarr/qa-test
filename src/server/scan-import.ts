@@ -1,5 +1,6 @@
 import "./only";
 import { randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { scanImportSchema } from "../contracts/bug-hunt";
 import { createPublicClient } from "./auth";
 import { boundedBytes, trustedHost } from "./boundary";
@@ -186,4 +187,19 @@ export async function handleScanImport(request: Request): Promise<Response> {
       : new Fault(503, "SERVICE_UNAVAILABLE", "Layanan belum dapat dijangkau. Muat ulang sebelum mencoba lagi.");
     return reply({ error: { code: fault.code, message: fault.message, requestId } }, fault.status);
   }
+}
+
+// Flat URL candidates for the Generate Test Case flow: reuses the bookmarklet import
+// inventory (same table and key as the Bug Hunt scan) so Cloudflare-challenged targets
+// can populate scope candidates without a server-side fetch.
+export async function readScanImportLinks(client: SupabaseClient, startUrl: string): Promise<string[] | null> {
+  const { data, error } = await client.from(TABLE).select("payload").eq("start_url", startUrl).maybeSingle();
+  if (error) throw databaseFault(error);
+  if (!data) return null;
+  const parsed = scanImportSchema.safeParse(data.payload);
+  if (!parsed.success) return null;
+  const origin = new URL(startUrl).origin;
+  return parsed.data.links.filter(link => {
+    try { return new URL(link).origin === origin; } catch { return false; }
+  });
 }

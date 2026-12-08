@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { scanImportSchema } from "../src/contracts/bug-hunt";
 import { ScanImportHint } from "../src/components/bug-hunt-scan-import";
-import { handleScanImport } from "../src/server/scan-import";
+import { handleScanImport, readScanImportLinks } from "../src/server/scan-import";
 import { BugHuntPersistentStore } from "../src/server/bug-hunt-persistence";
 import type { DeepScanResult } from "../src/server/discovery";
 
@@ -219,4 +219,28 @@ test("ScanImportHint renders the draggable bookmarklet link with a surviving jav
   assert.ok(html.includes("javascript:void((function()"));
   assert.ok(!html.includes("React has blocked"));
   assert.ok(html.includes("bookmark bar"));
+});
+
+test("readScanImportLinks reuses the bookmarklet inventory and filters cross-origin links", async t => {
+  t.after(setEnv(configuredEnv(token)));
+  const row = { payload: { ...payload, links: [...payload.links, "https://other.example.com/x"] } };
+  const seen: string[] = [];
+  const clientFrom = (data: { payload: unknown } | null) => ({
+    from: (table: string) => {
+      assert.equal(table, "qa_bug_hunt_scan_imports");
+      return {
+        select: (_columns: string) => ({
+          eq: (_column: string, value: string) => {
+            seen.push(value);
+            return { maybeSingle: async () => ({ data, error: null }) };
+          },
+        }),
+      };
+    },
+  });
+  assert.deepEqual(await readScanImportLinks(clientFrom(row) as unknown as SupabaseClient, startUrl), payload.links);
+  assert.deepEqual(seen, [startUrl]);
+  assert.equal(await readScanImportLinks(clientFrom(null) as unknown as SupabaseClient, startUrl), null);
+  const bad = clientFrom({ payload: { links: "bukan-array" } });
+  assert.equal(await readScanImportLinks(bad as unknown as SupabaseClient, startUrl), null);
 });

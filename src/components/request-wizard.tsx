@@ -10,6 +10,7 @@ import {
   type DeliverableKind, type Draft, type DraftData, type Submission,
 } from "@/contracts/requests";
 import { apiRequest, errorText, HttpError } from "@/components/api-client";
+import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-import";
 import DashboardShell from "@/components/dashboard-shell";
 import {
   IconCheck,
@@ -139,6 +140,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
   const [candidates, setCandidates] = useState<string[]>([]);
   const [scanState, setScanState] = useState<"idle" | "running" | "done" | "error">("idle");
   const [scanMessage, setScanMessage] = useState("");
+  const bookmarkHref = useBookmarkletHref();
   const [manualUrl, setManualUrl] = useState("");
   const [manualError, setManualError] = useState("");
 
@@ -557,13 +559,15 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     setScanState("running");
     setScanMessage("");
     try {
-      const result = await call<{ candidates: string[] }>("/discovery", {
+      const result = await call<{ candidates: string[]; source?: string }>("/discovery", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targetUrl: target }),
       });
       setCandidates(result.candidates);
       setScanState("done");
       setScanMessage(result.candidates.length > 0
-        ? `${result.candidates.length} tautan publik ditemukan dari HTML awal. Centang yang ingin diuji.`
+        ? result.source === "scan-import"
+          ? `${result.candidates.length} URL dari inventaris browser (scan import). Centang yang ingin diuji.`
+          : `${result.candidates.length} tautan publik ditemukan dari HTML awal. Centang yang ingin diuji.`
         : "Tidak ada tautan publik ditemukan pada HTML statis awal. Situs berbasis JavaScript mungkin tidak mengembalikan tautan — tambahkan URL manual di bawah.");
     } catch (caught) {
       if (signal.aborted || onAuthFailure(caught)) return;
@@ -829,6 +833,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                 <p className="help m-0 flex-[1_1_260px]" role="status">
                   {scanMessage || "Jika hasil kosong, tambahkan URL manual di bawah."}
                 </p>
+                {bookmarkHref && <ScanImportHint href={bookmarkHref} />}
               </div>
 
               {candidates.length > 0 && (

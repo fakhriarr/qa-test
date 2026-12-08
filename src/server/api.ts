@@ -17,6 +17,7 @@ import {
   issueArtifactRevisionGrant, jobArtifacts, readVerifiedArtifactVersionBytes, uploadArtifact, uploadArtifactRevision,
 } from "./artifacts";
 import { discoverLinks } from "./discovery";
+import { readScanImportLinks } from "./scan-import";
 import { uploadPrivateRequirement } from "./requirements";
 import { previewXlsx } from "./testing-xlsx";
 import { downloadReviewedWorkbook, reviewTestingWorkbook } from "./testing-review";
@@ -158,6 +159,9 @@ export async function handleRequest(request: Request): Promise<Response> {
     if (url.pathname === "/api/v1/discovery") {
       assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
       const { targetUrl } = await body(request, z.strictObject({ targetUrl: requestUrl }));
+      // Bookmarklet import wins for Cloudflare-challenged targets (same table as the Bug Hunt scan).
+      const imported = await readScanImportLinks(session.client, targetUrl).catch(() => null);
+      if (imported) return send({ candidates: imported, source: "scan-import" });
       return send({ candidates: await discoverLinks(targetUrl) });
     }
     if (url.pathname === "/api/v1/testing/catalog") {
