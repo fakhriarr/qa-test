@@ -6,6 +6,7 @@ import { bugHuntClient } from "@/components/bug-hunt-client";
 import type { Brief, BugHuntClient, Draft, Focus, HuntEnvironment, HuntRun, RunCursor, RunStatus, Scan, Snapshot, Target } from "@/components/bug-hunt-client";
 import BugHuntRun, { focusLabel } from "@/components/bug-hunt-run";
 import BugHuntTargets, { kindLabel } from "@/components/bug-hunt-targets";
+import { ScanImportHint } from "@/components/bug-hunt-scan-import";
 import { dispatchAction, isReportReady, mergeScanTargets, validHuntUrl } from "@/components/bug-hunt-scope";
 import { bugHuntPublicUrl } from "@/contracts/bug-hunt";
 import DashboardShell from "@/components/dashboard-shell";
@@ -123,6 +124,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const [history, setHistory] = useState<HuntRun[]>([]);
   const [cursor, setCursor] = useState<RunCursor>(null);
   const [savedNotice, setSavedNotice] = useState("");
+  const [bookmarkHref, setBookmarkHref] = useState<string | null>(null);
 
   const request = useRef<AbortController | null>(null);
   const draft = useRef<DraftRevision | null>(null);
@@ -137,6 +139,11 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const hasHistory = Boolean(!fixture && client.listRuns);
 
   useEffect(() => () => request.current?.abort(), []);
+
+  useEffect(() => {
+    const source = window.location.origin + "/api/v1/scan-import";
+    setBookmarkHref("javascript:void((function(){var s=document.createElement('script');s.src='" + source + "';document.body.appendChild(s)})())");
+  }, []);
 
   useEffect(() => {
     if (fixture || !client.listRuns) return;
@@ -676,6 +683,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                       ? "Sedang memindai kandidat target dari halaman awal…"
                       : "Scan baca-saja membaca satu halaman. Konten yang membutuhkan JavaScript bisa terlewat; pemicu popup dideteksi tanpa membukanya."}
                   </p>
+                  {bookmarkHref && <ScanImportHint href={bookmarkHref} />}
                 </div>
 
                 {issue?.operation === "scan" && (
@@ -683,6 +691,9 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                     <strong>Scan gagal</strong>
                     <p>{issue.message}</p>
                     <p>Anda tetap bisa menambah target manual di bawah jika draf dapat diedit.</p>
+                    {bookmarkHref && (
+                      <p>Target ber-Cloudflare? Buka halaman target di browser laptop, klik bookmarklet <strong>QA Scan Import</strong>, lalu tekan Scan lagi.</p>
+                    )}
                   </div>
                 )}
 

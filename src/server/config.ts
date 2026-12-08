@@ -47,3 +47,9 @@ export function readBugHuntWebhookConfig(env: Record<string, string | undefined>
   ));
   return config;
 }
+
+// Shared secret for the bookmarklet scan-import endpoint; null when unconfigured (endpoint 503).
+export function readScanImportToken(env: Record<string, string | undefined> = process.env): string | null {
+  const token = env.QA_SCAN_IMPORT_TOKEN?.trim();
+  return token && /^[A-Za-z0-9_-]{16,128}$/.test(token) ? token : null;
+}

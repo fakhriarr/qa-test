@@ -164,3 +164,25 @@ export type BugHuntUploadResponse = { artifact: BugHuntArtifact; replay: boolean
 
 export const createBugHuntProductionDraft = createBugHuntDraft.extend({ brief: bugHuntProductionBrief });
 export const replaceBugHuntProductionDraft = replaceBugHuntDraft.extend({ brief: bugHuntProductionBrief });
+
+// Bookmarklet scan import (Option A): DOM inventory pushed from a real laptop browser for
+// targets whose Cloudflare challenge blocks server-side fetch. Mirrors DeepScanResult.
+export const scanImportSection = z.strictObject({
+  label: text(200), locator: text(500), url,
+});
+export const scanImportPopup = z.strictObject({
+  label: text(200), parentUrl: url,
+  triggerLabel: text(200).nullable(), triggerSelector: text(500).nullable(), locator: text(500).nullable(),
+});
+export const scanImportSchema = z.strictObject({
+  startUrl: bugHuntPublicUrl,
+  finalUrl: url,
+  links: z.array(url).max(100),
+  sections: z.array(scanImportSection).max(100),
+  popups: z.array(scanImportPopup).max(100),
+  warnings: z.array(text(500)).max(10),
+});
+export type ScanImport = z.infer<typeof scanImportSchema>;
+export type ScanImportResponse = {
+  imported: true; startUrl: string; links: number; sections: number; popups: number; importedAt: string;
+};

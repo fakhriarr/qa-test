@@ -1,0 +1,43 @@
+# Scan Import Bookmarklet (Opsi A)
+
+Jalur impor untuk target yang di-challenge Cloudflare (atau verifikasi bot lain) sehingga
+fetch sisi server selalu mentok: browser nyata pengguna (laptop) yang membuka halaman,
+bookmarklet membaca **DOM yang sudah ter-render**, lalu mengirim inventarisnya ke Dashboard.
+Server hanya memvalidasi dan menyimpan — tidak ada crawling dari container.
+
+## Endpoint
+
+| Method | Path | Fungsi |
+|---|---|---|
+| GET | `/api/v1/scan-import` | Menyserve skrip bookmarklet (`application/javascript`), endpoint + token tertanam saat request. `Cache-Control: no-store`. |
+| POST | `/api/v1/scan-import` | Menerima inventaris DOM (JSON), memvalidasi `scanImportSchema`, upsert ke `qa_bug_hunt_scan_imports` keyed `start_url`. |
+| OPTIONS | `/api/v1/scan-import` | Preflight CORS (origin request di-reflect, hanya HTTPS; tanpa wildcard). |
+
+- Auth: header `x-qa-import-token` wajib sama dengan `QA_SCAN_IMPORT_TOKEN` (env Vercel; kosong → `503 SCAN_IMPORT_UNCONFIGURED`; beda → `401 UNAUTHORIZED_IMPORT`).
+- Batas: body 256 KiB (`413 BODY_TOO_LARGE`), `Content-Type: application/json` (`415`), tanpa query string.
+- Kontrak payload = bentuk `DeepScanResult` + `startUrl`: `startUrl` (kanonik, `bugHuntPublicUrl`), `finalUrl`, `links` ≤100, `sections` ≤100 (`label`, `locator`, `url`), `popups` ≤100, `warnings` ≤10.
+- Skrip bookmarklet mendeteksi halaman challenge (`Just a moment…`) dan tidak mengirim bila verifikasi belum selesai.
+
+## Consumption (scan Bug Hunt)
+
+`BugHuntPersistentStore.scan` membaca `qa_bug_hunt_scan_imports` **lebih dulu** (sebelum fast scan
+dan Deep Scan worker). Bila baris ada untuk `startUrl` draf dan `finalUrl` se-origin, inventaris
+dibangun dari import (`buildDeepScanInventory`) dengan warning provenance + tanggal impor.
+Import kedaluwarsa tidak di-TTL: klik bookmarklet lagi = refresh (upsert).
+
+## Migrasi & environment
+
+- `supabase/migrations/019_scan_imports.sql` — tabel additive + RLS: SELECT untuk `authenticated`
+  (dibaca store sesi), INSERT/UPDATE untuk `anon` (endpoint mesin via publishable key; token dijaga
+  di lapisan aplikasi).
+- `QA_SCAN_IMPORT_TOKEN` — token acak (mis. `openssl rand -hex 24`), scope Production/Preview di
+  Vercel. Template `.env.example` sengaja kosong.
+
+## Cara pakai (pengguna)
+
+1. Di dashboard: buat draf Bug Hunt dengan URL awal target (mis. `https://staging.gcbexchange.com/`).
+2. Di step "Target Pemeriksaan": seret tautan **QA Scan Import** ke bookmark bar.
+3. Di browser laptop: buka halaman target (cek bot selesai wajar) → klik bookmarklet → toast konfirmasi.
+4. Kembali ke dashboard → klik **Scan target** lagi → kandidat datang dari DOM browser nyata.
+
+Target lain yang tidak ber-Challenge tidak perlu bookmarklet (fast/deep scan server tetap jalan).

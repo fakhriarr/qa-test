@@ -2,7 +2,7 @@ import "./only";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { bugHuntPublicUrl, bugHuntProductionBrief, type BugHuntBrief, type BugHuntDraft, type BugHuntScan,
+import { bugHuntPublicUrl, bugHuntProductionBrief, scanImportSchema, type BugHuntBrief, type BugHuntDraft, type BugHuntScan,
   type BugHuntTarget, type BugHuntProductionRun, type BugHuntDispatchResponse, type BugHuntProductionStart,
   type BugHuntRunList } from "../contracts/bug-hunt";
 import { createPublicClient } from "./auth";
@@ -193,6 +193,7 @@ export function buildDeepScanInventory(deep: DeepScanResult, start: URL, revisio
 }
 
 export class BugHuntPersistentStore {
+  private readonly readScanImport: (startUrl: string) => Promise<DeepScanResult | null>;
   constructor(
     private client: SupabaseClient,
     private readHtml = readPublicHtml,
@@ -202,7 +203,29 @@ export class BugHuntPersistentStore {
     private runDeepScan: (url: string) => Promise<DeepScanResult | null> = readHtml === readPublicHtml
       ? (u: string) => callDeepScanWorker(u)
       : async () => null,
-  ) {}
+    readScanImport?: (startUrl: string) => Promise<DeepScanResult | null>,
+  ) {
+    // Bookmarklet import (real DOM pushed from the laptop browser) takes precedence over
+    // server-side fetches only when the production transport is active.
+    this.readScanImport = readScanImport
+      ?? (readHtml === readPublicHtml ? this.tableScanImport() : async () => null);
+  }
+
+  private tableScanImport(): (startUrl: string) => Promise<DeepScanResult | null> {
+    return async (url: string) => {
+      const { data, error } = await this.client.from("qa_bug_hunt_scan_imports")
+        .select("payload,imported_at").eq("start_url", url).maybeSingle();
+      if (error) throw bugHuntPersistenceFault(error);
+      if (!data) return null;
+      const parsed = scanImportSchema.safeParse(data.payload);
+      if (!parsed.success) return null;
+      const imported = parsed.data;
+      return {
+        finalUrl: imported.finalUrl, links: imported.links, sections: imported.sections, popups: imported.popups,
+        warnings: [`Inventaris dari DOM browser laptop (bookmarklet QA), diimpor ${data.imported_at}.`, ...imported.warnings],
+      };
+    };
+  }
 
   private async rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
     const { error, data } = await this.client.rpc(name, args);
@@ -240,32 +263,42 @@ export class BugHuntPersistentStore {
       return row.data;
     };
     const scope = await resolveScope(), start = new URL(scope.startUrl);
-    let fastScan: BugHuntScan | null = null;
-    let fastError: unknown = null;
-    try {
-      const { html, url } = await this.readHtml(start.href);
-      assert(url.origin === start.origin, 422, "SCAN_UNAVAILABLE", "Respons HTML tidak sesuai dengan origin URL awal.");
-      const sitemapUrls = await this.readSitemap(url).catch(() => []);
-      fastScan = buildReadOnlyInventory(html, url, null, revision, sitemapUrls);
-    } catch (error) {
-      if (error instanceof Fault && ["DISCOVERY_UNAVAILABLE", "DISCOVERY_TARGET_DENIED"].includes(error.code)) {
-        fastError = new Fault(422, "SCAN_UNAVAILABLE", "HTML tidak dapat dibaca. Tambahkan target manual.");
-      } else {
-        throw error;
-      }
+    let result: BugHuntScan | null = null;
+    // A bookmarklet import (real DOM pushed from the laptop browser) wins over server-side
+    // fetch and the Deep Scan worker when one exists for this scope.
+    const imported = await this.readScanImport(start.href).catch(() => null);
+    if (imported) {
+      const importedUrl = new URL(imported.finalUrl);
+      if (importedUrl.origin === start.origin) result = buildDeepScanInventory(imported, start, revision);
     }
-
-    let result = fastScan;
-    if (!result || result.targets.length <= 1) {
-      const deep = await this.runDeepScan(start.href).catch(() => null);
-      if (deep) {
-        const deepUrl = new URL(deep.finalUrl);
-        if (deepUrl.origin === start.origin) {
-          result = buildDeepScanInventory(deep, start, revision);
+    if (!result) {
+      let fastScan: BugHuntScan | null = null;
+      let fastError: unknown = null;
+      try {
+        const { html, url } = await this.readHtml(start.href);
+        assert(url.origin === start.origin, 422, "SCAN_UNAVAILABLE", "Respons HTML tidak sesuai dengan origin URL awal.");
+        const sitemapUrls = await this.readSitemap(url).catch(() => []);
+        fastScan = buildReadOnlyInventory(html, url, null, revision, sitemapUrls);
+      } catch (error) {
+        if (error instanceof Fault && ["DISCOVERY_UNAVAILABLE", "DISCOVERY_TARGET_DENIED"].includes(error.code)) {
+          fastError = new Fault(422, "SCAN_UNAVAILABLE", "HTML tidak dapat dibaca. Tambahkan target manual.");
+        } else {
+          throw error;
         }
       }
+
+      result = fastScan;
+      if (!result || result.targets.length <= 1) {
+        const deep = await this.runDeepScan(start.href).catch(() => null);
+        if (deep) {
+          const deepUrl = new URL(deep.finalUrl);
+          if (deepUrl.origin === start.origin) {
+            result = buildDeepScanInventory(deep, start, revision);
+          }
+        }
+      }
+      if (!result) throw fastError ?? new Fault(422, "SCAN_UNAVAILABLE", "HTML tidak dapat dibaca. Tambahkan target manual.");
     }
-    if (!result) throw fastError ?? new Fault(422, "SCAN_UNAVAILABLE", "HTML tidak dapat dibaca. Tambahkan target manual.");
 
     const current = await resolveScope();
     assert(current.revision === scope.revision && current.startUrl === scope.startUrl, 409,
