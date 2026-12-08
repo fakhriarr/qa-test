@@ -12,7 +12,7 @@ import { bugHuntSha, validateBugHuntReportXlsx } from "./bug-hunt-xlsx";
 import { bugHuntCallbackToken, bugHuntReportToken, bugHuntStorageCapability, requireBugHuntToken,
   sendBugHuntDispatch, verifyBugHuntCallback } from "./bug-hunt-webhook";
 import { databaseFault } from "./database-errors";
-import { readPublicHtml, staticHtmlElements, visibleLinkCandidates } from "./discovery";
+import { discoverSitemapLinks, readPublicHtml, staticHtmlElements, visibleLinkCandidates } from "./discovery";
 import { assert, Fault } from "./errors";
 
 const scopeSchema = z.strictObject({ revision: z.number().int().positive(), origin: z.url(), startUrl: bugHuntPublicUrl });
@@ -36,7 +36,13 @@ const found = <T>(row: T | null): T => {
   return row;
 };
 
-export function buildReadOnlyInventory(html: string, start: URL, allowedUrls: string[] | null, revision: number): BugHuntScan {
+export function buildReadOnlyInventory(
+  html: string,
+  start: URL,
+  allowedUrls: string[] | null,
+  revision: number,
+  extraUrls: string[] = [],
+): BugHuntScan {
   const exactUrls = new Set(allowedUrls ?? []);
   const allow = (url: URL) => {
     const source = new URL(url.href);
@@ -48,12 +54,17 @@ export function buildReadOnlyInventory(html: string, start: URL, allowedUrls: st
     url: start.href, locator: null, source: "scan", selected: true,
   };
   const targets = [page];
+  const seenUrls = new Set<string>([start.href]);
   const anchorIds = new Set<string>();
-  const warnings = ["Inventaris HTML statis. JavaScript, interaksi, dan halaman tertaut belum diperiksa."];
-  for (const candidate of visibleLinkCandidates(html, start)) {
+  const seenPopups = new Set<string>();
+  const warnings = ["Inventaris HTML statis (termasuk sitemap same-origin & popup statis). JavaScript dan interaksi klik belum diperiksa."];
+  const candidates = [...visibleLinkCandidates(html, start), ...extraUrls];
+  for (const candidate of candidates) {
     if (targets.length >= 100) break;
-    const url = new URL(candidate);
-    if (!allow(url) || url.href.length > 2048) continue;
+    let url: URL;
+    try { url = new URL(candidate); }
+    catch { continue; }
+    if (!allow(url) || url.href.length > 2048 || seenUrls.has(url.href)) continue;
     const document = new URL(url.href);
     document.hash = "";
     if (url.hash && document.href !== start.href) continue;
@@ -61,21 +72,44 @@ export function buildReadOnlyInventory(html: string, start: URL, allowedUrls: st
       try { anchorIds.add(decodeURIComponent(url.hash.slice(1))); }
       catch { continue; }
     }
+    seenUrls.add(url.href);
     targets.push({ ...page, id: randomUUID(), url: url.href,
       kind: url.hash ? "anchor" : "page", parentId: url.hash ? page.id : null,
       label: (url.hash || url.pathname).slice(0, 200), selected: Boolean(url.hash) });
   }
   for (const { tag, attrs, hidden } of staticHtmlElements(html)) {
     if (targets.length >= 100) break;
-    if (hidden) continue;
-    const popup = (tag === "button" || attrs.get("role") === "button") &&
-      attrs.get("aria-haspopup")?.toLowerCase() === "dialog";
-    const section = /^(section|article|main|aside|header|footer|nav)$/.test(tag);
+    const role = attrs.get("role")?.toLowerCase() ?? "";
+    const bsToggle = (attrs.get("data-bs-toggle") ?? attrs.get("data-toggle") ?? "").toLowerCase();
+    const isPopupTrigger = !hidden && (
+      ((tag === "button" || tag === "a" || role === "button") && attrs.get("aria-haspopup")?.toLowerCase() === "dialog") ||
+      attrs.has("popovertarget") ||
+      bsToggle === "modal" || bsToggle === "offcanvas" ||
+      attrs.has("data-modal-target") || attrs.has("data-dialog-target")
+    );
+    const isStaticDialog = tag === "dialog" || role === "dialog" || attrs.get("aria-modal")?.toLowerCase() === "true" || attrs.has("popover");
+    const popup = isPopupTrigger || isStaticDialog;
+    const section = !hidden && /^(section|article|main|aside|header|footer|nav)$/.test(tag);
     if (!popup && !section) continue;
     const id = attrs.get("id");
     if (!popup && id && anchorIds.has(id)) continue;
-    const locator = id && /^[A-Za-z_][A-Za-z0-9_-]{0,100}$/.test(id) ? "#" + id : null;
-    const label = (attrs.get("aria-label")?.trim() || id || (popup ? "Pemicu dialog" : tag)).slice(0, 200);
+    const targetRef = attrs.get("popovertarget") || attrs.get("data-bs-target") || attrs.get("data-modal-target") || attrs.get("data-dialog-target") || "";
+    const cleanRef = targetRef.replace(/^#/, "");
+    const locator = id && /^[A-Za-z_][A-Za-z0-9_-]{0,100}$/.test(id)
+      ? "#" + id
+      : (isPopupTrigger && cleanRef && /^[A-Za-z_][A-Za-z0-9_-]{0,100}$/.test(cleanRef) ? "#" + cleanRef : null);
+    const label = (
+      attrs.get("aria-label")?.trim() ||
+      attrs.get("title")?.trim() ||
+      id ||
+      cleanRef ||
+      (isStaticDialog ? "Dialog statis" : popup ? "Pemicu dialog" : tag)
+    ).slice(0, 200);
+    if (popup) {
+      const key = locator ? `loc:${locator}` : `lbl:${label.toLowerCase()}`;
+      if (seenPopups.has(key)) continue;
+      seenPopups.add(key);
+    }
     targets.push({ ...page, id: randomUUID(), kind: popup ? "popup_trigger" : "section", label, locator, parentId: page.id });
   }
   return { scanId: randomUUID(), revision, targets, warnings, partial: true };
@@ -99,7 +133,13 @@ function runDto(r: RunRow): BugHuntProductionRun {
 }
 
 export class BugHuntPersistentStore {
-  constructor(private client: SupabaseClient, private readHtml = readPublicHtml) {}
+  constructor(
+    private client: SupabaseClient,
+    private readHtml = readPublicHtml,
+    private readSitemap: (page: URL) => Promise<string[]> = readHtml === readPublicHtml
+      ? discoverSitemapLinks
+      : async () => [],
+  ) {}
 
   private async rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
     const { error, data } = await this.client.rpc(name, args);
@@ -143,11 +183,12 @@ export class BugHuntPersistentStore {
       }
       throw error;
     });
-    assert(url.href === start.href, 422, "SCAN_UNAVAILABLE", "Respons HTML tidak sesuai dengan URL awal.");
+    assert(url.origin === start.origin, 422, "SCAN_UNAVAILABLE", "Respons HTML tidak sesuai dengan origin URL awal.");
+    const sitemapUrls = await this.readSitemap(url).catch(() => []);
     const current = await resolveScope();
     assert(current.revision === scope.revision && current.startUrl === scope.startUrl, 409,
       "REVISION_CONFLICT", "Draf berubah saat scan berlangsung.");
-    return buildReadOnlyInventory(html, start, null, revision);
+    return buildReadOnlyInventory(html, url, null, revision, sitemapUrls);
   }
 
   async start(ownerId: string, draftId: string, revision: number, key: string): Promise<BugHuntProductionStart> {
