@@ -239,7 +239,10 @@ test("readScanImportLinks reuses the bookmarklet inventory and filters cross-ori
     },
   });
   assert.deepEqual(await readScanImportLinks(clientFrom(row) as unknown as SupabaseClient, startUrl), payload.links);
-  assert.deepEqual(seen, [startUrl]);
+  // Request wizard accepts URLs without a trailing slash or with query params; canonicalize to match start_url.
+  assert.deepEqual(await readScanImportLinks(clientFrom(row) as unknown as SupabaseClient, startUrl.replace(/\/$/, "")), payload.links);
+  assert.deepEqual(await readScanImportLinks(clientFrom(row) as unknown as SupabaseClient, "https://TARGET.EXAMPLE.COM/?ref=wizard"), payload.links);
+  assert.deepEqual(seen, [startUrl, startUrl, startUrl]);
   assert.equal(await readScanImportLinks(clientFrom(null) as unknown as SupabaseClient, startUrl), null);
   const bad = clientFrom({ payload: { links: "bukan-array" } });
   assert.equal(await readScanImportLinks(bad as unknown as SupabaseClient, startUrl), null);

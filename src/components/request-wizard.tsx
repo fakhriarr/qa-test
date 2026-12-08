@@ -568,7 +568,9 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
         ? result.source === "scan-import"
           ? `${result.candidates.length} URL dari inventaris browser (scan import). Centang yang ingin diuji.`
           : `${result.candidates.length} tautan publik ditemukan dari HTML awal. Centang yang ingin diuji.`
-        : "Tidak ada tautan publik ditemukan pada HTML statis awal. Situs berbasis JavaScript mungkin tidak mengembalikan tautan — tambahkan URL manual di bawah.");
+        : result.source === "scan-import"
+          ? "Inventaris browser (scan import) terbaca, tetapi tidak ada tautan same-origin yang terlihat di halaman tersebut — tambahkan URL manual di bawah."
+          : "Tidak ada tautan publik ditemukan pada HTML statis awal. Situs berbasis JavaScript mungkin tidak mengembalikan tautan — tambahkan URL manual di bawah.");
     } catch (caught) {
       if (signal.aborted || onAuthFailure(caught)) return;
       setCandidates([]);
