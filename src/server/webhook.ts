@@ -1,6 +1,7 @@
 import "./only";
 import { createHash, createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import { callbackSchema, type Callback, type Job } from "../contracts";
+import type { ScanImportPageSummary } from "../contracts/bug-hunt";
 import type { DeliverableKind, ValidatedSubmission } from "../contracts/requests";
 import type { WebhookConfig } from "./config";
 import { parse } from "./boundary";
@@ -28,9 +29,22 @@ export function signCallbackPayload(callbackToken: string, timestamp: string, ra
   return "sha256=" + createHmac("sha256", callbackToken).update(`${timestamp}.`, "utf8").update(rawBody).digest("hex");
 }
 
+export type DispatchScanImportSnapshot = {
+  source: "browser-bookmarklet";
+  importedAt: string;
+  startUrl: string;
+  finalUrl: string;
+  note: string;
+  links: string[];
+  sections: { label: string; locator: string; url: string }[];
+  popups: { label: string; locator: string | null; parentUrl: string }[];
+  pageSummary?: ScanImportPageSummary;
+};
+
 export type DispatchRequestDetails = Omit<ValidatedSubmission, "deliverables" | "acceptanceCriteria" | "targetUrl"> & {
   deliverables: { deliverableId: string; kind: DeliverableKind; uploadUrl: string; uploadToken: string }[];
   securityPolicy: "defensive_only";
+  scanImportSnapshot?: DispatchScanImportSnapshot;
 };
 
 export function buildOpenBotDispatchRequest(params: {
@@ -65,6 +79,7 @@ export function buildOpenBotDispatchRequest(params: {
         securityPolicy: params.requestDetails.securityPolicy,
         deliverables: params.requestDetails.deliverables.map(({ deliverableId, kind, uploadUrl, uploadToken }) =>
           ({ deliverableId, kind, uploadUrl, uploadToken })),
+        ...(params.requestDetails.scanImportSnapshot ? { scanImportSnapshot: params.requestDetails.scanImportSnapshot } : {}),
       } } : {}),
       callback: {
         url: `${params.appOrigin}/api/v1/callbacks/qa`,

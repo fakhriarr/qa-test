@@ -17,7 +17,7 @@ import {
   issueArtifactRevisionGrant, jobArtifacts, readVerifiedArtifactVersionBytes, uploadArtifact, uploadArtifactRevision,
 } from "./artifacts";
 import { discoverLinks } from "./discovery";
-import { readScanImportLinks } from "./scan-import";
+import { readScanImportLinks, readScanImportSnapshot } from "./scan-import";
 import { uploadPrivateRequirement } from "./requirements";
 import { previewXlsx } from "./testing-xlsx";
 import { downloadReviewedWorkbook, reviewTestingWorkbook } from "./testing-review";
@@ -357,11 +357,13 @@ export async function handleRequest(request: Request): Promise<Response> {
           const items = await jobArtifacts(store.client, current);
           assert(items.length === details.deliverables.length, 503, "REQUESTS_UNCONFIGURED", "Daftar deliverable belum tersedia.");
           await bindArtifactUploads(store.client, current, items, webhookConfig.callbackKeyMaterial);
+          const scanImportSnapshot = await readScanImportSnapshot(store.client, current.targetUrl).catch(() => undefined);
           return {
             accessRequiresLogin: details.accessRequiresLogin, accessNotes: details.accessNotes,
             environment: details.environment, scopeUrls: details.scopeUrls,
             suggestions: details.suggestions, prohibitions: details.prohibitions,
             securityPolicy: "defensive_only",
+            ...(scanImportSnapshot ? { scanImportSnapshot } : {}),
             deliverables: items.map(item => ({
               deliverableId: item.deliverable_id, kind: item.kind,
               uploadUrl: config.origin + artifactPath(current.jobId, current.executionId, item.deliverable_id),

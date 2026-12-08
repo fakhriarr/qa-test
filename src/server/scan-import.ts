@@ -8,6 +8,7 @@ import { boundedBytes, trustedHost } from "./boundary";
 import { readConfig, readScanImportToken, type AppConfig } from "./config";
 import { databaseFault } from "./database-errors";
 import { assert, Fault } from "./errors";
+import type { DispatchScanImportSnapshot } from "./webhook";
 
 const TABLE = "qa_bug_hunt_scan_imports";
 const IMPORT_BODY_LIMIT = 256 * 1024;
@@ -115,13 +116,105 @@ export function bookmarkletScript(config: AppConfig, token: string | null): stri
     var locator = id && validId(id) ? "#" + id : (ref && validId(ref) ? "#" + ref : null);
     addPopup(text || id || "Pemicu dialog", locator);
   });
+  function cleanLen(value, max) { return (value || "").trim().replace(/\s+/g, " ").slice(0, max); }
+  function fieldLabel(el) {
+    var aria = cleanLen(el.getAttribute("aria-label"), 160);
+    if (aria) return aria;
+    var id = (el.getAttribute("id") || "").trim();
+    if (id && validId(id)) {
+      var lbl = document.querySelector("label[for='" + id + "']");
+      if (lbl) { var t = cleanLen(lbl.textContent, 160); if (t) return t; }
+    }
+    var parentLabel = el.closest("label");
+    if (parentLabel) { var pt = cleanLen(parentLabel.textContent, 160); if (pt) return pt; }
+    return null;
+  }
+  var metaEl = document.querySelector("meta[name='description']");
+  var headings = [], seenHeading = {};
+  document.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach(function (h) {
+    if (headings.length >= 40) return;
+    var inDlg = h.closest("dialog, [role='dialog'], [aria-modal='true']");
+    if (!inDlg && !isVisible(h)) return;
+    var txt = cleanLen(h.textContent, 200);
+    var lvl = Number(h.tagName.slice(1)) || 1;
+    if (!txt || seenHeading[lvl + ":" + txt]) return;
+    seenHeading[lvl + ":" + txt] = 1;
+    headings.push({ level: lvl, text: txt });
+  });
+  var buttons = [], seenBtn = {};
+  document.querySelectorAll("button, [role='button'], input[type='submit'], input[type='button']").forEach(function (b) {
+    if (buttons.length >= 40) return;
+    var inDlg = b.closest("dialog, [role='dialog'], [aria-modal='true']");
+    if (!inDlg && !isVisible(b)) return;
+    var txt = cleanLen(b.getAttribute("aria-label") || b.textContent || b.getAttribute("value") || b.getAttribute("title"), 120);
+    if (!txt || seenBtn[txt]) return;
+    seenBtn[txt] = 1;
+    buttons.push(txt);
+  });
+  var forms = [];
+  document.querySelectorAll("form").forEach(function (f) {
+    if (forms.length >= 10) return;
+    var dlg = f.closest("dialog, [role='dialog'], [aria-modal='true']");
+    var dlgId = dlg ? (dlg.getAttribute("id") || "").trim() : "";
+    var fId = (f.getAttribute("id") || "").trim();
+    var h = f.querySelector("h1, h2, h3, h4") || (dlg && dlg.querySelector("h1, h2, h3, h4"));
+    var fLabel = cleanLen(f.getAttribute("aria-label") || (h && h.textContent) || fId, 160) || null;
+    var fields = [];
+    // Never read input values (no PII/secrets); only structural field metadata.
+    f.querySelectorAll("input:not([type='hidden']), textarea, select").forEach(function (el) {
+      if (fields.length >= 25) return;
+      var tag = el.tagName.toLowerCase();
+      var type = tag === "input" ? cleanLen((el.getAttribute("type") || "text").toLowerCase(), 40) : tag;
+      if (type === "submit" || type === "button" || type === "reset") return;
+      fields.push({
+        name: cleanLen(el.getAttribute("name") || el.getAttribute("id"), 120) || null,
+        type: type || "text",
+        label: fieldLabel(el),
+        placeholder: cleanLen(el.getAttribute("placeholder"), 160) || null,
+        required: el.hasAttribute("required") || el.getAttribute("aria-required") === "true"
+      });
+    });
+    var submitLabels = [], seenSub = {};
+    f.querySelectorAll("button[type='submit'], button:not([type]), input[type='submit']").forEach(function (sb) {
+      if (submitLabels.length >= 5) return;
+      var st = cleanLen(sb.getAttribute("aria-label") || sb.textContent || sb.getAttribute("value"), 120);
+      if (st && !seenSub[st]) { seenSub[st] = 1; submitLabels.push(st); }
+    });
+    forms.push({
+      id: fId && validId(fId) ? fId : null,
+      label: fLabel,
+      inDialog: dlgId && validId(dlgId) ? "#" + dlgId : null,
+      fields: fields,
+      submitLabels: submitLabels
+    });
+  });
+  var textBlocks = [], seenBlock = {};
+  document.querySelectorAll("p, li, blockquote, figcaption").forEach(function (el) {
+    if (textBlocks.length >= 30) return;
+    if (el.closest("nav, script, style, noscript, #qa-scan-import-toast")) return;
+    var inDlg = el.closest("dialog, [role='dialog'], [aria-modal='true']");
+    if (!inDlg && !isVisible(el)) return;
+    var txt = cleanLen(el.textContent, 400);
+    if (txt.length < 15 || seenBlock[txt]) return;
+    seenBlock[txt] = 1;
+    textBlocks.push(txt);
+  });
   var payload = {
     startUrl: startUrl,
     finalUrl: baseHref,
     links: links.slice(0, 100),
     sections: sections,
     popups: popups,
-    warnings: ["Diimpor dari DOM browser nyata melalui bookmarklet QA (tanpa probe klik)."]
+    warnings: ["Diimpor dari DOM browser nyata melalui bookmarklet QA (tanpa probe klik)."],
+    pageSummary: {
+      title: cleanLen(document.title, 200),
+      metaDescription: metaEl ? (cleanLen(metaEl.getAttribute("content"), 400) || null) : null,
+      lang: cleanLen(document.documentElement.getAttribute("lang"), 32) || null,
+      headings: headings,
+      buttons: buttons,
+      forms: forms,
+      textBlocks: textBlocks
+    }
   };
   toast("Mengirim inventaris halaman ke QA Dashboard…", true);
   fetch(ENDPOINT, {
@@ -232,4 +325,62 @@ export async function readScanImportLinks(client: SupabaseClient, startUrl: stri
     add(base + popup.locator);
   }
   return [...candidates];
+}
+
+const SNAPSHOT_MAX_BYTES = 20 * 1024;
+const SNAPSHOT_NOTE =
+  "Ringkasan DOM asli yang diimpor dari browser pengguna (bookmarklet QA). Gunakan data ini sebagai referensi penyusunan test case jika halaman target terhalang Cloudflare/anti-bot dari server; jangan melewati challenge anti-bot, dan tandai kriteria yang membutuhkan observasi visual/responsive live secara jujur.";
+
+// Compact DOM snapshot attached to Generate Test Case webhook dispatches so QA agents
+// can author grounded test cases even when Cloudflare blocks direct server access.
+export async function readScanImportSnapshot(
+  client: SupabaseClient,
+  startUrl: string,
+): Promise<DispatchScanImportSnapshot | undefined> {
+  const key = canonicalImportKey(startUrl);
+  if (!key) return undefined;
+  const { data, error } = await client.from(TABLE).select("payload,imported_at").eq("start_url", key).maybeSingle();
+  if (error) throw databaseFault(error);
+  if (!data) return undefined;
+  const parsed = scanImportSchema.safeParse(data.payload);
+  if (!parsed.success) return undefined;
+  const imported = parsed.data;
+  const origin = new URL(key).origin;
+  const links = imported.links.filter(link => {
+    try { return new URL(link).origin === origin; } catch { return false; }
+  }).slice(0, 40);
+  const snapshot: DispatchScanImportSnapshot = {
+    source: "browser-bookmarklet",
+    importedAt: String(data.imported_at ?? ""),
+    startUrl: imported.startUrl,
+    finalUrl: imported.finalUrl,
+    note: SNAPSHOT_NOTE,
+    links,
+    sections: imported.sections.slice(0, 25),
+    popups: imported.popups.slice(0, 20).map(({ label, locator, parentUrl }) => ({ label, locator, parentUrl })),
+    ...(imported.pageSummary ? {
+      pageSummary: {
+        ...imported.pageSummary,
+        headings: [...imported.pageSummary.headings],
+        buttons: [...imported.pageSummary.buttons],
+        forms: [...imported.pageSummary.forms],
+        textBlocks: [...imported.pageSummary.textBlocks],
+      },
+    } : {}),
+  };
+  // Keep well under WEBHOOK_MAX_BODY_BYTES (64 KiB) by trimming lower-priority copy first.
+  while (Buffer.byteLength(JSON.stringify(snapshot), "utf8") > SNAPSHOT_MAX_BYTES) {
+    if (snapshot.pageSummary && snapshot.pageSummary.textBlocks.length > 0) {
+      snapshot.pageSummary.textBlocks.pop();
+    } else if (snapshot.pageSummary && snapshot.pageSummary.buttons.length > 10) {
+      snapshot.pageSummary.buttons.pop();
+    } else if (snapshot.pageSummary && snapshot.pageSummary.headings.length > 10) {
+      snapshot.pageSummary.headings.pop();
+    } else if (snapshot.links.length > 10) {
+      snapshot.links.pop();
+    } else {
+      break;
+    }
+  }
+  return snapshot;
 }

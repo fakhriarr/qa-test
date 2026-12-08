@@ -6,7 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { scanImportSchema } from "../src/contracts/bug-hunt";
 import { ScanImportHint } from "../src/components/bug-hunt-scan-import";
-import { handleScanImport, readScanImportLinks } from "../src/server/scan-import";
+import { handleScanImport, readScanImportLinks, readScanImportSnapshot } from "../src/server/scan-import";
+import { buildOpenBotDispatchRequest } from "../src/server/webhook";
 import { BugHuntPersistentStore } from "../src/server/bug-hunt-persistence";
 import type { DeepScanResult } from "../src/server/discovery";
 
@@ -269,4 +270,83 @@ test("readScanImportLinks includes main URL, same-origin links and popup anchors
   assert.equal(await readScanImportLinks(clientFrom(null) as unknown as SupabaseClient, startUrl), null);
   const bad = clientFrom({ payload: { links: "bukan-array" } });
   assert.equal(await readScanImportLinks(bad as unknown as SupabaseClient, startUrl), null);
+});
+
+test("readScanImportSnapshot includes pageSummary, enforces size budget, and attaches to webhook dispatch", async t => {
+  t.after(setEnv(configuredEnv(token)));
+  const pageSummary = {
+    title: "Next8 Solution",
+    metaDescription: "Corporate landing page",
+    lang: "en",
+    headings: [{ level: 1, text: "Next8 Solution" }, { level: 2, text: "Send Inquiry" }],
+    buttons: ["Contact Us", "Send"],
+    forms: [{
+      id: "inquiry-form",
+      label: "Send Inquiry",
+      inDialog: "#inquiry-dialog",
+      fields: [
+        { name: "name", type: "text", label: "Full Name", placeholder: "Your name", required: true },
+        { name: "email", type: "email", label: "Email", placeholder: "you@example.com", required: true },
+      ],
+      submitLabels: ["Send Inquiry"],
+    }],
+    textBlocks: Array.from({ length: 30 }, (_, i) => `Paragraph ${i}: ` + "x".repeat(380)),
+  };
+  assert.ok(scanImportSchema.safeParse({ ...payload, pageSummary }).success);
+
+  const clientFrom = (data: { payload: unknown; imported_at?: string } | null) => ({
+    from: () => ({
+      select: () => ({
+        eq: () => ({ maybeSingle: async () => ({ data, error: null }) }),
+      }),
+    }),
+  });
+
+  const snap = await readScanImportSnapshot(
+    clientFrom({ payload: { ...payload, pageSummary }, imported_at: "2026-12-08T10:30:00.000Z" }) as unknown as SupabaseClient,
+    startUrl.replace(/\/$/, ""),
+  );
+  assert.ok(snap);
+  assert.equal(snap.source, "browser-bookmarklet");
+  assert.equal(snap.pageSummary?.title, "Next8 Solution");
+  assert.equal(snap.pageSummary?.forms[0]?.inDialog, "#inquiry-dialog");
+  assert.equal(snap.pageSummary?.forms[0]?.fields.length, 2);
+  assert.ok(Buffer.byteLength(JSON.stringify(snap), "utf8") <= 20 * 1024);
+
+  // Legacy row without pageSummary still produces a valid snapshot.
+  const legacy = await readScanImportSnapshot(
+    clientFrom({ payload, imported_at: "2026-12-08T10:00:00.000Z" }) as unknown as SupabaseClient,
+    startUrl,
+  );
+  assert.ok(legacy);
+  assert.equal(legacy.pageSummary, undefined);
+
+  // Webhook dispatch includes request.scanImportSnapshot when provided.
+  const dispatched = buildOpenBotDispatchRequest({
+    appOrigin: origin,
+    webhookConfig: {
+      webhookUrl: "https://webhook.example.com/hook",
+      webhookSecret: "whsec_test_secret_1234567890",
+      callbackKeyMaterial: Buffer.from("0123456789abcdef0123456789abcdef"),
+    },
+    job: {
+      schemaVersion: 1, jobId: randomUUID(), executionId: randomUUID(), mode: "simulation",
+      targetUrl: startUrl, scope: "request", acceptanceCriteria: ["Form inquiry valid"],
+      deliverables: ["summary", "checks", "findings"], version: 1,
+      deliveryStatus: "not_sent", executionStatus: "not_started",
+      lastError: null, result: null, leaseExpiresAt: null,
+      createdAt: "2026-12-08T10:30:00.000Z", updatedAt: "2026-12-08T10:30:00.000Z",
+    },
+    callbackToken: "tok_test",
+    requestDetails: {
+      environment: "production", accessRequiresLogin: false, accessNotes: "",
+      scopeUrls: [startUrl, startUrl + "#inquiry-dialog"],
+      suggestions: "", prohibitions: "Jangan kirim form",
+      securityPolicy: "defensive_only",
+      deliverables: [],
+      scanImportSnapshot: snap,
+    },
+  });
+  assert.equal(dispatched.payload.data.request?.scanImportSnapshot?.pageSummary?.title, "Next8 Solution");
+  assert.ok(dispatched.bodyBytes.byteLength < 65536);
 });

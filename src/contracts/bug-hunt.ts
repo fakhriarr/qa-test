@@ -174,6 +174,30 @@ export const scanImportPopup = z.strictObject({
   label: text(200), parentUrl: url,
   triggerLabel: text(200).nullable(), triggerSelector: text(500).nullable(), locator: text(500).nullable(),
 });
+export const scanImportFormField = z.strictObject({
+  name: z.string().trim().max(120).nullable(),
+  type: text(40),
+  label: z.string().trim().max(160).nullable(),
+  placeholder: z.string().trim().max(160).nullable(),
+  required: z.boolean(),
+});
+export const scanImportForm = z.strictObject({
+  id: z.string().trim().max(120).nullable(),
+  label: z.string().trim().max(160).nullable(),
+  inDialog: z.string().trim().max(120).nullable(),
+  fields: z.array(scanImportFormField).max(25),
+  submitLabels: z.array(text(120)).max(5),
+});
+export const scanImportPageSummary = z.strictObject({
+  title: z.string().trim().max(200),
+  metaDescription: z.string().trim().max(400).nullable(),
+  lang: z.string().trim().max(32).nullable(),
+  headings: z.array(z.strictObject({ level: z.number().int().min(1).max(6), text: text(200) })).max(40),
+  buttons: z.array(text(120)).max(40),
+  forms: z.array(scanImportForm).max(10),
+  textBlocks: z.array(text(400)).max(30),
+});
+export type ScanImportPageSummary = z.infer<typeof scanImportPageSummary>;
 export const scanImportSchema = z.strictObject({
   startUrl: bugHuntPublicUrl,
   finalUrl: url,
@@ -181,6 +205,7 @@ export const scanImportSchema = z.strictObject({
   sections: z.array(scanImportSection).max(100),
   popups: z.array(scanImportPopup).max(100),
   warnings: z.array(text(500)).max(10),
+  pageSummary: scanImportPageSummary.optional(),
 });
 export type ScanImport = z.infer<typeof scanImportSchema>;
 export type ScanImportResponse = {
