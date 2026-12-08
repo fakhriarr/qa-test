@@ -37,7 +37,19 @@ Import kedaluwarsa tidak di-TTL: klik bookmarklet lagi = refresh (upsert).
 
 1. Di dashboard: buat draf Bug Hunt dengan URL awal target (mis. `https://staging.gcbexchange.com/`).
 2. Di step "Target Pemeriksaan": seret tautan **QA Scan Import** ke bookmark bar.
+   - Drag-link dirender sebagai HTML mentah karena React 19 memblokir `href` ber-`javascript:`
+     (href-nya tergantikan string Error "React has blocked…"). Bila bookmark lama ber-URL seperti
+     itu: hapus lalu seret ulang, atau tempel URL bookmarklet manual (langkah 5).
 3. Di browser laptop: buka halaman target (cek bot selesai wajar) → klik bookmarklet → toast konfirmasi.
 4. Kembali ke dashboard → klik **Scan target** lagi → kandidat datang dari DOM browser nyata.
+5. Jalur cadangan bila `javascript:` URL tidak ter-evaluasi di browser: F12 → Console → tempel
+   (sesuaikan origin) → Enter; simpan sebagai DevTools Snippet agar sekali-klik:
+   ```js
+   (function () {
+     var s = document.createElement("script");
+     s.src = "https://qai.fakhriarrouf.my.id/api/v1/scan-import";
+     document.body.appendChild(s);
+   })();
+   ```
 
 Target lain yang tidak ber-Challenge tidak perlu bookmarklet (fast/deep scan server tetap jalan).

@@ -208,9 +208,12 @@ test("bookmarklet import wins over server fetches, falls through on origin misma
   await assert.rejects(badRow.scan(owner, draftId, 2), { code: "SCAN_UNAVAILABLE" });
 });
 
-test("ScanImportHint renders the draggable bookmarklet link", () => {
-  const html = renderToStaticMarkup(createElement(ScanImportHint, { href: "javascript:void((function(){})())" }));
+test("ScanImportHint renders the draggable bookmarklet link with a surviving javascript: href", () => {
+  const href = "javascript:void((function(){var s=document.createElement('script');s.src='https://target.example.com/api/v1/scan-import';document.body.appendChild(s)})())";
+  const html = renderToStaticMarkup(createElement(ScanImportHint, { href }));
   assert.ok(html.includes("QA Scan Import"));
   assert.ok(html.includes("draggable"));
+  assert.ok(html.includes("javascript:void((function()"));
+  assert.ok(!html.includes("React has blocked"));
   assert.ok(html.includes("bookmark bar"));
 });
