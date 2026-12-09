@@ -13,6 +13,7 @@ import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-i
 import DashboardShell from "@/components/dashboard-shell";
 import {
   IconCheck,
+  IconClock,
   IconSpreadsheet,
 } from "@/components/icons";
 import type { SessionContext } from "@/components/session-gate";
@@ -655,7 +656,10 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
           <h1 id="wizard-page-title">{draftId ? "Lanjutkan Generate Test Case" : "Generate Test Case"}</h1>
         </div>
         <div className="page-header-actions">
-          <Link className="button button-quiet" href="/">Kembali ke ringkasan</Link>
+          <Link className="button button-primary" href="/permintaan/riwayat">
+            <IconClock size={15} />
+            <span>Riwayat Test Case</span>
+          </Link>
         </div>
       </section>
 

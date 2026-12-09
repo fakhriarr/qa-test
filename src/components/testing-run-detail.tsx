@@ -347,7 +347,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
               </button>
               <button
                 type="button"
-                className="button button-quiet button-sm max-[460px]:w-full"
+                className="button button-download button-sm max-[460px]:w-full"
                 disabled={downloading !== null || run.status !== "completed"}
                 onClick={() => void handleDownloadXlsx("xlsx_run")}
               >
@@ -389,7 +389,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                 <div className="flex items-center gap-[8px] flex-wrap">
                   <button
                     type="button"
-                    className="button button-primary button-sm max-[460px]:w-full"
+                    className="button button-download button-sm max-[460px]:w-full"
                     disabled={downloading !== null}
                     onClick={() => void handleDownloadXlsx("xlsx_run")}
                   >
@@ -406,7 +406,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                     <>
                       <button
                         type="button"
-                        className="button button-quiet button-sm max-[460px]:w-full"
+                        className="button button-download button-sm max-[460px]:w-full"
                         disabled={downloading !== null}
                         onClick={() => void handleDownloadXlsx("xlsx_version")}
                       >
@@ -437,7 +437,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
             {!isXlsxRun && (
               <button
                 type="button"
-                className="button button-primary button-sm max-[460px]:w-full"
+                className="button button-download button-sm max-[460px]:w-full"
                 disabled={downloading !== null || run.status !== "completed"}
                 onClick={() => void handleDownload("export")}
               >
@@ -447,7 +447,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
             )}
             <button
               type="button"
-              className="button button-quiet button-sm max-[460px]:w-full"
+              className="button button-download button-sm max-[460px]:w-full"
               disabled={downloading !== null}
               onClick={() => void handleDownload("source")}
             >

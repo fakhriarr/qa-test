@@ -502,7 +502,7 @@ export default function LocalWorkbookGeneratorPanel({
               {result.downloadUrl && (
                 <button
                   type="button"
-                  className="button button-primary button-sm max-[460px]:w-full"
+                  className="button button-download button-sm max-[460px]:w-full"
                   disabled={downloading}
                   onClick={() => void handleDownloadGenerated()}
                 >

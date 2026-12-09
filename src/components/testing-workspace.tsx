@@ -993,7 +993,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   </button>
                   <button
                     type="button"
-                    className="link-button"
+                    className="button button-download button-sm"
                     disabled={submitting}
                     onClick={downloadSyntheticSample}
                   >
@@ -1355,7 +1355,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                           {!isXlsxRun && run.status === "completed" && (
                             <button
                               type="button"
-                              className="button button-quiet button-sm max-[460px]:w-full"
+                              className="button button-download button-sm max-[460px]:w-full"
                               disabled={downloadingId !== null}
                               onClick={() => void downloadRunCsv(run)}
                             >

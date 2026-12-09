@@ -324,7 +324,7 @@ export default function TestCaseReview({ context }: { context: SessionContext })
                   {expired ? <p role="alert" className={messageClass}>Draft dari review ini tidak bisa diunduh. Jalankan review lagi dan pilih ulang usulannya.</p>
                     : <p className="text-sm text-muted">Unduhan tersedia hingga {formatDateTime(result.expiresAt)}.</p>}
                   <div className="flex flex-wrap items-center gap-3">
-                    <button className="button button-primary w-full sm:w-auto" type="button"
+                    <button className="button button-download w-full sm:w-auto" type="button"
                       disabled={expired || !approvedIds.length || busy !== null} onClick={exportDraft}>
                       {busy === "export" ? "Menyiapkan draft…" : "Unduh draft XLSX"}
                     </button>

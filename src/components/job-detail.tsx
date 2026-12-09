@@ -12,7 +12,7 @@ import {
 } from "@/contracts/requests";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import DashboardShell from "@/components/dashboard-shell";
-import { IconBolt, IconDownload, IconRefresh } from "@/components/icons";
+import { IconBolt, IconDownload, IconPlus, IconRefresh } from "@/components/icons";
 import type { SessionContext } from "@/components/session-gate";
 import TestRunsPanel from "@/components/test-runs-panel";
 import { resolveJobDeliveryGuidance } from "@/components/testing-generator-client";
@@ -275,7 +275,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
   if (state === "loading") {
     return (
       <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout}>
-        <div className="empty-box" role="status"><strong>Memuat detail permintaan…</strong></div>
+        <div className="empty-box" role="status"><span className="font-medium text-black">Memuat detail permintaan…</span></div>
       </DashboardShell>
     );
   }
@@ -335,7 +335,11 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
           <p className="page-subtitle">Dibuat {formatDateTime(job.createdAt)} · diperbarui {formatDateTime(job.updatedAt)}</p>
         </div>
         <div className="page-header-actions">
-          <Link className="button button-quiet" href="/">Kembali ke ringkasan</Link>
+          <Link className="button button-quiet" href="/permintaan/riwayat">Kembali ke daftar Test Case</Link>
+          <Link className="button button-primary" href="/permintaan/baru">
+            <IconPlus size={15} />
+            <span>Generate Test Case</span>
+          </Link>
         </div>
       </section>
 
@@ -443,7 +447,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                       {item.status === "ready" && item.downloadUrl ? (
                         <div className="flex items-center gap-[8px] flex-wrap">
                           <button
-                            className="button button-primary button-sm max-[460px]:w-full"
+                            className="button button-download button-sm max-[460px]:w-full"
                             type="button"
                             disabled={downloading !== null}
                             onClick={() => void downloadItem(item)}
@@ -613,7 +617,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                                       </Link>
                                     )}
                                     <button
-                                      className="button button-quiet button-sm max-[460px]:w-full"
+                                      className="button button-download button-sm max-[460px]:w-full"
                                       type="button"
                                       disabled={downloading !== null}
                                       onClick={() => void downloadVersion(item, version)}

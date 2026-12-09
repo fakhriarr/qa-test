@@ -213,7 +213,7 @@ export default function DashboardShell({
           </div>
         </aside>
 
-        <main id="main-content" className={`min-w-0 pt-[26px] px-[32px] max-lg:pt-[20px] max-lg:px-[20px] max-md:pt-[16px] max-md:px-[14px] bg-surface focus:outline-none ${containContentScroll ? "flex min-h-0 flex-col pb-[16px]" : "pb-[56px] max-lg:pb-[48px] max-md:pb-[40px]"}`} tabIndex={-1}>
+        <main id="main-content" className={`min-w-0 pt-[24px] px-[24px] max-lg:pt-[16px] max-lg:px-[16px] max-md:pt-[8px] max-md:px-[8px] bg-surface focus:outline-none ${containContentScroll ? "flex min-h-0 flex-col pb-[16px]" : "pb-[56px] max-lg:pb-[48px] max-md:pb-[40px]"}`} tabIndex={-1}>
           {children}
         </main>
       </div>

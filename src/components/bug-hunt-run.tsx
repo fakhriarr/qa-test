@@ -55,7 +55,7 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
             {!ready && <button className="button button-quiet" type="button" onClick={refresh} disabled={refreshing}>
               {refreshing ? "Memeriksa status…" : "Periksa status"}
             </button>}
-            {ready && <button className="button button-primary" type="button" onClick={download} disabled={downloading}>
+            {ready && <button className="button button-download" type="button" onClick={download} disabled={downloading}>
               {downloading ? "Menyiapkan unduhan…" : "Unduh XLSX"}
             </button>}
           </div>

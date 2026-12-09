@@ -6,11 +6,12 @@ import type { Job, JobListResponse } from "@/contracts";
 import { deliverableCatalog, type Draft } from "@/contracts/requests";
 import type { TestingRun } from "@/contracts/testing";
 import { apiRequest, errorText } from "@/components/api-client";
+import { jobToRow, type UnifiedRow } from "@/components/dashboard-activity";
+import DashboardActivityTable from "@/components/dashboard-activity-table";
 import { formatSharePercent } from "@/components/dashboard-metrics";
 import DashboardShell from "@/components/dashboard-shell";
 import {
   IconBolt,
-  IconDocument,
   IconFilter,
   IconPlus,
   IconRefresh,
@@ -20,7 +21,7 @@ import {
 } from "@/components/icons";
 import SessionGate, { type SessionContext } from "@/components/session-gate";
 import { isXlsxFileName } from "@/components/testing-xlsx-client";
-import { KpiCard, StatusChip, formatDateTime, shortId, type Tone } from "@/components/ui";
+import { KpiCard, type Tone } from "@/components/ui";
 
 type StatusFilter = "all" | "active" | "not_started" | "done" | "problem";
 type FlowFilter = "all" | "generate" | "automation";
@@ -32,21 +33,6 @@ const statusFilters: { key: StatusFilter; label: string }[] = [
   { key: "done", label: "Done" },
   { key: "problem", label: "Blocked" },
 ];
-
-type UnifiedRow = {
-  key: string;
-  href: string;
-  flow: "generate" | "automation";
-  flowLabel: string;
-  title: string;
-  subtitle: string;
-  statusLabel: string;
-  tone: Tone;
-  bucket: Exclude<StatusFilter, "all">;
-  actionLabel: string;
-  updatedAt: string;
-  tags: string[];
-};
 
 function draftToRow(draft: Draft): UnifiedRow {
   const data = draft.data;
@@ -66,96 +52,6 @@ function draftToRow(draft: Draft): UnifiedRow {
     actionLabel: "Lanjut isi",
     updatedAt: draft.updatedAt,
     tags: labels.length > 0 ? labels : ["Belum pilih output"],
-  };
-}
-
-function jobToRow(job: Job): UnifiedRow {
-  const base = {
-    key: `job-${job.jobId}`,
-    href: `/job/${job.jobId}`,
-    flow: "generate" as const,
-    flowLabel: "Generate Test Case",
-    title: job.targetUrl,
-    updatedAt: job.updatedAt,
-    tags: [`#${shortId(job.jobId)}`],
-  };
-  if (job.deliveryStatus === "not_sent") {
-    return {
-      ...base,
-      subtitle: "Siap dikirim ke agent QA",
-      statusLabel: "Belum dikirim",
-      tone: "neutral",
-      bucket: "not_started",
-      actionLabel: "Buka & kirim",
-    };
-  }
-  if (job.deliveryStatus === "sending") {
-    return {
-      ...base,
-      subtitle: "Pengiriman sedang diproses",
-      statusLabel: "Mengirim",
-      tone: "info",
-      bucket: "active",
-      actionLabel: "Lihat status",
-    };
-  }
-  if (job.deliveryStatus === "failed") {
-    return {
-      ...base,
-      subtitle: job.lastError?.message ?? "Pengiriman gagal; cek detail untuk kirim ulang",
-      statusLabel: "Gagal kirim",
-      tone: "problem",
-      bucket: "problem",
-      actionLabel: "Periksa",
-    };
-  }
-  if (job.deliveryStatus === "unknown") {
-    return {
-      ...base,
-      subtitle: "Status pengiriman belum pasti; periksa sebelum kirim ulang",
-      statusLabel: "Belum pasti",
-      tone: "problem",
-      bucket: "problem",
-      actionLabel: "Periksa",
-    };
-  }
-  if (job.executionStatus === "succeeded") {
-    return {
-      ...base,
-      subtitle: "Dokumen hasil tersedia untuk diunduh",
-      statusLabel: "Selesai",
-      tone: "done",
-      bucket: "done",
-      actionLabel: "Lihat hasil",
-    };
-  }
-  if (job.executionStatus === "failed") {
-    return {
-      ...base,
-      subtitle: job.lastError?.message ?? "Eksekusi tidak selesai",
-      statusLabel: "Gagal",
-      tone: "problem",
-      bucket: "problem",
-      actionLabel: "Lihat hasil",
-    };
-  }
-  if (job.executionStatus === "running") {
-    return {
-      ...base,
-      subtitle: "Agent QA sedang memproses permintaan",
-      statusLabel: "Berjalan",
-      tone: "active",
-      bucket: "active",
-      actionLabel: "Pantau",
-    };
-  }
-  return {
-    ...base,
-    subtitle: "Diterima agent QA; menunggu eksekusi",
-    statusLabel: "Diterima QA",
-    tone: "info",
-    bucket: "active",
-    actionLabel: "Lihat status",
   };
 }
 
@@ -386,7 +282,7 @@ function DashboardOverview({ context }: { context: SessionContext }) {
       )}
 
       <section className="bg-surface border border-border rounded-lg shadow-xs overflow-hidden" aria-label="Daftar aktivitas Generate Test Case dan Automation Testing">
-        <div className="flex items-center justify-between gap-[12px] flex-wrap px-[20px] py-[16px] max-md:p-[14px] border-b border-border">
+        <div className="flex items-center justify-between gap-[12px] flex-wrap px-[12px] py-[12px] max-md:p-[8px] border-b border-border">
           <div className="relative flex-[1_1_260px] max-w-full min-w-0 max-md:max-w-none max-md:basis-full">
             <IconSearch size={16} className="absolute left-[12px] top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
             <label className="visually-hidden" htmlFor="overview-search">Cari aktivitas QA</label>
@@ -503,54 +399,7 @@ function DashboardOverview({ context }: { context: SessionContext }) {
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="data-table">
-              <caption className="visually-hidden">Daftar Generate Test Case dan Automation Testing milik akun aktif</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Target / Dokumen</th>
-                  <th scope="col">Alur</th>
-                  <th scope="col">Diperbarui</th>
-                  <th scope="col">Status</th>
-                  <th scope="col"><span className="visually-hidden">Tindakan</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map(row => (
-                  <tr key={row.key}>
-                    <td data-label="Target / Dokumen">
-                      <div className="flex items-center gap-[12px] min-w-0">
-                        <span
-                          className={`w-[34px] h-[34px] rounded-[9px] grid place-items-center flex-none ${row.flow === "generate" ? "bg-brand-soft text-brand" : "bg-done-soft text-done-text"}`}
-                          aria-hidden="true"
-                        >
-                          {row.flow === "generate" ? <IconDocument size={16} /> : <IconBolt size={16} />}
-                        </span>
-                        <div className="flex flex-col gap-[2px] min-w-0">
-                          <span className="font-semibold text-ink break-words mono">{row.title}</span>
-                          <span className="text-[0.77rem] text-muted">{row.subtitle}</span>
-                        </div>
-                      </div>
-                    </td>
-                    <td data-label="Alur" className="text-ink-secondary whitespace-nowrap font-medium">
-                      <span>{row.flowLabel}</span>
-                    </td>
-                    <td data-label="Diperbarui" className="text-muted text-[0.8rem] whitespace-nowrap tabular-nums">
-                      {formatDateTime(row.updatedAt)}
-                    </td>
-                    <td data-label="Status">
-                      <StatusChip tone={row.tone}>{row.statusLabel}</StatusChip>
-                    </td>
-                    <td data-label="Tindakan" className="cell-action text-right whitespace-nowrap">
-                      <Link className="button button-quiet button-sm" href={row.href}>
-                        {row.actionLabel}
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DashboardActivityTable rows={visible} caption="Daftar Generate Test Case dan Automation Testing milik akun aktif" showFlow />
         )}
 
         <div className="flex items-center justify-between gap-[12px] flex-wrap px-[20px] py-[13px] border-t border-border bg-surface-subtle">

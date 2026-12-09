@@ -217,6 +217,14 @@
     @apply bg-brand-hover border-brand-hover;
   }
 
+  .button-download {
+    @apply bg-[#107c41] text-white shadow-xs;
+  }
+
+  .button-download:not(:disabled):hover {
+    @apply bg-[#0b6334];
+  }
+
   .button-quiet {
     @apply bg-surface border-border-strong text-ink-secondary shadow-xs;
   }
