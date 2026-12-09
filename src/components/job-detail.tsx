@@ -8,7 +8,7 @@ import {
 } from "@/contracts";
 import {
   deliverableCatalog,
-  type Deliverable, type DeliverableVersion, type DocumentStatus, type RevisionGrant, type Submission,
+  type Deliverable, type DeliverableVersion, type DocumentStatus, type RevisionRequestDispatchResult, type Submission,
 } from "@/contracts/requests";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import DashboardShell from "@/components/dashboard-shell";
@@ -49,7 +49,11 @@ const outcomeToneClass = {
 
 type Progress = { request: Submission | null; items: Deliverable[]; ready: number; total: number; partial: boolean };
 type Action = "dispatch" | "retry" | "reconcile";
-type GrantResponse = { grant: RevisionGrant };
+type RevisionRequestResponse = { revisionRequest: RevisionRequestDispatchResult };
+type PendingRevision = { expectedNextVersion: number; dispatchedAt: string };
+
+const REVISION_MIN_LENGTH = 5;
+const REVISION_MAX_LENGTH = 2000;
 
 function safeApiDownloadPath(candidate: string | null | undefined, fallback: string): string {
   if (candidate && candidate.startsWith("/api/v1/") && !candidate.startsWith("//")) return candidate;
@@ -73,11 +77,11 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState("");
   const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
-  const [issuingGrant, setIssuingGrant] = useState<string | null>(null);
-  const [grants, setGrants] = useState<Record<string, RevisionGrant>>({});
-  const [grantErrors, setGrantErrors] = useState<Record<string, string>>({});
-  const [revealedTokens, setRevealedTokens] = useState<Record<string, boolean>>({});
-  const [copyFeedback, setCopyFeedback] = useState<Record<string, string>>({});
+  const [openRevisionId, setOpenRevisionId] = useState<string | null>(null);
+  const [revisionDrafts, setRevisionDrafts] = useState<Record<string, string>>({});
+  const [submittingRevision, setSubmittingRevision] = useState<string | null>(null);
+  const [revisionErrors, setRevisionErrors] = useState<Record<string, string>>({});
+  const [pendingRevisions, setPendingRevisions] = useState<Record<string, PendingRevision>>({});
   const [stale, setStale] = useState(false);
   const seq = useRef(0);
 
@@ -92,6 +96,24 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
       if (current !== seq.current) return;
       setJob(jobResult.job);
       setProgress(progressResult);
+      setPendingRevisions(currentPending => {
+        const entries = Object.entries(currentPending);
+        if (entries.length === 0) return currentPending;
+        let changed = false;
+        const next: Record<string, PendingRevision> = {};
+        for (const [deliverableId, pending] of entries) {
+          const matched = progressResult.items.find(entry => entry.deliverableId === deliverableId);
+          const activeVer = matched?.activeVersionNumber
+            ?? matched?.versions?.find(version => version.isActive)?.versionNumber
+            ?? 0;
+          if (activeVer >= pending.expectedNextVersion) {
+            changed = true;
+          } else {
+            next[deliverableId] = pending;
+          }
+        }
+        return changed ? next : currentPending;
+      });
       setStale(false);
       setState("ready");
       setError("");
@@ -110,13 +132,17 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
 
   useEffect(() => { void load(); return () => { seq.current++; }; }, [load]);
 
+  const hasPendingRevision = Object.keys(pendingRevisions).length > 0;
+
   useEffect(() => {
-    if (!job || isTerminal(job)) return;
-    const watch = job.deliveryStatus === "sending" || job.deliveryStatus === "accepted" || job.executionStatus === "running";
-    if (!watch) return;
+    if (!job) return;
+    const watchJob = !isTerminal(job) && (
+      job.deliveryStatus === "sending" || job.deliveryStatus === "accepted" || job.executionStatus === "running"
+    );
+    if (!watchJob && !hasPendingRevision) return;
     const timer = window.setInterval(() => { void load(true); }, 5000);
     return () => window.clearInterval(timer);
-  }, [job, load]);
+  }, [job, hasPendingRevision, load]);
 
   async function act(action: Action) {
     if (!job || busy) return;
@@ -174,63 +200,75 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
     }
   }
 
-  async function issueRevisionGrant(item: Deliverable) {
-    if (issuingGrant || item.status !== "ready") return;
-    setIssuingGrant(item.deliverableId);
-    setGrantErrors(current => {
+  function toggleRevisionForm(deliverableId: string) {
+    setOpenRevisionId(current => (current === deliverableId ? null : deliverableId));
+    setRevisionErrors(current => {
+      if (!current[deliverableId]) return current;
+      const next = { ...current };
+      delete next[deliverableId];
+      return next;
+    });
+  }
+
+  function closeRevisionForm(deliverableId: string) {
+    setOpenRevisionId(current => (current === deliverableId ? null : current));
+    setRevisionErrors(current => {
+      if (!current[deliverableId]) return current;
+      const next = { ...current };
+      delete next[deliverableId];
+      return next;
+    });
+  }
+
+  async function submitRevisionRequest(item: Deliverable) {
+    if (submittingRevision || item.status !== "ready") return;
+    const instruction = (revisionDrafts[item.deliverableId] ?? "").trim();
+    if (instruction.length < REVISION_MIN_LENGTH) {
+      setRevisionErrors(current => ({
+        ...current,
+        [item.deliverableId]: `Instruksi revisi minimal ${REVISION_MIN_LENGTH} karakter.`,
+      }));
+      return;
+    }
+    if (instruction.length > REVISION_MAX_LENGTH) {
+      setRevisionErrors(current => ({
+        ...current,
+        [item.deliverableId]: `Instruksi revisi maksimal ${REVISION_MAX_LENGTH} karakter.`,
+      }));
+      return;
+    }
+    setSubmittingRevision(item.deliverableId);
+    setRevisionErrors(current => {
       const next = { ...current };
       delete next[item.deliverableId];
       return next;
     });
     try {
-      const result = await apiRequest<GrantResponse>(
-        `/jobs/${encodeURIComponent(jobId)}/deliverables/${encodeURIComponent(item.deliverableId)}/revision-grants`,
+      const result = await apiRequest<RevisionRequestResponse>(
+        `/jobs/${encodeURIComponent(jobId)}/deliverables/${encodeURIComponent(item.deliverableId)}/revision-requests`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: "{}",
+          body: JSON.stringify({ instruction }),
           signal,
         },
       );
-      setGrants(current => ({ ...current, [item.deliverableId]: result.grant }));
-      setRevealedTokens(current => ({ ...current, [item.deliverableId]: false }));
-      setCopyFeedback(current => {
+      const { expectedNextVersion, dispatchedAt } = result.revisionRequest;
+      setPendingRevisions(current => ({
+        ...current,
+        [item.deliverableId]: { expectedNextVersion, dispatchedAt },
+      }));
+      setRevisionDrafts(current => {
         const next = { ...current };
         delete next[item.deliverableId];
         return next;
       });
+      setOpenRevisionId(current => (current === item.deliverableId ? null : current));
     } catch (caught) {
       if (signal.aborted || onAuthFailure(caught)) return;
-      setGrantErrors(current => ({ ...current, [item.deliverableId]: errorText(caught) }));
+      setRevisionErrors(current => ({ ...current, [item.deliverableId]: errorText(caught) }));
     } finally {
-      setIssuingGrant(null);
-    }
-  }
-
-  function dismissGrant(deliverableId: string) {
-    setGrants(current => {
-      const next = { ...current };
-      delete next[deliverableId];
-      return next;
-    });
-    setRevealedTokens(current => {
-      const next = { ...current };
-      delete next[deliverableId];
-      return next;
-    });
-    setCopyFeedback(current => {
-      const next = { ...current };
-      delete next[deliverableId];
-      return next;
-    });
-  }
-
-  async function copyGrantField(deliverableId: string, label: string, value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopyFeedback(current => ({ ...current, [deliverableId]: `${label} disalin ke papan klip.` }));
-    } catch {
-      setCopyFeedback(current => ({ ...current, [deliverableId]: `Salin otomatis tidak tersedia; salin ${label.toLowerCase()} secara manual.` }));
+      setSubmittingRevision(null);
     }
   }
 
@@ -358,9 +396,12 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                 const activeVersionNumber = item.activeVersionNumber ?? activeVersion?.versionNumber ?? null;
                 const docStatus = item.documentStatus ?? activeVersion?.documentStatus ?? null;
                 const historyOpen = expandedHistory[item.deliverableId] ?? olderVersions.length > 0;
-                const grant = grants[item.deliverableId] ?? null;
-                const grantError = grantErrors[item.deliverableId] ?? "";
-                const tokenVisible = revealedTokens[item.deliverableId] ?? false;
+                const pendingRevision = pendingRevisions[item.deliverableId] ?? null;
+                const revisionFormOpen = openRevisionId === item.deliverableId;
+                const revisionDraft = revisionDrafts[item.deliverableId] ?? "";
+                const trimmedRevisionLength = revisionDraft.trim().length;
+                const revisionError = revisionErrors[item.deliverableId] ?? "";
+                const isSubmittingThis = submittingRevision === item.deliverableId;
                 const activeChecksum = shortChecksum(item.sha256);
 
                 return (
@@ -428,10 +469,11 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                           <button
                             className="button button-quiet button-sm max-[460px]:w-full"
                             type="button"
-                            disabled={issuingGrant !== null || stale}
-                            onClick={() => void issueRevisionGrant(item)}
+                            aria-expanded={revisionFormOpen && !pendingRevision}
+                            disabled={submittingRevision !== null || Boolean(pendingRevision) || stale}
+                            onClick={() => toggleRevisionForm(item.deliverableId)}
                           >
-                            {issuingGrant === item.deliverableId ? "Menerbitkan…" : "Izin revisi agent"}
+                            {pendingRevision ? `Menunggu v${pendingRevision.expectedNextVersion}…` : "Minta Revisi"}
                           </button>
                         </div>
                       ) : (
@@ -439,85 +481,82 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                       )}
                     </div>
 
-                    {grantError && (
-                      <p className="banner banner-error m-0" role="alert">
-                        Izin revisi belum dapat diterbitkan. {grantError}
-                      </p>
+                    {pendingRevision && (
+                      <div className="banner banner-info m-0" role="status">
+                        <strong>Permintaan revisi terkirim ke Agent QA (menunggu v{pendingRevision.expectedNextVersion}…)</strong>
+                        <p>Halaman akan memperbarui otomatis setiap 5 detik begitu versi terbaru selesai diunggah.</p>
+                      </div>
                     )}
 
-                    {grant && (
-                      <div className="px-[16px] py-[14px] border border-brand-border rounded-[12px] bg-brand-soft" role="region" aria-label={`Izin revisi ${deliverableCatalog[item.kind].label}`}>
-                        <div className="flex items-start justify-between gap-[12px] flex-wrap">
-                          <div>
-                            <strong>Izin revisi sementara siap digunakan</strong>
-                            <p className="mt-[4px] mb-0 text-muted text-[0.77rem]">
-                              Berbasis v{grant.activeVersionNumber} · berlaku sampai {formatDateTime(grant.expiresAt)} · status dokumen default:{" "}
-                              <strong>{documentStatusLabel[grant.documentStatusDefault]}</strong>
-                            </p>
+                    {revisionFormOpen && !pendingRevision && (
+                      <form
+                        className="px-[16px] py-[14px] border border-brand-border rounded-[12px] bg-brand-soft"
+                        aria-label={`Form Minta Revisi ${deliverableCatalog[item.kind].label}`}
+                        onSubmit={event => {
+                          event.preventDefault();
+                          void submitRevisionRequest(item);
+                        }}
+                      >
+                        <div className="flex flex-col gap-[6px]">
+                          <div className="flex items-baseline justify-between gap-[10px] flex-wrap">
+                            <label className="text-[0.8rem] font-semibold text-ink" htmlFor={`revision-instruction-${item.deliverableId}`}>
+                              Instruksi revisi untuk Agent QA
+                            </label>
+                            <span className="text-[0.74rem] text-muted tabular-nums">
+                              {trimmedRevisionLength} / {REVISION_MAX_LENGTH}
+                            </span>
                           </div>
-                          <button type="button" className="link-button" onClick={() => dismissGrant(item.deliverableId)}>
-                            Tutup &amp; bersihkan
+                          <textarea
+                            id={`revision-instruction-${item.deliverableId}`}
+                            className="input textarea bg-surface"
+                            rows={3}
+                            minLength={REVISION_MIN_LENGTH}
+                            maxLength={REVISION_MAX_LENGTH}
+                            value={revisionDraft}
+                            disabled={isSubmittingThis}
+                            placeholder="Jelaskan bagian test case yang perlu ditambah, diubah, atau diperbaiki…"
+                            aria-invalid={revisionError ? true : undefined}
+                            onChange={event => {
+                              const value = event.target.value;
+                              setRevisionDrafts(current => ({ ...current, [item.deliverableId]: value }));
+                              if (revisionError) {
+                                setRevisionErrors(current => {
+                                  const next = { ...current };
+                                  delete next[item.deliverableId];
+                                  return next;
+                                });
+                              }
+                            }}
+                          />
+                          <p className="help m-0">
+                            Minimal {REVISION_MIN_LENGTH} karakter. Agent QA akan merevisi versi aktif{activeVersionNumber !== null ? ` (v${activeVersionNumber})` : ""} dan langsung mengunggah versi baru ke dashboard.
+                          </p>
+                        </div>
+
+                        {revisionError && (
+                          <p className="banner banner-error mt-[10px] mb-0" role="alert">
+                            Permintaan revisi gagal dikirim. {revisionError}
+                          </p>
+                        )}
+
+                        <div className="flex items-center gap-[8px] flex-wrap mt-[12px]">
+                          <button
+                            type="submit"
+                            className="button button-primary button-sm max-[460px]:w-full"
+                            disabled={isSubmittingThis || trimmedRevisionLength < REVISION_MIN_LENGTH || stale}
+                          >
+                            {isSubmittingThis ? "Mengirim revisi…" : "Kirim Permintaan Revisi"}
+                          </button>
+                          <button
+                            type="button"
+                            className="button button-quiet button-sm max-[460px]:w-full"
+                            disabled={isSubmittingThis}
+                            onClick={() => closeRevisionForm(item.deliverableId)}
+                          >
+                            Batal
                           </button>
                         </div>
-
-                        <div className="grid gap-[10px] mt-[12px]">
-                          <div className="flex flex-col gap-[5px]">
-                            <label className="text-[0.75rem] font-semibold text-ink-secondary" htmlFor={`grant-url-${item.deliverableId}`}>URL unggah revisi</label>
-                            <div className="flex items-center gap-[8px] flex-wrap">
-                              <input
-                                id={`grant-url-${item.deliverableId}`}
-                                className="input mono flex-[1_1_220px] min-w-0 bg-surface"
-                                type="text"
-                                readOnly
-                                value={grant.uploadUrl}
-                              />
-                              <button
-                                type="button"
-                                className="button button-quiet button-sm"
-                                onClick={() => void copyGrantField(item.deliverableId, "URL revisi", grant.uploadUrl)}
-                              >
-                                Salin URL
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col gap-[5px]">
-                            <label className="text-[0.75rem] font-semibold text-ink-secondary" htmlFor={`grant-token-${item.deliverableId}`}>Token unggah (Bearer)</label>
-                            <div className="flex items-center gap-[8px] flex-wrap">
-                              <input
-                                id={`grant-token-${item.deliverableId}`}
-                                className="input mono flex-[1_1_220px] min-w-0 bg-surface"
-                                type={tokenVisible ? "text" : "password"}
-                                readOnly
-                                autoComplete="off"
-                                spellCheck={false}
-                                value={grant.uploadToken}
-                              />
-                              <button
-                                type="button"
-                                className="button button-quiet button-sm"
-                                onClick={() => setRevealedTokens(current => ({ ...current, [item.deliverableId]: !tokenVisible }))}
-                              >
-                                {tokenVisible ? "Sembunyikan" : "Tampilkan"}
-                              </button>
-                              <button
-                                type="button"
-                                className="button button-quiet button-sm"
-                                onClick={() => void copyGrantField(item.deliverableId, "Token revisi", grant.uploadToken)}
-                              >
-                                Salin token
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {copyFeedback[item.deliverableId] && (
-                          <p className="mt-[8px] mb-0 text-done-text text-[0.78rem] font-semibold" role="status">{copyFeedback[item.deliverableId]}</p>
-                        )}
-                        <p className="help">
-                          Teruskan URL dan token ini ke agent QA lewat jalur aman. Jangan simpan di repo, catatan publik, atau log.
-                        </p>
-                      </div>
+                      </form>
                     )}
 
                     {versions.length > 0 && (

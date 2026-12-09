@@ -282,6 +282,14 @@ test("resolveJobDeliveryGuidance menyederhanakan alur ke auto-dispatch agent QA 
   assert.match(jobDetailSrc, /canDispatchFallback/u);
   assert.match(jobDetailSrc, /act\("dispatch"\)/u);
   assert.doesNotMatch(jobDetailSrc, /LocalWorkbookGeneratorPanel|Susun Workbook Lokal|Kirim ke QA \(opsional\)|Generator Workbook Lokal/u);
+  assert.match(jobDetailSrc, /Minta Revisi/u);
+  assert.match(jobDetailSrc, /Kirim Permintaan Revisi/u);
+  assert.match(jobDetailSrc, /\/revision-requests/u);
+  assert.match(jobDetailSrc, /hasPendingRevision/u);
+  assert.doesNotMatch(
+    jobDetailSrc,
+    /Izin revisi agent|URL unggah revisi|Token unggah \(Bearer\)|\/revision-grants|Salin URL|Salin token/u,
+  );
   assert.match(wizardSrc, /\/jobs\/\$\{encodeURIComponent\(jobId\)\}\/dispatch/u);
   assert.match(wizardSrc, /ScanImportHint/u);
   assert.doesNotMatch(wizardSrc, /requirementFileId|Generator Lokal|Dokumen Requirement Privat Opsional/u);

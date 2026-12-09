@@ -41,6 +41,10 @@ export function artifactRevisionPath(jobId: string, executionId: string, itemId:
   return `/api/v1/callbacks/qa/${jobId}/executions/${executionId}/deliverables/${itemId}/revisions`;
 }
 
+export function artifactSourcePath(jobId: string, executionId: string, itemId: string) {
+  return `/api/v1/callbacks/qa/${jobId}/executions/${executionId}/deliverables/${itemId}/source`;
+}
+
 export function artifactVersionDownloadPath(jobId: string, itemId: string, versionId: string) {
   return `/api/v1/jobs/${jobId}/deliverables/${itemId}/versions/${versionId}`;
 }
@@ -546,4 +550,173 @@ export async function downloadArtifact(
     "Content-Disposition": `attachment; filename="${target.file_name}"`,
     "X-Content-Type-Options": "nosniff",
   } });
+}
+
+export const SIGNED_SOURCE_TTL_SECONDS = 21_600; // 6 hours
+
+function signArtifactSource(
+  keyMaterial: Uint8Array,
+  jobId: string,
+  executionId: string,
+  deliverableId: string,
+  version: string,
+  exp: string,
+  encodedPath: string,
+  fileName: string,
+): string {
+  return createHmac("sha256", keyMaterial)
+    .update(`qa-dashboard:revision-source:v1:${jobId}:${executionId}:${deliverableId}:${version}:${exp}:${encodedPath}:${fileName}`, "utf8")
+    .digest("hex");
+}
+
+function contentTypeForFileName(fileName: string): string {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith(".xlsx")) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  if (lower.endsWith(".csv")) return "text/csv; charset=utf-8";
+  if (lower.endsWith(".md")) return "text/markdown; charset=utf-8";
+  if (lower.endsWith(".zip")) return "application/zip";
+  if (lower.endsWith(".pdf")) return "application/pdf";
+  return "application/octet-stream";
+}
+
+export function buildSignedArtifactSourceUrl(params: {
+  appOrigin: string;
+  keyMaterial: Uint8Array;
+  jobId: string;
+  executionId: string;
+  deliverableId: string;
+  objectPath: string;
+  fileName: string;
+  versionNumber: number;
+  nowMs?: number;
+  ttlSeconds?: number;
+}): string {
+  const nowSec = Math.floor((params.nowMs ?? Date.now()) / 1000);
+  const exp = String(nowSec + (params.ttlSeconds ?? SIGNED_SOURCE_TTL_SECONDS));
+  const v = String(params.versionNumber);
+  const p = Buffer.from(params.objectPath, "utf8").toString("base64url");
+  const fn = params.fileName;
+  const sig = signArtifactSource(params.keyMaterial, params.jobId, params.executionId, params.deliverableId, v, exp, p, fn);
+  const url = new URL(artifactSourcePath(params.jobId, params.executionId, params.deliverableId), params.appOrigin);
+  url.searchParams.set("p", p);
+  url.searchParams.set("fn", fn);
+  url.searchParams.set("v", v);
+  url.searchParams.set("exp", exp);
+  url.searchParams.set("sig", sig);
+  return url.toString();
+}
+
+export async function readActiveArtifactSource(
+  client: SupabaseClient,
+  ownerId: string,
+  jobId: string,
+  itemId: string,
+): Promise<{
+  executionId: string;
+  kind: DeliverableKind;
+  objectPath: string;
+  fileName: string;
+  versionNumber: number;
+}> {
+  const { data: row, error } = await client.from("qa_artifacts").select(columns)
+    .eq("owner_id", ownerId).eq("job_id", jobId).eq("deliverable_id", itemId)
+    .maybeSingle<ArtifactRow>();
+  if (error) throw databaseFault(error);
+  assert(row, 404, "ARTIFACT_NOT_FOUND", "Deliverable tidak ditemukan.");
+  assert(row.ready_at && row.file_name, 409, "ARTIFACT_NOT_READY", "Deliverable belum memiliki file awal yang siap direvisi.");
+
+  let objectPath = activeObjectPath(row);
+  let fileName = row.file_name;
+  let versionNumber = row.active_version_number && row.active_version_number > 0 ? row.active_version_number : 1;
+
+  if (row.active_version_id) {
+    const { data: version, error: versionError } = await client.from("qa_artifact_versions")
+      .select("version_number,file_name,object_name")
+      .eq("owner_id", ownerId).eq("job_id", jobId).eq("deliverable_id", itemId)
+      .eq("version_id", row.active_version_id).not("ready_at", "is", null)
+      .maybeSingle<{ version_number: number; file_name: string; object_name: string }>();
+    if (versionError) throw databaseFault(versionError);
+    if (version) {
+      objectPath = version.object_name;
+      fileName = version.file_name;
+      versionNumber = version.version_number;
+    }
+  }
+  return { executionId: row.execution_id, kind: row.kind, objectPath, fileName, versionNumber };
+}
+
+export async function downloadSignedArtifactSource(
+  request: Request,
+  config: AppConfig,
+  jobId: string,
+  executionId: string,
+  deliverableId: string,
+  deps?: {
+    keyMaterial?: Uint8Array;
+    nowMs?: number;
+    downloader?: (
+      config: AppConfig,
+      identity: Pick<ArtifactRow, "job_id" | "execution_id" | "deliverable_id">,
+      objectPath: string,
+    ) => Promise<Blob | null>;
+  },
+): Promise<Response> {
+  const unauth = (message = "Tautan unduhan sumber revisi tidak valid atau kedaluwarsa.") =>
+    new Fault(401, "UNAUTHORIZED_CALLBACK", message);
+  const url = new URL(request.url);
+  const p = url.searchParams.get("p") ?? "";
+  const fn = url.searchParams.get("fn") ?? "";
+  const v = url.searchParams.get("v") ?? "";
+  const exp = url.searchParams.get("exp") ?? "";
+  const sig = url.searchParams.get("sig") ?? "";
+  if (
+    !/^[A-Za-z0-9_-]{1,1024}$/.test(p) ||
+    !fn || fn.length > 255 || /[\u0000-\u001f\u007f"\\/]/.test(fn) ||
+    !/^[1-9][0-9]{0,8}$/.test(v) ||
+    !/^(?:0|[1-9][0-9]{0,12})$/.test(exp) ||
+    !/^[0-9a-f]{64}$/.test(sig)
+  ) {
+    throw unauth();
+  }
+
+  const keyMaterial = deps?.keyMaterial ?? readWebhookConfig().callbackKeyMaterial;
+  const expectedSig = signArtifactSource(keyMaterial, jobId, executionId, deliverableId, v, exp, p, fn);
+  const actualBuf = Buffer.from(sig, "utf8");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+  if (actualBuf.byteLength !== expectedBuf.byteLength || !timingSafeEqual(actualBuf, expectedBuf)) {
+    throw unauth();
+  }
+
+  const expSec = Number(exp);
+  const nowSec = Math.floor((deps?.nowMs ?? Date.now()) / 1000);
+  if (!Number.isSafeInteger(expSec) || expSec < nowSec) {
+    throw unauth("Tautan unduhan sumber revisi sudah kedaluwarsa.");
+  }
+
+  const decodedObjectPath = Buffer.from(p, "base64url").toString("utf8");
+  if (
+    !decodedObjectPath ||
+    decodedObjectPath.includes("..") ||
+    decodedObjectPath.startsWith("/") ||
+    decodedObjectPath.endsWith("/") ||
+    /[\u0000-\u001f\u007f\\]/.test(decodedObjectPath) ||
+    !decodedObjectPath.includes(`/${jobId}/${executionId}/${deliverableId}`)
+  ) {
+    throw unauth();
+  }
+
+  const downloadFn = deps?.downloader ?? downloadWithItemCapability;
+  const blob = await downloadFn(config, { job_id: jobId, execution_id: executionId, deliverable_id: deliverableId }, decodedObjectPath);
+  assert(blob, 404, "ARTIFACT_NOT_FOUND", "File sumber revisi tidak ditemukan.");
+  const bytes = Buffer.from(await blob.arrayBuffer());
+  assert(bytes.length > 0 && bytes.length <= ARTIFACT_MAX_BYTES, 503, "ARTIFACT_STORAGE_UNAVAILABLE", "File sumber revisi tidak valid.");
+  return new Response(new Uint8Array(bytes), {
+    headers: {
+      "Content-Type": contentTypeForFileName(fn),
+      "Content-Length": String(bytes.length),
+      "Content-Disposition": `attachment; filename="${fn}"`,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 }

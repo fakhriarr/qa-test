@@ -8,13 +8,14 @@ import { body, boundedBytes, parse, rawJsonBody, trustedHost, trustedRequest } f
 import { Fault, assert } from "./errors";
 import { Store } from "./store";
 import { Service } from "./service";
-import { WebhookDispatcher, verifyAuthenticatedCallback } from "./webhook";
+import { WebhookDispatcher, deriveCallbackToken, verifyAuthenticatedCallback, type RevisionRequestContext } from "./webhook";
 
-import { requestUrl, revisionGrantRequestSchema } from "../contracts/requests";
+import { requestUrl, revisionGrantRequestSchema, revisionRequestSchema, type RevisionRequestDispatchResult } from "../contracts/requests";
 import { createTestRunSchema } from "../contracts/test-runs";
 import {
-  artifactPath, artifactToken, bindArtifactUploads, deliverableProgress, downloadArtifact,
-  issueArtifactRevisionGrant, jobArtifacts, readVerifiedArtifactVersionBytes, uploadArtifact, uploadArtifactRevision,
+  artifactPath, artifactToken, bindArtifactUploads, buildSignedArtifactSourceUrl, deliverableProgress,
+  downloadArtifact, downloadSignedArtifactSource, issueArtifactRevisionGrant, jobArtifacts,
+  readActiveArtifactSource, readVerifiedArtifactVersionBytes, uploadArtifact, uploadArtifactRevision,
 } from "./artifacts";
 import { discoverLinks } from "./discovery";
 import { readScanImportLinks, readScanImportSnapshot } from "./scan-import";
@@ -35,6 +36,106 @@ import {
 } from "./testing";
 
 const empty = z.strictObject({});
+
+export async function dispatchDeliverableRevisionRequest(params: {
+  client: Parameters<typeof issueArtifactRevisionGrant>[0];
+  config: ReturnType<typeof readConfig>;
+  webhookConfig: ReturnType<typeof readWebhookConfig>;
+  ownerId: string;
+  jobId: string;
+  deliverableId: string;
+  instruction: string;
+  store?: Pick<Store, "job">;
+  dispatcher?: Pick<WebhookDispatcher, "sendRevisionRequest">;
+  issueGrant?: typeof issueArtifactRevisionGrant;
+  readSource?: typeof readActiveArtifactSource;
+  readSubmittedRequest?: typeof submittedRequest;
+  readScanSnapshot?: typeof readScanImportSnapshot;
+  nowMs?: number;
+  requestId?: string;
+}): Promise<{ revisionRequest: RevisionRequestDispatchResult }> {
+  const store = params.store ?? new Store(params.client);
+  const dispatcher = params.dispatcher ?? new WebhookDispatcher(params.config.origin, params.webhookConfig);
+  const issueGrant = params.issueGrant ?? issueArtifactRevisionGrant;
+  const readSource = params.readSource ?? readActiveArtifactSource;
+  const readSubmitted = params.readSubmittedRequest ?? submittedRequest;
+  const readSnapshot = params.readScanSnapshot ?? readScanImportSnapshot;
+  const nowMs = params.nowMs ?? Date.now();
+  const revisionRequestId = params.requestId ?? randomUUID();
+
+  const [job, source] = await Promise.all([
+    store.job(params.jobId),
+    readSource(params.client, params.ownerId, params.jobId, params.deliverableId),
+  ]);
+  const { grant } = await issueGrant(params.client, params.config, params.jobId, params.deliverableId, 1440);
+  const downloadUrl = buildSignedArtifactSourceUrl({
+    appOrigin: params.config.origin,
+    keyMaterial: params.webhookConfig.callbackKeyMaterial,
+    jobId: job.jobId,
+    executionId: grant.executionId,
+    deliverableId: params.deliverableId,
+    objectPath: source.objectPath,
+    fileName: source.fileName,
+    versionNumber: grant.activeVersionNumber,
+    nowMs,
+  });
+
+  let requestContext: RevisionRequestContext | undefined;
+  if (job.scope === REQUEST_SCOPE_MARKER) {
+    const details = await readSubmitted(params.client, params.jobId).catch(() => null);
+    if (details) {
+      const scanImportSnapshot = await readSnapshot(params.client, job.targetUrl).catch(() => undefined);
+      requestContext = {
+        environment: details.environment,
+        scopeUrls: details.scopeUrls,
+        suggestions: details.suggestions,
+        prohibitions: details.prohibitions,
+        ...(scanImportSnapshot ? { scanImportSnapshot } : {}),
+      };
+    }
+  }
+
+  const callbackToken = deriveCallbackToken(params.webhookConfig.callbackKeyMaterial, job.jobId, grant.executionId);
+  const outcome = await dispatcher.sendRevisionRequest({
+    requestId: revisionRequestId,
+    job,
+    deliverableId: params.deliverableId,
+    kind: grant.kind,
+    revisionInstruction: params.instruction,
+    requestContext,
+    sourceFile: {
+      versionNumber: grant.activeVersionNumber,
+      fileName: source.fileName,
+      downloadUrl,
+    },
+    upload: {
+      url: grant.uploadUrl,
+      token: grant.uploadToken,
+      expectedActiveVersion: grant.activeVersionNumber,
+    },
+    callbackToken,
+  });
+
+  if (outcome.outcome === "rejected") {
+    throw new Fault(502, outcome.code, outcome.message);
+  }
+  if (outcome.outcome !== "accepted") {
+    throw new Fault(503, "WEBHOOK_UNAVAILABLE", "Gagal mengirim permintaan revisi ke Agent QA. Coba lagi sebentar.");
+  }
+
+  return {
+    revisionRequest: {
+      requestId: revisionRequestId,
+      jobId: job.jobId,
+      deliverableId: params.deliverableId,
+      baseVersionNumber: grant.activeVersionNumber,
+      expectedNextVersion: grant.activeVersionNumber + 1,
+      dispatchedAt: new Date(nowMs).toISOString(),
+      expiresAt: grant.expiresAt,
+    },
+  };
+}
+
 export async function handleRequest(request: Request): Promise<Response> {
   const requestId = randomUUID(); let session: Session | undefined;
   const headers = { "Cache-Control": "private, no-store", "X-QA-Mode": "simulation", "X-QA-Storage": "supabase",
@@ -58,6 +159,13 @@ export async function handleRequest(request: Request): Promise<Response> {
       });
       const store = new Store(createPublicClient(config));
       return reply(await store.agentCallback(callbackToken, event), 200);
+    }
+    const revisionSourceMatch = url.pathname.match(/^\/api\/v1\/callbacks\/qa\/([^/]+)\/executions\/([^/]+)\/deliverables\/([^/]+)\/source$/);
+    if (revisionSourceMatch) {
+      trustedHost(request, config.origin);
+      assert(request.method === "GET", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      const [jobId, executionId, itemId] = parse(z.tuple([uuidSchema, uuidSchema, uuidSchema]), revisionSourceMatch.slice(1));
+      return await downloadSignedArtifactSource(request, config, jobId, executionId, itemId);
     }
     const revisionUploadMatch = url.pathname.match(/^\/api\/v1\/callbacks\/qa\/([^/]+)\/executions\/([^/]+)\/deliverables\/([^/]+)\/revisions$/);
     if (revisionUploadMatch) {
@@ -276,6 +384,23 @@ export async function handleRequest(request: Request): Promise<Response> {
       const draftId = draftMatch[1] ? parse(uuidSchema, draftMatch[1]) : undefined;
       const result = await handleDrafts(request, session.client, draftId, Boolean(draftMatch[2]));
       return send(result.payload, result.status);
+    }
+    const revisionRequestMatch = url.pathname.match(/^\/api\/v1\/jobs\/([^/]+)\/deliverables\/([^/]+)\/revision-requests$/);
+    if (revisionRequestMatch) {
+      assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      const [jobId, itemId] = parse(z.tuple([uuidSchema, uuidSchema]), revisionRequestMatch.slice(1));
+      const input = await body(request, revisionRequestSchema);
+      const webhookConfig = readWebhookConfig();
+      const result = await dispatchDeliverableRevisionRequest({
+        client: session.client,
+        config,
+        webhookConfig,
+        ownerId: user.id,
+        jobId,
+        deliverableId: itemId,
+        instruction: input.instruction,
+      });
+      return send(result, 202);
     }
     const revisionGrantMatch = url.pathname.match(/^\/api\/v1\/jobs\/([^/]+)\/deliverables\/([^/]+)\/revision-grants$/);
     if (revisionGrantMatch) {

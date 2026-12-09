@@ -104,6 +104,87 @@ export function buildOpenBotDispatchRequest(params: {
   };
 }
 
+export type RevisionRequestContext = {
+  environment: ValidatedSubmission["environment"];
+  scopeUrls: string[];
+  suggestions: string;
+  prohibitions: string;
+  scanImportSnapshot?: DispatchScanImportSnapshot;
+};
+
+export type RevisionRequestWebhookInput = {
+  appOrigin: string;
+  webhookConfig: WebhookConfig;
+  requestId: string;
+  job: Job;
+  deliverableId: string;
+  kind: DeliverableKind;
+  revisionInstruction: string;
+  requestContext?: RevisionRequestContext;
+  sourceFile: {
+    versionNumber: number;
+    fileName: string;
+    downloadUrl: string;
+  };
+  upload: {
+    url: string;
+    token: string;
+    expectedActiveVersion: number;
+  };
+  callbackToken: string;
+  nowMs?: number;
+};
+
+export function buildOpenBotRevisionRequest(params: RevisionRequestWebhookInput) {
+  const nowMs = params.nowMs ?? Date.now();
+  const timestamp = String(Math.floor(nowMs / 1000));
+  const deliveryId = `qa-rev:${params.requestId}`;
+  const payload = {
+    type: "qa.deliverable.revision_request" as const,
+    occurredAt: new Date(nowMs).toISOString(),
+    data: {
+      schemaVersion: 1 as const,
+      requestId: params.requestId,
+      jobId: params.job.jobId,
+      executionId: params.job.executionId,
+      deliverableId: params.deliverableId,
+      kind: params.kind,
+      targetUrl: params.job.targetUrl,
+      revisionInstruction: params.revisionInstruction,
+      ...(params.requestContext ? { request: params.requestContext } : {}),
+      sourceFile: {
+        versionNumber: params.sourceFile.versionNumber,
+        fileName: params.sourceFile.fileName,
+        downloadUrl: params.sourceFile.downloadUrl,
+      },
+      upload: {
+        url: params.upload.url,
+        token: params.upload.token,
+        expectedActiveVersion: params.upload.expectedActiveVersion,
+      },
+      callback: {
+        url: `${params.appOrigin}/api/v1/callbacks/qa`,
+        token: params.callbackToken,
+      },
+    },
+  };
+  const rawBody = JSON.stringify(payload);
+  const bodyBytes = Buffer.from(rawBody, "utf8");
+  const signature = signOpenBotWebhook(params.webhookConfig.webhookSecret, timestamp, deliveryId, bodyBytes);
+  return {
+    url: params.webhookConfig.webhookUrl,
+    rawBody,
+    bodyBytes,
+    payload,
+    headers: {
+      "Content-Type": "application/json",
+      "x-openbot-timestamp": timestamp,
+      "x-openbot-delivery-id": deliveryId,
+      "x-openbot-signature": signature,
+    },
+  };
+}
+
 export function verifyAuthenticatedCallback(params: {
   webhookConfig: WebhookConfig;
   timestampHeader: string | null;
@@ -152,15 +233,12 @@ export class WebhookDispatcher {
     private readonly now: () => number = Date.now,
   ) {}
 
-  async send(job: Job, callbackToken: string, requestDetails?: DispatchRequestDetails): Promise<WebhookSendOutcome> {
-    const req = buildOpenBotDispatchRequest({
-      appOrigin: this.appOrigin,
-      webhookConfig: this.config,
-      job,
-      callbackToken,
-      nowMs: this.now(),
-      requestDetails,
-    });
+  private async deliver(req: {
+    url: string;
+    rawBody: string;
+    bodyBytes: Buffer;
+    headers: Record<string, string>;
+  }): Promise<WebhookSendOutcome> {
     if (req.bodyBytes.byteLength > WEBHOOK_MAX_BODY_BYTES) {
       return {
         outcome: "rejected",
@@ -194,5 +272,27 @@ export class WebhookDispatcher {
     } catch {
       return { outcome: "unknown" };
     }
+  }
+
+  async send(job: Job, callbackToken: string, requestDetails?: DispatchRequestDetails): Promise<WebhookSendOutcome> {
+    return this.deliver(buildOpenBotDispatchRequest({
+      appOrigin: this.appOrigin,
+      webhookConfig: this.config,
+      job,
+      callbackToken,
+      nowMs: this.now(),
+      requestDetails,
+    }));
+  }
+
+  async sendRevisionRequest(
+    params: Omit<RevisionRequestWebhookInput, "appOrigin" | "webhookConfig" | "nowMs">,
+  ): Promise<WebhookSendOutcome> {
+    return this.deliver(buildOpenBotRevisionRequest({
+      ...params,
+      appOrigin: this.appOrigin,
+      webhookConfig: this.config,
+      nowMs: this.now(),
+    }));
   }
 }

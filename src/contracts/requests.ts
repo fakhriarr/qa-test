@@ -75,6 +75,20 @@ export type DocumentStatus = z.infer<typeof documentStatusSchema>;
 export const revisionGrantRequestSchema = z.strictObject({
   ttlMinutes: z.number().int().min(5).max(4320).optional(),
 });
+export const revisionRequestSchema = z.strictObject({
+  instruction: z.string().trim()
+    .min(5, "Instruksi revisi minimal 5 karakter.")
+    .max(2000, "Instruksi revisi maksimal 2000 karakter."),
+});
+export type RevisionRequestDispatchResult = {
+  requestId: string;
+  jobId: string;
+  deliverableId: string;
+  baseVersionNumber: number;
+  expectedNextVersion: number;
+  dispatchedAt: string;
+  expiresAt: string;
+};
 export type DeliverableVersion = {
   versionId: string;
   versionNumber: number;
