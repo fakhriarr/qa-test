@@ -180,6 +180,7 @@ export const scanImportFormField = z.strictObject({
   label: z.string().trim().max(160).nullable(),
   placeholder: z.string().trim().max(160).nullable(),
   required: z.boolean(),
+  options: z.array(text(120)).max(50).optional(),
 });
 export const scanImportForm = z.strictObject({
   id: z.string().trim().max(120).nullable(),

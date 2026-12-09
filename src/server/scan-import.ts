@@ -166,13 +166,24 @@ export function bookmarkletScript(config: AppConfig, token: string | null): stri
       var tag = el.tagName.toLowerCase();
       var type = tag === "input" ? cleanLen((el.getAttribute("type") || "text").toLowerCase(), 40) : tag;
       if (type === "submit" || type === "button" || type === "reset") return;
-      fields.push({
+      var field = {
         name: cleanLen(el.getAttribute("name") || el.getAttribute("id"), 120) || null,
         type: type || "text",
         label: fieldLabel(el),
         placeholder: cleanLen(el.getAttribute("placeholder"), 160) || null,
         required: el.hasAttribute("required") || el.getAttribute("aria-required") === "true"
-      });
+      };
+      if (tag === "select") {
+        var opts = [], seenOpt = {};
+        el.querySelectorAll("option").forEach(function (opt) {
+          if (opts.length >= 50) return;
+          if (opt.disabled && !(opt.getAttribute("value") || "").trim()) return;
+          var ot = cleanLen(opt.textContent || opt.getAttribute("label") || opt.getAttribute("value"), 120);
+          if (ot && !seenOpt[ot]) { seenOpt[ot] = 1; opts.push(ot); }
+        });
+        field.options = opts;
+      }
+      fields.push(field);
     });
     var submitLabels = [], seenSub = {};
     f.querySelectorAll("button[type='submit'], button:not([type]), input[type='submit']").forEach(function (sb) {
@@ -363,7 +374,11 @@ export async function readScanImportSnapshot(
         ...imported.pageSummary,
         headings: [...imported.pageSummary.headings],
         buttons: [...imported.pageSummary.buttons],
-        forms: [...imported.pageSummary.forms],
+        forms: imported.pageSummary.forms.map(form => ({
+          ...form,
+          fields: form.fields.map(field => ({ ...field, ...(field.options ? { options: [...field.options] } : {}) })),
+          submitLabels: [...form.submitLabels],
+        })),
         textBlocks: [...imported.pageSummary.textBlocks],
       },
     } : {}),
@@ -379,7 +394,9 @@ export async function readScanImportSnapshot(
     } else if (snapshot.links.length > 10) {
       snapshot.links.pop();
     } else {
-      break;
+      const longSelect = snapshot.pageSummary?.forms.flatMap(f => f.fields).find(f => (f.options?.length ?? 0) > 15);
+      if (longSelect?.options) longSelect.options.pop();
+      else break;
     }
   }
   return snapshot;

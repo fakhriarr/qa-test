@@ -287,6 +287,7 @@ test("readScanImportSnapshot includes pageSummary, enforces size budget, and att
       fields: [
         { name: "name", type: "text", label: "Full Name", placeholder: "Your name", required: true },
         { name: "email", type: "email", label: "Email", placeholder: "you@example.com", required: true },
+        { name: "topic", type: "select", label: "Topic", placeholder: null, required: true, options: ["General Inquiry", "Partnership", "Support"] },
       ],
       submitLabels: ["Send Inquiry"],
     }],
@@ -310,7 +311,8 @@ test("readScanImportSnapshot includes pageSummary, enforces size budget, and att
   assert.equal(snap.source, "browser-bookmarklet");
   assert.equal(snap.pageSummary?.title, "Next8 Solution");
   assert.equal(snap.pageSummary?.forms[0]?.inDialog, "#inquiry-dialog");
-  assert.equal(snap.pageSummary?.forms[0]?.fields.length, 2);
+  assert.equal(snap.pageSummary?.forms[0]?.fields.length, 3);
+  assert.deepEqual(snap.pageSummary?.forms[0]?.fields[2]?.options, ["General Inquiry", "Partnership", "Support"]);
   assert.ok(Buffer.byteLength(JSON.stringify(snap), "utf8") <= 20 * 1024);
 
   // Legacy row without pageSummary still produces a valid snapshot.
@@ -348,5 +350,9 @@ test("readScanImportSnapshot includes pageSummary, enforces size budget, and att
     },
   });
   assert.equal(dispatched.payload.data.request?.scanImportSnapshot?.pageSummary?.title, "Next8 Solution");
+  assert.deepEqual(
+    dispatched.payload.data.request?.scanImportSnapshot?.pageSummary?.forms[0]?.fields[2]?.options,
+    ["General Inquiry", "Partnership", "Support"],
+  );
   assert.ok(dispatched.bodyBytes.byteLength < 65536);
 });
