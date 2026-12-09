@@ -218,7 +218,7 @@ test("explainGeneratorError dan explainRequirementError memetakan error kontrak 
   assert.equal(isValidUuid("not-a-uuid"), false);
 });
 
-test("resolveJobDeliveryGuidance menyembunyikan instruksi kirim QA setelah seluruh deliverable siap lokal", () => {
+test("resolveJobDeliveryGuidance menyederhanakan alur ke auto-dispatch agent QA tanpa opsi Generator Workbook Lokal", () => {
   const allReadyLocal = resolveJobDeliveryGuidance({
     deliveryStatus: "not_sent",
     ready: 1,
@@ -229,7 +229,7 @@ test("resolveJobDeliveryGuidance menyembunyikan instruksi kirim QA setelah selur
   assert.equal(allReadyLocal.mode, "ready_local");
   assert.equal(allReadyLocal.showDispatchCta, false);
   assert.match(allReadyLocal.deliverablesLede, /1 dari 1 dokumen siap diunduh/u);
-  assert.doesNotMatch(allReadyLocal.deliverablesLede, /menunggu dikirim/u);
+  assert.doesNotMatch(allReadyLocal.deliverablesLede, /menunggu dikirim|workbook lokal/u);
 
   const partialLocal = resolveJobDeliveryGuidance({
     deliveryStatus: "not_sent",
@@ -238,9 +238,10 @@ test("resolveJobDeliveryGuidance menyembunyikan instruksi kirim QA setelah selur
     legacy: false,
     hasTestCaseDeliverable: true,
   });
-  assert.equal(partialLocal.mode, "partial_local_or_dispatch");
+  assert.equal(partialLocal.mode, "dispatch_only");
   assert.equal(partialLocal.showDispatchCta, true);
   assert.match(partialLocal.deliverablesLede, /1 dari 2 dokumen siap diunduh/u);
+  assert.doesNotMatch(partialLocal.deliverablesLede, /workbook lokal/u);
 
   const freshWithTestCase = resolveJobDeliveryGuidance({
     deliveryStatus: "not_sent",
@@ -249,8 +250,10 @@ test("resolveJobDeliveryGuidance menyembunyikan instruksi kirim QA setelah selur
     legacy: false,
     hasTestCaseDeliverable: true,
   });
-  assert.equal(freshWithTestCase.mode, "generate_or_dispatch");
+  assert.equal(freshWithTestCase.mode, "dispatch_only");
   assert.equal(freshWithTestCase.showDispatchCta, true);
+  assert.match(freshWithTestCase.deliverablesLede, /menunggu dikirim ke agent QA/u);
+  assert.doesNotMatch(freshWithTestCase.deliverablesLede, /workbook lokal/u);
 
   const freshNonTestCase = resolveJobDeliveryGuidance({
     deliveryStatus: "not_sent",
@@ -273,9 +276,15 @@ test("resolveJobDeliveryGuidance menyembunyikan instruksi kirim QA setelah selur
   assert.equal(dispatched.showDispatchCta, false);
 
   const jobDetailSrc = readFileSync("src/components/job-detail.tsx", "utf8");
+  const wizardSrc = readFileSync("src/components/request-wizard.tsx", "utf8");
   const genPanelSrc = readFileSync("src/components/local-workbook-generator-panel.tsx", "utf8");
   assert.match(jobDetailSrc, /resolveJobDeliveryGuidance\(/u);
-  assert.doesNotMatch(jobDetailSrc, /\{job\.deliveryStatus === "not_sent" && \(\s*<section className="panel next-step"/u);
+  assert.match(jobDetailSrc, /canDispatchFallback/u);
+  assert.match(jobDetailSrc, /act\("dispatch"\)/u);
+  assert.doesNotMatch(jobDetailSrc, /LocalWorkbookGeneratorPanel|Susun Workbook Lokal|Kirim ke QA \(opsional\)|Generator Workbook Lokal/u);
+  assert.match(wizardSrc, /\/jobs\/\$\{encodeURIComponent\(jobId\)\}\/dispatch/u);
+  assert.match(wizardSrc, /ScanImportHint/u);
+  assert.doesNotMatch(wizardSrc, /requirementFileId|Generator Lokal|Dokumen Requirement Privat Opsional/u);
   assert.match(genPanelSrc, /await onGenerated\(\)/u);
 });
 

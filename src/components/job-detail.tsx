@@ -13,10 +13,9 @@ import {
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import DashboardShell from "@/components/dashboard-shell";
 import { IconBolt, IconDownload, IconRefresh } from "@/components/icons";
-import LocalWorkbookGeneratorPanel from "@/components/local-workbook-generator-panel";
 import type { SessionContext } from "@/components/session-gate";
 import TestRunsPanel from "@/components/test-runs-panel";
-import { isValidUuid, resolveJobDeliveryGuidance } from "@/components/testing-generator-client";
+import { resolveJobDeliveryGuidance } from "@/components/testing-generator-client";
 import { StatusChip, formatBytes, formatDateTime, shortId, type Tone } from "@/components/ui";
 
 const deliveryLabel: Record<Job["deliveryStatus"], string> = {
@@ -80,15 +79,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
   const [revealedTokens, setRevealedTokens] = useState<Record<string, boolean>>({});
   const [copyFeedback, setCopyFeedback] = useState<Record<string, string>>({});
   const [stale, setStale] = useState(false);
-  const [initialReqId, setInitialReqId] = useState<string | null>(null);
   const seq = useRef(0);
-
-  useEffect(() => {
-    try {
-      const candidate = new URLSearchParams(window.location.search).get("requirementFileId");
-      if (isValidUuid(candidate)) setInitialReqId(candidate);
-    } catch { /* abaikan query invalid */ }
-  }, []);
 
   const load = useCallback(async (quiet = false) => {
     const current = ++seq.current;
@@ -285,15 +276,14 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
   const ready = progress?.ready ?? 0;
   const total = progress?.total ?? 0;
   const legacy = items.length === 0;
-  const testCaseItem = items.find(item => item.kind === "test_case") ?? null;
   const deliveryGuidance = resolveJobDeliveryGuidance({
     deliveryStatus: job.deliveryStatus,
     ready,
     total,
     legacy,
-    hasTestCaseDeliverable: Boolean(testCaseItem),
   });
   const leaseActive = job.leaseExpiresAt !== null && Date.parse(job.leaseExpiresAt) > Date.now();
+  const canDispatchFallback = !isTerminal(job) && !leaseActive && deliveryGuidance.showDispatchCta;
   const canRetry = !isTerminal(job) && !leaseActive &&
     (job.deliveryStatus === "failed" || job.deliveryStatus === "unknown" || job.deliveryStatus === "sending");
   const canReconcileNow = canReconcile(job);
@@ -345,46 +335,6 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
           <strong>Kesalahan terakhir</strong>
           <p>{job.lastError.message} <span className="mono">({job.lastError.code})</span></p>
         </div>
-      )}
-
-      {deliveryGuidance.showDispatchCta && (
-        <section className="panel flex items-center justify-between gap-[18px] flex-wrap mb-[18px] border-brand-border bg-brand-soft" aria-labelledby="next-step-title">
-          <div>
-            <h2 id="next-step-title">
-              {deliveryGuidance.mode === "partial_local_or_dispatch"
-                ? `${ready} dari ${total} dokumen sudah siap (lokal)`
-                : deliveryGuidance.mode === "generate_or_dispatch"
-                  ? "Langkah berikutnya: susun workbook XLSX lokal atau kirim ke agent QA"
-                  : "Langkah berikutnya: kirim ke agent QA"}
-            </h2>
-            <p className="panel-lede">
-              {deliveryGuidance.mode === "partial_local_or_dispatch"
-                ? `Masih ada ${total - ready} deliverable lain yang belum dibuat. Kamu dapat tetap memakai dokumen lokal yang sudah siap, atau mengirim permintaan ini ke agent QA jika membutuhkan deliverable lainnya.`
-                : deliveryGuidance.mode === "generate_or_dispatch"
-                  ? "Permintaan sudah tersimpan dan dibekukan. Susun draf workbook Test Case XLSX secara lokal di bagian Generator Workbook Lokal di bawah (tanpa mengirim ke agent QA), atau kirim ke agent QA jika diperlukan."
-                  : `Permintaan sudah tersimpan dan dibekukan. Setelah dikirim, agent QA mulai mengerjakan ${total > 0 ? `${total} deliverable` : "deliverable"} yang diminta.`}
-            </p>
-          </div>
-          <div className="flex items-center gap-[8px] flex-wrap">
-            {deliveryGuidance.mode === "generate_or_dispatch" && (
-              <a className="button button-primary max-[460px]:w-full" href="#local-generator">
-                Susun Workbook Lokal
-              </a>
-            )}
-            <button
-              type="button"
-              className={`button max-[460px]:w-full ${deliveryGuidance.mode === "dispatch_only" ? "button-primary" : "button-quiet"}`}
-              onClick={() => void act("dispatch")}
-              disabled={busy !== null || stale}
-            >
-              {busy === "dispatch"
-                ? "Mengirim…"
-                : deliveryGuidance.mode === "dispatch_only"
-                  ? "Kirim ke QA"
-                  : "Kirim ke QA (opsional)"}
-            </button>
-          </div>
-        </section>
       )}
 
       <div className="grid grid-cols-[minmax(0,1.55fr)_minmax(300px,1fr)] items-start gap-[18px] max-[1180px]:grid-cols-1">
@@ -440,8 +390,8 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                             </>
                           ) : item.status === "failed"
                             ? "Agent QA tidak mengirim file ini. Coba kirim ulang dari tindakan di samping."
-                            : item.kind === "test_case" && job.deliveryStatus === "not_sent"
-                              ? "Belum dibuat — susun lewat Generator Workbook Lokal di bawah atau kirim ke agent QA."
+                            : job.deliveryStatus === "not_sent"
+                              ? "Menunggu dikirim ke agent QA."
                               : "Menunggu agent QA mengirim file ini."}
                         </p>
                         {item.status === "ready" && activeVersion?.revisionNote && (
@@ -709,6 +659,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
           )}
 
           <div className="actions">
+            {canDispatchFallback && <button type="button" className="button button-primary button-sm" onClick={() => void act("dispatch")} disabled={busy !== null || stale}>{busy === "dispatch" ? "Mengirim…" : "Kirim ke Agent QA"}</button>}
             {canRetry && <button type="button" className="button button-primary button-sm" onClick={() => void act("retry")} disabled={busy !== null || stale}>{busy === "retry" ? "Mencoba ulang…" : "Kirim ulang"}</button>}
             {canReconcileNow && <button type="button" className="button button-quiet button-sm" onClick={() => void act("reconcile")} disabled={busy !== null || stale}>{busy === "reconcile" ? "Memeriksa…" : "Rekonsiliasi status"}</button>}
             <button type="button" className="button button-quiet button-sm" onClick={() => void load()} disabled={busy !== null}>
@@ -720,16 +671,6 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
           <p className="foot-note">File hanya bisa diunduh oleh pemilik akun. Tautan unduhan langsung akan gagal untuk akun lain.</p>
         </aside>
       </div>
-
-      {!legacy && testCaseItem && (
-        <LocalWorkbookGeneratorPanel
-          job={job}
-          deliverable={testCaseItem}
-          context={context}
-          initialRequirementFileId={initialReqId}
-          onGenerated={() => load(true)}
-        />
-      )}
 
       {!legacy && <TestRunsPanel jobId={job.jobId} items={items} context={context} />}
     </DashboardShell>

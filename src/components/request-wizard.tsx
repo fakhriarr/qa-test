@@ -14,27 +14,16 @@ import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-i
 import DashboardShell from "@/components/dashboard-shell";
 import {
   IconCheck,
-  IconDocument,
-  IconShield,
   IconSpreadsheet,
-  IconUpload,
 } from "@/components/icons";
 import type { SessionContext } from "@/components/session-gate";
-import {
-  REQUIREMENT_MAX_BYTES,
-  buildRequirementUploadForm,
-  detectRequirementExtension,
-  explainRequirementError,
-  validateRequirementUploadCandidate,
-  type UploadedRequirementResponse,
-} from "@/components/testing-generator-client";
-import { formatBytes, formatDateTime } from "@/components/ui";
+import { formatDateTime } from "@/components/ui";
 
 const stepList = [
   { title: "Target & Akses", hint: "URL target, environment, petunjuk akses" },
   { title: "Cakupan URL", hint: "Pindai halaman publik atau tambah manual" },
-  { title: "Requirement & Fokus", hint: "PDF/DOCX opsional, fokus, larangan, output" },
-  { title: "Tinjau & Kirim", hint: "Periksa ringkasan sebelum dibekukan" },
+  { title: "Fokus & Output", hint: "Fokus, larangan, kriteria, dan output" },
+  { title: "Tinjau & Kirim", hint: "Periksa ringkasan sebelum dikirim ke agent QA" },
 ] as const;
 
 const environmentOptions: { value: Submission["environment"]; label: string }[] = [
@@ -117,14 +106,6 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
   const [showExtraDeliverables, setShowExtraDeliverables] = useState(false);
   const [accessRequiresLogin, setAccessRequiresLogin] = useState(false);
   const [accessNotes, setAccessNotes] = useState("");
-
-  // Unggah dokumen requirement privat opsional (POST /api/v1/requirements, maks. 3 MiB; tidak disimpan di skema draf).
-  const [requirementFile, setRequirementFile] = useState<File | null>(null);
-  const [requirementWarning, setRequirementWarning] = useState("");
-  const [requirementError, setRequirementError] = useState("");
-  const [uploadingRequirement, setUploadingRequirement] = useState(false);
-  const [uploadedRequirement, setUploadedRequirement] = useState<UploadedRequirementResponse | null>(null);
-  const uploadingRequirementRef = useRef(false);
 
   const [draftId, setDraftId] = useState<string | undefined>(initialDraftId);
   const [revision, setRevision] = useState<number | null>(null);
@@ -306,49 +287,6 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     focusHeading();
   }
 
-  function handleRequirementPick(file: File | null) {
-    setRequirementError("");
-    setRequirementWarning("");
-    if (!file) {
-      setRequirementFile(null);
-      return;
-    }
-    const checked = validateRequirementUploadCandidate({
-      name: file.name,
-      size: file.size,
-      type: file.type,
-    });
-    if (!checked.ok) {
-      setRequirementFile(null);
-      setRequirementError(checked.message);
-      return;
-    }
-    setRequirementFile(file);
-    if (checked.warning) setRequirementWarning(checked.warning);
-  }
-
-  async function uploadRequirementNow() {
-    if (!requirementFile || uploadingRequirementRef.current || uploadingRequirement) return;
-    uploadingRequirementRef.current = true;
-    setUploadingRequirement(true);
-    setRequirementError("");
-    try {
-      const form = buildRequirementUploadForm(requirementFile);
-      const uploaded = await call<UploadedRequirementResponse>("/requirements", {
-        method: "POST",
-        body: form,
-      });
-      setUploadedRequirement(uploaded);
-      setRequirementFile(null);
-    } catch (caught) {
-      if (signal.aborted || onAuthFailure(caught)) return;
-      setRequirementError(explainRequirementError(caught, errorText(caught)));
-    } finally {
-      uploadingRequirementRef.current = false;
-      setUploadingRequirement(false);
-    }
-  }
-
   async function saveDraft(data: DraftData, silent = false): Promise<Draft | null> {
     if (saving) return null;
     const accessIssue = accessNotesIssue(accessNotes);
@@ -464,6 +402,22 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     }
   }
 
+  async function dispatchJobAndOpen(jobId: string) {
+    try {
+      await call<JobResponse>(`/jobs/${encodeURIComponent(jobId)}/dispatch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+    } catch (caught) {
+      if (signal.aborted || onAuthFailure(caught)) return;
+      // Job sudah tersimpan dan dibekukan; arahkan ke halaman detail agar pengguna bisa memakai tombol pemulihan.
+    }
+    if (!signal.aborted) {
+      router.push(`/job/${jobId}`);
+    }
+  }
+
   async function submitRequest() {
     if (busy) return;
     const accessIssue = accessNotesIssue(accessNotes);
@@ -497,10 +451,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
       });
       try { sessionStorage.removeItem(submitKey); } catch { /* abaikan */ }
       setPendingSubmit(null);
-      const nextUrl = uploadedRequirement
-        ? `/job/${result.job.jobId}?requirementFileId=${encodeURIComponent(uploadedRequirement.fileId)}`
-        : `/job/${result.job.jobId}`;
-      router.push(nextUrl);
+      await dispatchJobAndOpen(result.job.jobId);
     } catch (caught) {
       if (signal.aborted || onAuthFailure(caught)) return;
       if (caught instanceof HttpError && caught.status === 409) {
@@ -531,10 +482,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
       });
       try { sessionStorage.removeItem(submitKey); } catch { /* abaikan */ }
       setPendingSubmit(null);
-      const nextUrl = uploadedRequirement
-        ? `/job/${result.job.jobId}?requirementFileId=${encodeURIComponent(uploadedRequirement.fileId)}`
-        : `/job/${result.job.jobId}`;
-      router.push(nextUrl);
+      await dispatchJobAndOpen(result.job.jobId);
     } catch (caught) {
       if (signal.aborted || onAuthFailure(caught)) return;
       if (caught instanceof HttpError && caught.status === 409) {
@@ -746,8 +694,8 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
             <p className="mt-[6px] mb-0 text-muted text-[0.86rem]">{
               step === 0 ? "Tentukan URL target dan konteks environment. Kredensial tidak pernah disimpan di draf."
                 : step === 1 ? "Pindai halaman publik dari HTML awal untuk menemukan kandidat, lalu tambah URL manual bila ada yang terlewat."
-                  : step === 2 ? "Tambahkan dokumen requirement opsional, atur fokus dan larangan pengujian, serta periksa format output."
-                    : "Periksa ringkasan per bagian. Setelah dikirim, isi permintaan dibekukan."
+                  : step === 2 ? "Atur fokus dan larangan pengujian, isi kriteria penerimaan, serta pilih format output."
+                    : "Periksa ringkasan per bagian. Setelah dikirim, permintaan dibekukan dan langsung dikirim ke agent QA."
             }</p>
           </div>
 
@@ -892,98 +840,6 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
           {step === 2 && (
             <div>
-              <fieldset className="field border border-border rounded-[12px] p-[16px] bg-surface-subtle">
-                <legend className="field-label px-[4px]">Dokumen Requirement Privat Opsional</legend>
-                <label className="upload-dropzone" htmlFor="requirement-file-input">
-                  <IconUpload size={18} />
-                  <div>
-                    <strong>{requirementFile ? requirementFile.name : "Pilih dokumen .pdf atau .docx (opsional)"}</strong>
-                    <span>
-                      {requirementFile
-                        ? `${formatBytes(requirementFile.size)} · Klik Unggah privat di bawah untuk menyimpan ke POST /api/v1/requirements`
-                        : "Hanya .pdf (berbasis teks) dan .docx (maks. 3 MiB) · Isi tidak pernah dikirim ke AI eksternal atau webhook"}
-                    </span>
-                  </div>
-                  <input
-                    id="requirement-file-input"
-                    className="visually-hidden"
-                    type="file"
-                    accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                    disabled={uploadingRequirement}
-                    onChange={event => handleRequirementPick(event.target.files?.[0] ?? null)}
-                  />
-                </label>
-
-                {requirementFile && (
-                  <div className="flex items-center justify-between gap-[10px] flex-wrap mt-[10px]">
-                    <span className="inline-flex items-center gap-[7px] px-[10px] py-[5px] rounded-sm border border-brand-border bg-brand-soft text-brand text-[0.78rem] font-semibold">
-                      <IconDocument size={14} />
-                      <span className="mono">{requirementFile.name}</span>
-                      <span>({formatBytes(requirementFile.size)})</span>
-                    </span>
-                    <div className="flex items-center gap-[8px] flex-wrap">
-                      <button
-                        type="button"
-                        className="button button-primary button-sm max-[460px]:w-full"
-                        disabled={uploadingRequirement}
-                        onClick={() => void uploadRequirementNow()}
-                      >
-                        {uploadingRequirement ? "Mengunggah…" : "Unggah privat sekarang"}
-                      </button>
-                      <button
-                        type="button"
-                        className="link-button"
-                        disabled={uploadingRequirement}
-                        onClick={() => handleRequirementPick(null)}
-                      >
-                        Batal
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {requirementWarning && (
-                  <p className="banner banner-info mt-[12px] mb-0 text-[0.78rem]" role="note">{requirementWarning}</p>
-                )}
-
-                {requirementError && (
-                  <p className="banner banner-error mt-[12px] mb-0 text-[0.78rem]" role="alert">{requirementError}</p>
-                )}
-
-                {uploadedRequirement && (
-                  <div className="mt-[12px] px-[14px] py-[12px] border border-done-border rounded-[10px] bg-[#f5fcfb]" role="status">
-                    <div className="flex items-center justify-between gap-[10px] flex-wrap mt-[10px]">
-                      <div>
-                        <div className="flex items-center gap-[7px] flex-wrap">
-                          <strong>Requirement terunggah (privat)</strong>
-                          <span className="artifact-badge artifact-badge-version mono">{uploadedRequirement.processingStatus}</span>
-                        </div>
-                        <p className="help">
-                          <span className="mono">{uploadedRequirement.fileName}</span> · {formatBytes(uploadedRequirement.sizeBytes)} · ID{" "}
-                          <span className="mono">{uploadedRequirement.fileId}</span> · SHA-256{" "}
-                          <span className="mono">{uploadedRequirement.sha256.slice(0, 12)}…</span>
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        className="link-button"
-                        onClick={() => {
-                          setUploadedRequirement(null);
-                          setRequirementWarning("");
-                        }}
-                      >
-                        Lepas requirement
-                      </button>
-                    </div>
-                    {detectRequirementExtension(uploadedRequirement.fileName) === "pdf" && (
-                      <p className="help">
-                        PDF akan diekstrak lokal khusus teks saat generate; PDF hasil scan/gambar tanpa teks atau terenkripsi akan ditolak dengan <span className="mono">422 REQUIREMENT_UNREADABLE</span>.
-                      </p>
-                    )}
-                  </div>
-                )}
-              </fieldset>
-
               <div className="two-col-fields">
                 <div className="field">
                   <label className="field-label" htmlFor="suggestions">Fokus pengujian</label>
@@ -1122,7 +978,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
                 <section className="border border-border rounded-[12px] bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-deliverables">
                   <div className="flex items-baseline justify-between gap-[12px] mb-[12px] pb-[9px] border-b border-border">
-                    <h3 id="review-deliverables">Requirement, Fokus &amp; Output</h3>
+                    <h3 id="review-deliverables">Fokus, Kriteria &amp; Output</h3>
                     <button type="button" className="link-button" onClick={() => goTo(2, true)}>Ubah</button>
                   </div>
                   <div className="tag-list mb-[12px]">
@@ -1135,24 +991,6 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                       ))}
                   </div>
                   <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[0.76rem] [&_dt]:font-semibold [&_dd]:m-0 [&_dd]:text-[0.84rem] [&_dd]:text-ink [&_dd]:min-w-0">
-                    <div>
-                      <dt>Dokumen requirement</dt>
-                      <dd>
-                        {uploadedRequirement ? (
-                          <span>
-                            <strong className="mono">{uploadedRequirement.fileName}</strong> ({formatBytes(uploadedRequirement.sizeBytes)}) · ID{" "}
-                            <span className="mono">{uploadedRequirement.fileId}</span> — akan diteruskan ke panel Generator Lokal di halaman detail (tidak disimpan di skema draf).
-                          </span>
-                        ) : requirementFile ? (
-                          <span>
-                            <strong className="mono">{requirementFile.name}</strong> ({formatBytes(requirementFile.size)}) —{" "}
-                            <span className="text-warn">belum diunggah; klik Unggah privat di langkah 3 atau unggah nanti di halaman detail</span>
-                          </span>
-                        ) : (
-                          <span className="empty-inline">Tidak ada dokumen requirement dipilih.</span>
-                        )}
-                      </dd>
-                    </div>
                     <div>
                       <dt>Kriteria penerimaan</dt>
                       <dd>
