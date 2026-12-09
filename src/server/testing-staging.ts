@@ -120,7 +120,7 @@ const DEFAULT_STAGING_ROUTES: Readonly<Record<StagingRouteKey, string>> = {
   catalog: "/catalog",
 };
 
-function sanitizeRegistryOrigin(raw: string | undefined): string | null {
+export function sanitizeRegistryOrigin(raw: string | undefined): string | null {
   const trimmed = raw?.trim() ?? "";
   if (!trimmed || trimmed.length > 512 || /[\u0000-\u001f\u007f\s\\]/u.test(trimmed)) return null;
   try {

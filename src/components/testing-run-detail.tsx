@@ -9,29 +9,60 @@ import DashboardShell from "@/components/dashboard-shell";
 import { IconDownload, IconRefresh, IconSpreadsheet } from "@/components/icons";
 import type { SessionContext } from "@/components/session-gate";
 import {
+  automationPlaywrightBundleDownloadPath,
+  automationUpdatedWorkbookDownloadPath,
   buildExportRunXlsxRequest,
+  buildPromoteAutomationWorkbookRequest,
+  buildRetryAutomationRunRequest,
+  downloadAutomationArtifactFile,
+  explainAutomationError,
   explainXlsxError,
   exportRunXlsxDownloadPath,
   exportedXlsxFileName,
   isXlsxRunEligibleForExport,
+  safeEvidenceUrl,
   uploadedXlsxSourceDownloadPath,
   type ExportTestingRunXlsxResponse,
   type ExportedXlsxVersion,
+  type PromoteAutomationWorkbookResponse,
+  type RetryAutomationRunResponse,
 } from "@/components/testing-xlsx-client";
 import { StatusChip, formatBytes, formatDateTime, shortId, type Tone } from "@/components/ui";
 
-const runStatusLabel: Record<TestRunStatus, string> = {
+type EffectiveRunStatus = TestRunStatus | "queued";
+
+const runStatusLabel: Record<EffectiveRunStatus, string> = {
   created: "Dalam antrean",
+  queued: "Dalam antrean",
   running: "Sedang berjalan",
   completed: "Selesai",
   failed: "Gagal",
 };
 
-const runStatusTone: Record<TestRunStatus, Tone> = {
+const runStatusTone: Record<EffectiveRunStatus, Tone> = {
   created: "info",
+  queued: "info",
   running: "active",
   completed: "done",
   failed: "problem",
+};
+
+const deliveryStatusLabel: Record<NonNullable<TestingRun["deliveryStatus"]>, string> = {
+  not_applicable: "Lokal",
+  pending: "Menunggu kirim",
+  sending: "Mengirim",
+  accepted: "Diterima agent",
+  rejected: "Ditolak",
+  unknown: "Tidak pasti",
+};
+
+const deliveryStatusTone: Record<NonNullable<TestingRun["deliveryStatus"]>, Tone> = {
+  not_applicable: "neutral",
+  pending: "neutral",
+  sending: "active",
+  accepted: "done",
+  rejected: "problem",
+  unknown: "info",
 };
 
 const caseStatusLabel: Record<TestRunCaseStatus, string> = {
@@ -95,12 +126,20 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
   const [caseFilter, setCaseFilter] = useState<"all" | TestRunCaseStatus>("all");
-  const [downloading, setDownloading] = useState<"export" | "source" | "xlsx_run" | "xlsx_version" | null>(null);
+  const [downloading, setDownloading] = useState<"export" | "source" | "xlsx_run" | "xlsx_version" | "automation_workbook" | "automation_bundle" | null>(null);
   const [downloadError, setDownloadError] = useState("");
 
   const [exportingXlsx, setExportingXlsx] = useState(false);
   const [exportedXlsx, setExportedXlsx] = useState<{ version: ExportedXlsxVersion; replay: boolean } | null>(null);
   const [exportXlsxError, setExportXlsxError] = useState("");
+  const [retryingDispatch, setRetryingDispatch] = useState(false);
+  const [retryDispatchMessage, setRetryDispatchMessage] = useState("");
+  const [retryDispatchError, setRetryDispatchError] = useState("");
+  const [artifactNotice, setArtifactNotice] = useState("");
+  const [artifactError, setArtifactError] = useState("");
+  const [promotingWorkbook, setPromotingWorkbook] = useState(false);
+  const [promotedWorkbook, setPromotedWorkbook] = useState<PromoteAutomationWorkbookResponse | null>(null);
+  const [promoteError, setPromoteError] = useState("");
   const exportingXlsxRef = useRef(false);
   const seq = useRef(0);
 
@@ -133,10 +172,91 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
 
   useEffect(() => {
     if (!run) return;
-    if (run.status !== "created" && run.status !== "running") return;
+    const effective = run.automationStatus ?? run.status;
+    if (effective !== "created" && effective !== "queued" && effective !== "running") return;
     const timer = window.setInterval(() => { void load(true); }, 4000);
     return () => window.clearInterval(timer);
   }, [run, load]);
+
+  async function handleRetryDispatch() {
+    if (!run || retryingDispatch) return;
+    setRetryingDispatch(true);
+    setRetryDispatchError("");
+    setRetryDispatchMessage("");
+    try {
+      const req = buildRetryAutomationRunRequest(run.runId);
+      const result = await apiRequest<RetryAutomationRunResponse>(req.path, {
+        method: req.method,
+        signal,
+      });
+      setRun(result.run);
+      const nextDelivery = result.deliveryStatus ?? result.run.deliveryStatus;
+      setRetryDispatchMessage(
+        nextDelivery === "accepted"
+          ? "Pengiriman ulang berhasil diterima oleh agent OpenBot."
+          : `Pengiriman ulang diproses (status pengiriman: ${nextDelivery ? deliveryStatusLabel[nextDelivery] : "tercatat"}).`,
+      );
+    } catch (caught) {
+      if (signal.aborted || onAuthFailure(caught)) return;
+      setRetryDispatchError(explainAutomationError(caught, errorText(caught)));
+    } finally {
+      setRetryingDispatch(false);
+    }
+  }
+
+  async function handleDownloadAutomationArtifact(kind: "automation_workbook" | "automation_bundle") {
+    if (!run || downloading) return;
+    setDownloading(kind);
+    setArtifactError("");
+    setArtifactNotice("");
+    try {
+      const path = kind === "automation_workbook"
+        ? automationUpdatedWorkbookDownloadPath(run.runId)
+        : automationPlaywrightBundleDownloadPath(run.runId);
+      const fallbackFileName = kind === "automation_workbook"
+        ? exportedXlsxFileName(run.fileName, run.runId)
+        : `playwright_bundle_${shortId(run.runId)}.zip`;
+      const savedName = await downloadAutomationArtifactFile(path, fallbackFileName, signal);
+      setArtifactNotice(`Artefak "${savedName}" berhasil diunduh.`);
+    } catch (caught) {
+      if (!signal.aborted && !onAuthFailure(caught)) {
+        if (caught instanceof HttpError && (caught.status === 404 || caught.code === "ARTIFACT_NOT_FOUND")) {
+          setArtifactError(
+            kind === "automation_workbook"
+              ? "Workbook hasil (.xlsx) belum siap atau belum diunggah oleh agent OpenBot."
+              : "Bundel skrip Playwright (.zip / .spec.ts) belum siap atau belum diunggah oleh agent OpenBot.",
+          );
+        } else {
+          setArtifactError(explainAutomationError(caught, errorText(caught)));
+        }
+      }
+    } finally {
+      setDownloading(null);
+    }
+  }
+
+  async function handlePromoteWorkbook() {
+    if (!run || promotingWorkbook) return;
+    setPromotingWorkbook(true);
+    setPromoteError("");
+    try {
+      const req = buildPromoteAutomationWorkbookRequest(run.runId);
+      const result = await apiRequest<PromoteAutomationWorkbookResponse>(req.path, {
+        method: req.method,
+        signal,
+      });
+      setPromotedWorkbook(result);
+    } catch (caught) {
+      if (signal.aborted || onAuthFailure(caught)) return;
+      if (caught instanceof HttpError && (caught.status === 404 || caught.code === "ARTIFACT_NOT_FOUND")) {
+        setPromoteError("Workbook hasil belum tersedia atau belum diunggah oleh agent OpenBot sehingga belum dapat disimpan ke versi deliverable.");
+      } else {
+        setPromoteError(explainAutomationError(caught, errorText(caught)));
+      }
+    } finally {
+      setPromotingWorkbook(false);
+    }
+  }
 
   async function handleDownload(kind: "export" | "source") {
     if (!run || downloading) return;
@@ -246,12 +366,28 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
   const bugDrafts = run.bugDrafts ?? [];
   const visibleCases = caseFilter === "all" ? cases : cases.filter(item => item.status === caseFilter);
   const isFixtureRun = run.environment === "synthetic_fixture";
-  const envLabel = run.environmentName || (isFixtureRun ? "Fixture sintetis" : "Staging HTTPS terdaftar");
+  const isAutomationRun = run.mode === "openbot_playwright";
+  const effectiveStatus: EffectiveRunStatus = run.automationStatus ?? run.status;
+  const isPollingActive = effectiveStatus === "created" || effectiveStatus === "queued" || effectiveStatus === "running";
+  const canRetryDispatch = isAutomationRun && (
+    run.deliveryStatus === "rejected" ||
+    run.deliveryStatus === "unknown" ||
+    (run.deliveryStatus === "pending" && Boolean(run.lastError))
+  );
+  const envLabel = run.environmentName || (
+    isFixtureRun
+      ? "Fixture sintetis"
+      : run.environment === "production"
+        ? "Production (Baca-saja)"
+        : isAutomationRun
+          ? "Staging (Playwright OpenBot)"
+          : "Staging HTTPS terdaftar"
+  );
   const isXlsxRun = isXlsxRunEligibleForExport(run);
   const executedPassedOrFailedCount = cases.filter(
     item => (item.status === "passed" || item.status === "failed") && item.actual.trim().length > 0 && item.evidenceSummary.trim().length > 0,
   ).length;
-  const canTriggerXlsxExport = isXlsxRun && run.status === "completed" && executedPassedOrFailedCount > 0 && !exportingXlsx;
+  const canTriggerXlsxExport = !isAutomationRun && isXlsxRun && run.status === "completed" && executedPassedOrFailedCount > 0 && !exportingXlsx;
 
   return (
     <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
@@ -284,10 +420,32 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
       )}
 
       <section className="panel flex items-center justify-between gap-[18px] flex-wrap px-[20px] py-[16px] mb-[18px]" aria-label="Status sesi testing">
-        <div className="flex items-center gap-[10px]">
+        <div className="flex items-center gap-[10px] flex-wrap">
           <span className="text-[0.78rem] font-semibold text-muted">Status sesi</span>
-          <StatusChip tone={runStatusTone[run.status]}>{runStatusLabel[run.status]}</StatusChip>
+          <StatusChip tone={runStatusTone[effectiveStatus]}>{runStatusLabel[effectiveStatus]}</StatusChip>
+          {isPollingActive && (
+            <span className="text-[0.74rem] text-muted" role="status">Memantau otomatis…</span>
+          )}
         </div>
+        {isAutomationRun && run.deliveryStatus && run.deliveryStatus !== "not_applicable" && (
+          <div className="flex items-center gap-[10px] flex-wrap">
+            <span className="text-[0.78rem] font-semibold text-muted">Pengiriman agent</span>
+            <StatusChip tone={deliveryStatusTone[run.deliveryStatus]}>
+              {deliveryStatusLabel[run.deliveryStatus]}
+            </StatusChip>
+            {canRetryDispatch && (
+              <button
+                type="button"
+                className="button button-primary button-sm"
+                disabled={retryingDispatch}
+                onClick={() => void handleRetryDispatch()}
+              >
+                <IconRefresh size={14} />
+                <span>{retryingDispatch ? "Mengirim ulang…" : "Retry Dispatch"}</span>
+              </button>
+            )}
+          </div>
+        )}
         <div className="flex items-center gap-[10px]">
           <span className="text-[0.78rem] font-semibold text-muted">Environment</span>
           <span className={`artifact-badge ${isFixtureRun ? "artifact-badge-draft" : "artifact-badge-version"}`}>
@@ -295,14 +453,47 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
           </span>
         </div>
         <div className="flex items-center gap-[10px]">
-          <span className="text-[0.78rem] font-semibold text-muted">Ekspor hasil</span>
+          <span className="text-[0.78rem] font-semibold text-muted">{isAutomationRun ? "Mode eksekusi" : "Ekspor hasil"}</span>
           <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border border-done-border bg-done-soft text-done-text">
-            {isXlsxRun ? "Workbook XLSX versi baru (Draft)" : "CSV hasil terpisah"}
+            {isAutomationRun
+              ? "Playwright via OpenBot"
+              : isXlsxRun
+                ? "Workbook XLSX versi baru (Draft)"
+                : "CSV hasil terpisah"}
           </span>
         </div>
       </section>
 
-      {isFixtureRun ? (
+      {retryDispatchMessage && (
+        <p className="banner banner-info mb-[14px]" role="status">{retryDispatchMessage}</p>
+      )}
+
+      {retryDispatchError && (
+        <p className="banner banner-error mb-[14px]" role="alert">{retryDispatchError}</p>
+      )}
+
+      {run.summary && (
+        <div className="banner banner-info mb-[14px]" role="status">
+          <strong>Ringkasan eksekusi</strong>
+          <p className="preserve-lines">{run.summary}</p>
+        </div>
+      )}
+
+      {run.lastError && (
+        <div className="banner banner-error mb-[14px]" role="alert">
+          <strong>Kesalahan terakhir</strong>
+          <p className="preserve-lines">{run.lastError}</p>
+        </div>
+      )}
+
+      {isAutomationRun ? (
+        <div className="banner banner-info" role="note">
+          <strong>Sesi Playwright via OpenBot ({envLabel}).</strong>
+          <p>
+            Status sesi dan hasil per test case diperbarui otomatis selama eksekusi berada pada antrean atau sedang berjalan. Unduh artefak workbook hasil maupun bundel skrip Playwright setelah agent selesai mengunggahnya.
+          </p>
+        </div>
+      ) : isFixtureRun ? (
         <div className="banner banner-warn" role="note">
           <strong>Hasil fixture sintetis — bukan hasil pengujian situs target asli.</strong>
           <p>
@@ -320,7 +511,88 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
         </div>
       )}
 
-      {isXlsxRun && (
+      {isAutomationRun && (
+        <section id="automation-artifacts" className="panel mb-[18px] border-brand-border" aria-labelledby="automation-artifacts-title">
+          <div className="panel-head">
+            <div>
+              <div className="flex items-center gap-[7px] flex-wrap">
+                <IconSpreadsheet size={18} />
+                <h2 id="automation-artifacts-title">Artefak Hasil Automation</h2>
+              </div>
+              <p className="panel-lede">
+                Unduh workbook hasil test case terbaru (`.xlsx`) dan bundel skrip Playwright (`.zip` / `.spec.ts`) yang dihasilkan oleh agent OpenBot.
+              </p>
+            </div>
+            <div className="flex items-center gap-[8px] flex-wrap">
+              <button
+                type="button"
+                className="button button-primary button-sm max-[460px]:w-full"
+                disabled={downloading !== null}
+                onClick={() => void handleDownloadAutomationArtifact("automation_workbook")}
+              >
+                <IconDownload size={14} />
+                <span>{downloading === "automation_workbook" ? "Mengunduh…" : "Unduh Workbook Hasil (.xlsx)"}</span>
+              </button>
+              <button
+                type="button"
+                className="button button-quiet button-sm max-[460px]:w-full"
+                disabled={downloading !== null}
+                onClick={() => void handleDownloadAutomationArtifact("automation_bundle")}
+              >
+                <IconDownload size={14} />
+                <span>{downloading === "automation_bundle" ? "Mengunduh…" : "Unduh Skrip Playwright (.zip/.spec.ts)"}</span>
+              </button>
+              {run.sourceKind === "job_version" && (
+                <button
+                  type="button"
+                  className="button button-quiet button-sm max-[460px]:w-full"
+                  disabled={promotingWorkbook || downloading !== null}
+                  onClick={() => void handlePromoteWorkbook()}
+                >
+                  <IconSpreadsheet size={14} />
+                  <span>{promotingWorkbook ? "Menyimpan ke deliverable…" : "Simpan ke Versi Deliverable"}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {artifactNotice && (
+            <p className="banner banner-info m-0 mb-[10px]" role="status">{artifactNotice}</p>
+          )}
+
+          {artifactError && (
+            <p className="banner banner-error m-0 mb-[10px]" role="alert">{artifactError}</p>
+          )}
+
+          {promoteError && (
+            <p className="banner banner-error m-0 mb-[10px]" role="alert">{promoteError}</p>
+          )}
+
+          {promotedWorkbook && (
+            <div className="mt-[10px] px-[16px] py-[14px] border border-done-border rounded-[12px] bg-done-soft text-done-text" role="status">
+              <div className="flex items-center justify-between gap-[12px] flex-wrap">
+                <div>
+                  <strong>
+                    {promotedWorkbook.replay
+                      ? "Workbook hasil sudah tersimpan sebagai versi deliverable (replay)."
+                      : "Workbook hasil berhasil disimpan ke versi deliverable baru."}
+                  </strong>
+                  <p className="mt-[4px] mb-0 text-[0.78rem]">
+                    ID Versi: <span className="mono">{promotedWorkbook.versionId}</span>
+                  </p>
+                </div>
+                {run.jobId && (
+                  <Link className="button button-quiet button-sm" href={`/job/${run.jobId}`}>
+                    Lihat di riwayat job
+                  </Link>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {!isAutomationRun && isXlsxRun && (
         <section id="xlsx-export" className="panel mb-[18px] border-brand-border" aria-labelledby="xlsx-export-title">
           <div className="panel-head">
             <div>
@@ -434,7 +706,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
             </p>
           </div>
           <div className="flex items-center gap-[8px] flex-wrap">
-            {!isXlsxRun && (
+            {!isAutomationRun && !isXlsxRun && (
               <button
                 type="button"
                 className="button button-download button-sm max-[460px]:w-full"
@@ -536,6 +808,27 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                     <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
                       <dt className="text-muted text-[0.73rem] font-semibold">Bukti</dt>
                       <dd className="preserve-lines m-0 text-ink">{item.evidenceSummary}</dd>
+                    </div>
+                  )}
+                  {item.errorMessage && (
+                    <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
+                      <dt className="text-muted text-[0.73rem] font-semibold">Pesan error</dt>
+                      <dd className="preserve-lines m-0 text-danger-text">{item.errorMessage}</dd>
+                    </div>
+                  )}
+                  {safeEvidenceUrl(item.evidenceUrl) && (
+                    <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
+                      <dt className="text-muted text-[0.73rem] font-semibold">Tautan bukti</dt>
+                      <dd className="m-0">
+                        <a
+                          href={safeEvidenceUrl(item.evidenceUrl)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="link-button break-all"
+                        >
+                          {safeEvidenceUrl(item.evidenceUrl)}
+                        </a>
+                      </dd>
                     </div>
                   )}
                   {(item.blockReason || item.translationReason) && (

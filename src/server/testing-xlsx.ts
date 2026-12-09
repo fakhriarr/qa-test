@@ -42,10 +42,10 @@ function checkRelationships(name: string, xml: string, allow: boolean) {
   }
 }
 
-// Validate before passing untrusted ZIP bytes to the workbook parser.
-export function checkXlsxArchive(bytes: Buffer, allowEntry?: (name: string, data: Buffer) => boolean,
-  options: { allowWorksheetExternalHyperlinks?: boolean } = {}): void {
-  if (bytes.length < 22 || bytes.length > MAX_ARCHIVE) reject("Invalid XLSX size");
+// Verify bounded ZIP contents in memory. Never extract archive paths to disk.
+export function checkBoundedArchive(bytes: Buffer, maxArchiveBytes: number,
+  visit: (name: string, data: Buffer) => void): Set<string> {
+  if (bytes.length < 22 || bytes.length > maxArchiveBytes) reject("Invalid ZIP size");
   let end = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
     if (bytes.readUInt32LE(i) === 0x06054b50 && i + 22 + bytes.readUInt16LE(i + 20) === bytes.length) { end = i; break; }
@@ -64,26 +64,39 @@ export function checkXlsxArchive(bytes: Buffer, allowEntry?: (name: string, data
     if (next > end || local + 30 > start || flags & 1 || ![0, 8].includes(method)) reject("Unsupported ZIP entry");
     const nameBytes = bytes.subarray(cursor + 46, cursor + 46 + nameLen);
     const name = nameBytes.toString("utf8");
-    if (!Buffer.from(name, "utf8").equals(nameBytes) || !name || name.startsWith("/") || name.includes("\\") || name.split("/").includes("..") || names.has(name)) reject("Unsafe ZIP path");
-    if (/vbaProject|externalLinks|embeddings|connections\.xml|activeX|\.bin$/i.test(name) ||
-      (options.allowWorksheetExternalHyperlinks && /^xl\/(?:media|drawings)\//i.test(name))) reject("Unsupported active workbook content");
+    if (!Buffer.from(name, "utf8").equals(nameBytes) || !name || (/^(?:[a-z]:|\/)/i.test(name) || /[\u0000-\u001f\u007f]/u.test(name)) || name.includes("\\") || name.split("/").includes("..") || names.has(name)) reject("Unsafe ZIP path");
+    const unixMode = bytes.readUInt32LE(cursor + 38) >>> 16;
+    if ((unixMode & 0xf000) === 0xa000) reject("Unsupported symbolic link");
     names.add(name);
     if (bytes.readUInt32LE(local) !== 0x04034b50 || bytes.readUInt16LE(local + 6) !== flags || bytes.readUInt16LE(local + 8) !== method) reject("Invalid local ZIP entry");
     const localNameLen = bytes.readUInt16LE(local + 26), localExtra = bytes.readUInt16LE(local + 28);
     if (local + 30 + localNameLen + localExtra > start || !bytes.subarray(local + 30, local + 30 + localNameLen).equals(nameBytes)) reject("Invalid local ZIP name");
     const dataStart = local + 30 + localNameLen + localExtra, dataEnd = dataStart + compressed;
-    if (dataEnd > start || expanded > MAX_EXPANDED || (total += expanded) > MAX_EXPANDED) reject("Expanded XLSX too large");
+    if (dataEnd > start || expanded > MAX_EXPANDED || (total += expanded) > MAX_EXPANDED) reject("Expanded ZIP too large");
     if (ranges.some(([a, b]) => local < b && dataEnd > a)) reject("Overlapping ZIP entries");
     ranges.push([local, dataEnd]);
     let data: Buffer;
     try { data = method === 0 ? bytes.subarray(dataStart, dataEnd) : inflateRawSync(bytes.subarray(dataStart, dataEnd), { maxOutputLength: MAX_EXPANDED + 1 }); }
     catch { return reject("Invalid compressed entry"); }
     if (data.length !== expanded) reject("ZIP size mismatch");
+    visit(name, data);
+    cursor = next;
+  }
+  if (cursor !== end) reject("Invalid ZIP directory");
+  return names;
+}
+
+// Validate before passing untrusted ZIP bytes to the workbook parser.
+export function checkXlsxArchive(bytes: Buffer, allowEntry?: (name: string, data: Buffer) => boolean,
+  options: { allowWorksheetExternalHyperlinks?: boolean; maxArchiveBytes?: number } = {}): void {
+  const names = checkBoundedArchive(bytes, options.maxArchiveBytes ?? MAX_ARCHIVE, (name, data) => {
+    if (/vbaProject|externalLinks|embeddings|connections\.xml|activeX|\.bin$/i.test(name) ||
+      (options.allowWorksheetExternalHyperlinks && /^xl\/(?:media|drawings)\//i.test(name))) reject("Unsupported active workbook content");
     if (/\.(xml|rels)$/i.test(name)) {
       let xml: string;
       try { xml = new TextDecoder("utf-8", { fatal: true }).decode(data); } catch { return reject("Invalid XML encoding"); }
       if (xml.includes("\u0000") || /<!\s*(?:doctype|entity)|<(?:[\w.-]+:)?f(?:\s|\/|>)/i.test(xml)) reject("Unsafe workbook XML");
-      if (options.allowWorksheetExternalHyperlinks && /macroEnabled|macroSheet|<(?:[\w.-]+:)?(?:oleObject|control)(?:[\s/>])/i.test(xml)) reject("Unsupported active workbook content");
+      if (/macroEnabled|macroSheet|<(?:[\w.-]+:)?(?:oleObject|control)(?:[\s/>])/i.test(xml)) reject("Unsupported active workbook content");
       if (options.allowWorksheetExternalHyperlinks) {
         if (/<(?:[\w.-]+:)?definedName(?:[\s/>])/i.test(xml)) reject("Unsupported defined formula");
         for (const formula of xml.matchAll(/<(?:[\w.-]+:)?formula[12](?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?formula[12]>/gi)) {
@@ -93,13 +106,12 @@ export function checkXlsxArchive(bytes: Buffer, allowEntry?: (name: string, data
       if (/\.rels$/i.test(name)) checkRelationships(name, xml, Boolean(options.allowWorksheetExternalHyperlinks));
     }
     if (allowEntry && !allowEntry(name, data)) reject("Unsupported workbook entry");
-    cursor = next;
-  }
-  if (cursor !== end || !names.has("[Content_Types].xml") || !names.has("xl/workbook.xml")) reject("Invalid XLSX structure");
+  });
+  if (!names.has("[Content_Types].xml") || !names.has("xl/workbook.xml")) reject("Invalid XLSX structure");
 }
 
-async function readWorkbook(bytes: Buffer): Promise<{ workbook: ExcelJS.Workbook; model: WorkbookModel }> {
-  checkXlsxArchive(bytes);
+async function readWorkbook(bytes: Buffer, maxArchiveBytes = MAX_ARCHIVE): Promise<{ workbook: ExcelJS.Workbook; model: WorkbookModel }> {
+  checkXlsxArchive(bytes, undefined, { maxArchiveBytes });
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]);
   if (workbook.worksheets.length < 1 || workbook.worksheets.length > 10) reject("Invalid sheet count");
@@ -174,8 +186,8 @@ const csvCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
 
 // Internal, never-exported projection so XLSX cases reuse the CSV translator and its click/mutation blocking.
 // The case key (sheet+row+title hash) is used as the ID, so blank TC IDs are neither filled nor guessed.
-export async function workbookReferenceCsv(bytes: Buffer): Promise<{ csvText: string; fileHash: string }> {
-  const { model } = await readWorkbook(bytes);
+export async function workbookReferenceCsv(bytes: Buffer, maxArchiveBytes = MAX_ARCHIVE): Promise<{ csvText: string; fileHash: string }> {
+  const { model } = await readWorkbook(bytes, maxArchiveBytes);
   const { cases } = previewWorkbookModel(model);
   if (!cases.length) reject("Workbook has no test cases");
   const lines = ["tc_id,title,steps,expected_result", ...cases.map(c => [c.key, c.title, c.steps, c.expected].map(csvCell).join(","))];

@@ -366,6 +366,8 @@ export type BugReportDraft = {
 };
 
 export type TestingRunCase = TestRunCase & {
+  errorMessage?: string;
+  evidenceUrl?: string;
   evidenceSummary: string;
   bugDraftId: string | null;
   actionPlan?: StructuredFixturePlan | null;
@@ -374,6 +376,11 @@ export type TestingRunCase = TestRunCase & {
 };
 
 export type TestingRun = Omit<TestRun, "jobId" | "executionId" | "deliverableId" | "versionId" | "cases"> & {
+  automationStatus?: z.infer<typeof import("./test-runs").automationRunStatusSchema>;
+  deliveryStatus?: "not_applicable" | "pending" | "sending" | "accepted" | "rejected" | "unknown";
+  summary?: string;
+  lastError?: string | null;
+  version?: number;
   sourceKind: TestingSourceKind;
   csvSourceId: string | null;
   testEnvironmentId: string | null;

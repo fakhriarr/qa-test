@@ -225,20 +225,12 @@ const REJECTED_MESSAGES: Record<400 | 401 | 404 | 413, string> = {
   413: "Ukuran payload job melebihi batas webhook QA (413).",
 };
 
-export class WebhookDispatcher {
-  constructor(
-    readonly appOrigin: string,
-    readonly config: WebhookConfig,
-    private readonly fetchImpl: typeof fetch = fetch,
-    private readonly now: () => number = Date.now,
-  ) {}
-
-  private async deliver(req: {
+export async function deliverWebhook(req: {
     url: string;
     rawBody: string;
     bodyBytes: Buffer;
     headers: Record<string, string>;
-  }): Promise<WebhookSendOutcome> {
+  }, fetchImpl: typeof fetch = fetch): Promise<WebhookSendOutcome> {
     if (req.bodyBytes.byteLength > WEBHOOK_MAX_BODY_BYTES) {
       return {
         outcome: "rejected",
@@ -248,7 +240,7 @@ export class WebhookDispatcher {
       };
     }
     try {
-      const response = await this.fetchImpl(req.url, {
+      const response = await fetchImpl(req.url, {
         method: "POST",
         headers: req.headers,
         body: req.rawBody,
@@ -274,25 +266,33 @@ export class WebhookDispatcher {
     }
   }
 
+export class WebhookDispatcher {
+  constructor(
+    readonly appOrigin: string,
+    readonly config: WebhookConfig,
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly now: () => number = Date.now,
+  ) {}
+
   async send(job: Job, callbackToken: string, requestDetails?: DispatchRequestDetails): Promise<WebhookSendOutcome> {
-    return this.deliver(buildOpenBotDispatchRequest({
+    return deliverWebhook(buildOpenBotDispatchRequest({
       appOrigin: this.appOrigin,
       webhookConfig: this.config,
       job,
       callbackToken,
       nowMs: this.now(),
       requestDetails,
-    }));
+    }), this.fetchImpl);
   }
 
   async sendRevisionRequest(
     params: Omit<RevisionRequestWebhookInput, "appOrigin" | "webhookConfig" | "nowMs">,
   ): Promise<WebhookSendOutcome> {
-    return this.deliver(buildOpenBotRevisionRequest({
+    return deliverWebhook(buildOpenBotRevisionRequest({
       ...params,
       appOrigin: this.appOrigin,
       webhookConfig: this.config,
       nowMs: this.now(),
-    }));
+    }), this.fetchImpl);
   }
 }

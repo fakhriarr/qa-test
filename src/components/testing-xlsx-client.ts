@@ -11,9 +11,39 @@
  * - GET  /api/v1/testing/runs/{runId}/export.xlsx (downloads exported XLSX result version)
  */
 
+import { automationOptions, type AutomationOptions } from "@/contracts/automation";
+import type { TestingRun } from "@/contracts/testing";
 import { HttpError } from "./api-client";
 
 export const TESTING_XLSX_MAX_BYTES = 3 * 1024 * 1024; // 3 MiB — matches src/server/testing-xlsx.ts
+
+export type ExecutionModeChoice = "openbot_playwright" | "synthetic_fixture";
+export type AutomationEnvironmentChoice = AutomationOptions["environment"];
+export type AutomationSecurityModeChoice = AutomationOptions["securityPolicy"]["mode"];
+
+export type AutomationSelectedCaseInput = {
+  caseKey: string;
+  skip?: boolean;
+};
+
+export type AutomationOptionsFormInput = {
+  environment: AutomationEnvironmentChoice;
+  targetUrl: string;
+  scopeUrlsText: string;
+  prohibitions: string;
+  securityMode: AutomationSecurityModeChoice;
+  allowFormSubmit: boolean;
+};
+
+export type RetryAutomationRunResponse = {
+  run: TestingRun;
+  deliveryStatus?: TestingRun["deliveryStatus"];
+};
+
+export type PromoteAutomationWorkbookResponse = {
+  versionId: string;
+  replay: boolean;
+};
 
 export type WorkbookPreviewCase = {
   key: string;
@@ -204,5 +234,216 @@ export function explainXlsxError(caught: unknown, fallback: string): string {
       return "Versi hasil XLSX belum dibuat untuk sesi ini. Klik Simpan versi hasil XLSX terlebih dahulu.";
     default:
       return fallback;
+  }
+}
+
+export function safeEvidenceUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/u.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function parseScopeUrlsText(raw: string, fallbackTargetUrl: string): string[] {
+  const lines = raw
+    .split(/[\r\n,]+/u)
+    .map(item => item.trim())
+    .filter(Boolean);
+  if (lines.length > 0) return Array.from(new Set(lines));
+  const target = fallbackTargetUrl.trim();
+  return target ? [target] : [];
+}
+
+export function validateAutomationOptionsInput(
+  input: AutomationOptionsFormInput,
+): { ok: true; options: AutomationOptions } | { ok: false; message: string } {
+  const targetUrl = input.targetUrl.trim();
+  if (!targetUrl) {
+    return { ok: false, message: "Target URL HTTPS wajib diisi untuk mode Playwright via OpenBot." };
+  }
+  const scopeUrls = parseScopeUrlsText(input.scopeUrlsText, targetUrl);
+  const securityPolicy = input.environment === "production"
+    ? { mode: "readonly" as const, allowFormSubmit: false }
+    : { mode: input.securityMode, allowFormSubmit: input.allowFormSubmit };
+
+  const parsed = automationOptions.safeParse({
+    environment: input.environment,
+    targetUrl,
+    scopeUrls,
+    prohibitions: input.prohibitions.trim(),
+    securityPolicy,
+  });
+
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0];
+    if (firstIssue?.path[0] === "targetUrl") {
+      return { ok: false, message: "Target URL harus berupa URL HTTPS publik yang valid (contoh: https://staging.contoh.com)." };
+    }
+    if (firstIssue?.path[0] === "scopeUrls") {
+      return { ok: false, message: "Setiap Scope URL harus berupa URL HTTPS yang valid dan berada pada satu origin yang sama dengan Target URL." };
+    }
+    return { ok: false, message: firstIssue?.message || "Konfigurasi Automation Playwright belum valid." };
+  }
+  return { ok: true, options: parsed.data };
+}
+
+export function buildAutomationJobVersionRunRequest(input: {
+  jobId: string;
+  deliverableId: string;
+  versionId: string;
+  options: AutomationOptions;
+  selectedCases?: AutomationSelectedCaseInput[];
+  note?: string;
+}) {
+  const payload: {
+    sourceKind: "job_version";
+    mode: "openbot_playwright";
+    jobId: string;
+    deliverableId: string;
+    versionId: string;
+    options: AutomationOptions;
+    selectedCases?: AutomationSelectedCaseInput[];
+    note?: string;
+  } = {
+    sourceKind: "job_version",
+    mode: "openbot_playwright",
+    jobId: input.jobId,
+    deliverableId: input.deliverableId,
+    versionId: input.versionId,
+    options: input.options,
+  };
+  if (input.selectedCases && input.selectedCases.length > 0) {
+    payload.selectedCases = input.selectedCases.map(item => ({
+      caseKey: item.caseKey,
+      skip: Boolean(item.skip),
+    }));
+  }
+  if (input.note && input.note.trim()) {
+    payload.note = input.note.trim();
+  }
+  return {
+    path: "/testing/automation/runs",
+    method: "POST" as const,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  };
+}
+
+export function buildAutomationUploadRunForm(input: {
+  file: File;
+  options: AutomationOptions;
+  selectedCases?: AutomationSelectedCaseInput[];
+  note?: string;
+}): FormData {
+  const form = new FormData();
+  form.append("file", input.file, input.file.name);
+  form.append("mode", "openbot_playwright");
+  form.append("options", JSON.stringify(input.options));
+  if (input.selectedCases && input.selectedCases.length > 0) {
+    form.append(
+      "selectedCases",
+      JSON.stringify(
+        input.selectedCases.map(item => ({
+          caseKey: item.caseKey,
+          skip: Boolean(item.skip),
+        })),
+      ),
+    );
+  }
+  if (input.note && input.note.trim()) {
+    form.append("note", input.note.trim());
+  }
+  return form;
+}
+
+export function buildRetryAutomationRunRequest(runId: string) {
+  return {
+    path: `/testing/runs/${encodeURIComponent(runId)}/retry`,
+    method: "POST" as const,
+  };
+}
+
+export function automationUpdatedWorkbookDownloadPath(runId: string): string {
+  return `/api/v1/testing/runs/${encodeURIComponent(runId)}/artifacts/updated-workbook`;
+}
+
+export function automationPlaywrightBundleDownloadPath(runId: string): string {
+  return `/api/v1/testing/runs/${encodeURIComponent(runId)}/artifacts/playwright-bundle`;
+}
+
+export function buildPromoteAutomationWorkbookRequest(runId: string) {
+  return {
+    path: `/testing/runs/${encodeURIComponent(runId)}/artifacts/updated-workbook/promote`,
+    method: "POST" as const,
+  };
+}
+
+export function parseContentDispositionFileName(header: string | null | undefined): string | null {
+  if (!header) return null;
+  const quoted = header.match(/filename="([^"]+)"/iu)?.[1];
+  const bare = header.match(/filename=([^;\s]+)/iu)?.[1];
+  const candidate = (quoted ?? bare ?? "").trim();
+  if (!candidate) return null;
+  const sanitized = candidate.replace(/[\\/]/gu, "_").replace(/[\u0000-\u001f\u007f]/gu, "").trim();
+  return sanitized || null;
+}
+
+export async function downloadAutomationArtifactFile(
+  path: string,
+  fallbackFileName: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const response = await fetch(path, {
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    signal,
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string; requestId?: string } } | null;
+    const fault = body?.error;
+    throw new HttpError(
+      response.status,
+      fault?.code ?? "HTTP_ERROR",
+      fault?.message ?? `Unduhan artefak gagal (${response.status}).`,
+      fault?.requestId,
+    );
+  }
+  const disposition = response.headers.get("content-disposition");
+  if (!disposition?.startsWith("attachment;")) {
+    throw new HttpError(response.status, "INVALID_DOWNLOAD", "Server tidak mengembalikan file unduhan.");
+  }
+  const resolvedName = parseContentDispositionFileName(disposition) ?? fallbackFileName;
+  const blob = await response.blob();
+  if (signal.aborted) return resolvedName;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = resolvedName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  return resolvedName;
+}
+
+export function explainAutomationError(caught: unknown, fallback: string): string {
+  if (!(caught instanceof HttpError)) return fallback;
+  switch (caught.code) {
+    case "ARTIFACT_NOT_FOUND":
+      return "Artefak hasil belum tersedia atau belum diunggah oleh agent OpenBot.";
+    case "RUNNER_UNAVAILABLE":
+      return "Layanan runner Automation belum tersedia pada konfigurasi server saat ini.";
+    case "INVALID_REQUEST":
+      return caught.message || "Permintaan Automation tidak valid. Periksa URL target, cakupan, dan opsi keamanan.";
+    default:
+      return explainXlsxError(caught, fallback);
   }
 }

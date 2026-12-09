@@ -106,7 +106,12 @@ type TestingRunRow = {
   file_sha256: string;
   mode: TestRunMode;
   environment: TestRunEnvironment;
-  status: TestRunStatus;
+  status: TestRunStatus | "queued";
+  execution_attempt_id?: string | null;
+  delivery_status?: TestingRun["deliveryStatus"];
+  summary_text?: string;
+  last_error?: string | null;
+  version?: number;
   note: string;
   total_cases: number;
   passed_cases: number;
@@ -132,6 +137,8 @@ type TestingRunCaseRow = {
   expected_text: string;
   actual_text: string;
   evidence_summary?: string;
+  evidence_url?: string;
+  error_message?: string;
   block_reason: string;
   bug_draft_id?: string | null;
   action_plan?: unknown;
@@ -171,6 +178,7 @@ const runColumns = [
   "environment_name", "environment_base_url", "job_id", "execution_id",
   "deliverable_id", "version_id", "version_number", "file_name", "file_sha256",
   "mode", "environment", "status", "note", "total_cases", "passed_cases",
+  "execution_attempt_id", "delivery_status", "summary_text", "last_error", "version",
   "failed_cases", "blocked_cases", "skipped_cases", "started_at", "finished_at",
   "created_at", "updated_at",
 ].join(",");
@@ -178,7 +186,7 @@ const runColumns = [
 const caseColumns = [
   "run_case_id", "case_index", "case_key", "case_title", "reference_expected",
   "scenario_id", "scenario_title", "skip_requested", "status", "expected_text",
-  "actual_text", "evidence_summary", "block_reason", "action_plan", "translation_reason",
+  "actual_text", "evidence_summary", "evidence_url", "error_message", "block_reason", "action_plan", "translation_reason",
   "duration_ms", "started_at", "finished_at",
 ].join(",");
 
@@ -301,6 +309,8 @@ function runCaseDto(row: TestingRunCaseRow, bugDraftByCaseId?: Map<string, strin
     expected: row.expected_text,
     actual: row.actual_text,
     evidenceSummary: row.evidence_summary ?? "",
+    evidenceUrl: row.evidence_url ?? "",
+    errorMessage: row.error_message ?? "",
     blockReason: row.block_reason,
     bugDraftId: row.bug_draft_id ?? bugDraftByCaseId?.get(row.run_case_id) ?? null,
     actionPlan,
@@ -334,7 +344,9 @@ function testingRunDto(
     fileSha256: row.file_sha256,
     mode: row.mode,
     environment: row.environment,
-    status: row.status,
+    status: row.status === "queued" ? "created" : row.status,
+    ...(row.execution_attempt_id ? { executionId: row.execution_attempt_id, automationStatus: row.status,
+      deliveryStatus: row.delivery_status, summary: row.summary_text, lastError: row.last_error, version: row.version } : {}),
     note: row.note,
     counts: {
       total: row.total_cases,
@@ -667,10 +679,10 @@ async function resolveTargetEnvironment(
 }
 
 // XLSX versions are projected to an internal CSV (never executed, never stored); CSV versions pass through unchanged.
-async function versionCsv(artifact: { fileName: string; bytes: Buffer }): Promise<{ fileName: string; csvText: string }> {
+export async function versionCsv(artifact: { fileName: string; bytes: Buffer }, maxArchiveBytes = TESTING_XLSX_MAX_BYTES): Promise<{ fileName: string; csvText: string }> {
   if (!artifact.fileName.toLowerCase().endsWith(".xlsx")) return { fileName: artifact.fileName, csvText: decodeUtf8Strict(artifact.bytes) };
   try {
-    return { fileName: artifact.fileName.replace(/\.xlsx$/i, ".csv"), csvText: (await workbookReferenceCsv(artifact.bytes)).csvText };
+    return { fileName: artifact.fileName.replace(/\.xlsx$/i, ".csv"), csvText: (await workbookReferenceCsv(artifact.bytes, maxArchiveBytes)).csvText };
   } catch {
     throw new Fault(422, "INVALID_WORKBOOK", "Workbook tidak valid atau tidak didukung.");
   }

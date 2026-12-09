@@ -11,6 +11,7 @@ import {
   type RevisionGrant,
 } from "../contracts/requests";
 import { boundedBytes } from "./boundary";
+import { AUTOMATION_ARTIFACT_LIMIT } from "./automation-artifacts";
 import { validArtifact } from "./artifact-format";
 import { createPublicClient } from "./auth";
 import { readWebhookConfig, type AppConfig } from "./config";
@@ -292,6 +293,7 @@ export async function uploadArtifactRevision(
   request: Request, config: AppConfig, job: string, execution: string, item: string,
   clientFactory: (headers: Record<string, string>) => SupabaseClient = headers => createPublicClient(config, headers),
   keyMaterial?: Uint8Array,
+  sizeLimit = ARTIFACT_MAX_BYTES,
 ) {
   const supplied = request.headers.get("authorization")?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
   assert(supplied, 401, "UNAUTHORIZED_CALLBACK", "Autentikasi revisi tidak valid.");
@@ -306,7 +308,7 @@ export async function uploadArtifactRevision(
 
   const contentType = request.headers.get("content-type");
   assert(contentType && /^multipart\/form-data\s*;/i.test(contentType), 415, "MULTIPART_REQUIRED", "Gunakan multipart/form-data.");
-  const raw = await boundedBytes(request, MULTIPART_MAX_BYTES);
+  const raw = await boundedBytes(request, sizeLimit + 16384);
   const form = await new Response(new Uint8Array(raw), { headers: { "Content-Type": contentType } }).formData()
     .catch(() => { throw new Fault(400, "INVALID_MULTIPART", "Form multipart tidak valid."); });
 
@@ -331,11 +333,11 @@ export async function uploadArtifactRevision(
     expectedActiveVersion = Number(rawExpected);
   }
 
-  assert(file.size <= ARTIFACT_MAX_BYTES, 413, "BODY_TOO_LARGE", "File melebihi 3 MiB.");
+  assert(file.size <= sizeLimit, 413, "BODY_TOO_LARGE", "File melampaui batas ukuran revisi.");
   assert(file.size > 0, 400, "INVALID_ARTIFACT", "File kosong.");
   const bytes = Buffer.from(await file.arrayBuffer());
   assert(checksum(bytes) === sha, 400, "CHECKSUM_MISMATCH", "Checksum file tidak cocok.");
-  assert(validArtifact(lookup.data.kind, file.name, bytes), 415, "INVALID_ARTIFACT_FORMAT", "Format file tidak sesuai jenis deliverable.");
+  assert(validArtifact(lookup.data.kind, file.name, bytes, sizeLimit), 415, "INVALID_ARTIFACT_FORMAT", "Format file tidak sesuai jenis deliverable.");
 
   const reserved = await client.rpc("qa_reserve_artifact_revision", {
     ...identity,
@@ -450,11 +452,11 @@ export async function readVerifiedArtifactVersionBytes(
       `Penyimpanan menolak unduhan (HTTP ${file.status}${reason ? `, ${reason}` : ""}).`);
   }
   assert(file?.body, 503, "ARTIFACT_STORAGE_UNAVAILABLE", "Penyimpanan tidak mengembalikan file. Coba lagi.");
-  const bytes = await boundedBytes(file, ARTIFACT_MAX_BYTES).catch(() => {
+  const bytes = await boundedBytes(file, AUTOMATION_ARTIFACT_LIMIT).catch(() => {
     throw new Fault(503, "ARTIFACT_STORAGE_UNAVAILABLE", "File dari penyimpanan tidak dapat dibaca.");
   });
   assert(version.file_name && version.size_bytes === bytes.length && version.sha256 === checksum(bytes) &&
-    validArtifact(item.kind, version.file_name, bytes), 503, "ARTIFACT_INTEGRITY_FAILED", "Integritas file tidak dapat dikonfirmasi.");
+    validArtifact(item.kind, version.file_name, bytes, AUTOMATION_ARTIFACT_LIMIT), 503, "ARTIFACT_INTEGRITY_FAILED", "Integritas file tidak dapat dikonfirmasi.");
   return {
     deliverableId: version.deliverable_id,
     versionId: version.version_id,
@@ -538,11 +540,11 @@ export async function downloadArtifact(
       `Penyimpanan menolak unduhan (HTTP ${file.status}${reason ? `, ${reason}` : ""}).`);
   }
   assert(file?.body, 503, "ARTIFACT_STORAGE_UNAVAILABLE", "Penyimpanan tidak mengembalikan file. Coba lagi.");
-  const bytes = await boundedBytes(file, ARTIFACT_MAX_BYTES).catch(() => {
+  const bytes = await boundedBytes(file, AUTOMATION_ARTIFACT_LIMIT).catch(() => {
     throw new Fault(503, "ARTIFACT_STORAGE_UNAVAILABLE", "File dari penyimpanan tidak dapat dibaca.");
   });
   assert(target.file_name && target.size_bytes === bytes.length && target.sha256 === checksum(bytes) &&
-    validArtifact(target.kind, target.file_name, bytes), 503, "ARTIFACT_INTEGRITY_FAILED", "Integritas file tidak dapat dikonfirmasi.");
+    validArtifact(target.kind, target.file_name, bytes, AUTOMATION_ARTIFACT_LIMIT), 503, "ARTIFACT_INTEGRITY_FAILED", "Integritas file tidak dapat dikonfirmasi.");
   return new Response(new Uint8Array(bytes), { headers: {
     "Cache-Control": "private, no-store",
     "Content-Type": "application/octet-stream",
@@ -709,7 +711,7 @@ export async function downloadSignedArtifactSource(
   const blob = await downloadFn(config, { job_id: jobId, execution_id: executionId, deliverable_id: deliverableId }, decodedObjectPath);
   assert(blob, 404, "ARTIFACT_NOT_FOUND", "File sumber revisi tidak ditemukan.");
   const bytes = Buffer.from(await blob.arrayBuffer());
-  assert(bytes.length > 0 && bytes.length <= ARTIFACT_MAX_BYTES, 503, "ARTIFACT_STORAGE_UNAVAILABLE", "File sumber revisi tidak valid.");
+  assert(bytes.length > 0 && bytes.length <= AUTOMATION_ARTIFACT_LIMIT, 503, "ARTIFACT_STORAGE_UNAVAILABLE", "File sumber revisi tidak valid.");
   return new Response(new Uint8Array(bytes), {
     headers: {
       "Content-Type": contentTypeForFileName(fn),

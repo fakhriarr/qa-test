@@ -35,6 +35,9 @@ import {
   previewTestingCsv, selectTestingEnvironment, updateTestingEnvironment,
 } from "./testing";
 
+import { acceptAutomationArtifact, applyAutomationCallback, automationSource, createAutomationRun,
+  downloadAutomationArtifact, promoteAutomationWorkbook, retryAutomationRun } from "./automation";
+
 const empty = z.strictObject({});
 
 export async function dispatchDeliverableRevisionRequest(params: {
@@ -144,6 +147,23 @@ export async function handleRequest(request: Request): Promise<Response> {
   try {
     const config = readConfig();
     const url = new URL(request.url);
+    if (url.pathname === "/api/v1/callbacks/automation") {
+      trustedHost(request, config.origin);
+      assert(request.method === "POST" && !url.search, 405, "METHOD_NOT_ALLOWED", "Gunakan POST tanpa query.");
+      return reply(await applyAutomationCallback(request, config));
+    }
+    const automationMachine = url.pathname.match(/^\/api\/v1\/callbacks\/automation\/runs\/([^/]+)\/(source|artifacts\/(updated-workbook|playwright-bundle))$/);
+    if (automationMachine) {
+      trustedHost(request, config.origin);
+      const runId = parse(uuidSchema, automationMachine[1]);
+      if (automationMachine[2] === "source") {
+        assert(request.method === "GET",405,"METHOD_NOT_ALLOWED","Gunakan GET.");
+        return await automationSource(request,config,runId);
+      }
+      assert(["PUT","POST"].includes(request.method) && !url.search,405,"METHOD_NOT_ALLOWED","Gunakan PUT atau POST.");
+      const result = await acceptAutomationArtifact(request,config,runId,automationMachine[3] === "updated-workbook" ? "updated_workbook" : "playwright_bundle");
+      return reply(result.payload,result.status);
+    }
     if (url.pathname === "/api/v1/callbacks/qa") {
       trustedHost(request, config.origin);
       assert(!url.search, 400, "INVALID_REQUEST", "Parameter query tidak didukung.");
@@ -354,6 +374,27 @@ export async function handleRequest(request: Request): Promise<Response> {
         ? await exportTestingRunCsv(session.client, config, user.id, runId)
         : await downloadTestingRunSourceCsv(session.client, config, user.id, runId);
       return session.apply(fileResponse);
+    }
+    if (url.pathname === "/api/v1/testing/automation/runs" ||
+        (url.pathname === "/api/v1/testing/runs" && request.headers.get("x-qa-run-mode") === "openbot_playwright")) {
+      assert(request.method === "POST",405,"METHOD_NOT_ALLOWED","Gunakan POST.");
+      const key = parse(uuidSchema,request.headers.get("idempotency-key"));
+      const result = await createAutomationRun(request,session.client,config,user.id,key);
+      return send(result.payload,result.status);
+    }
+    const automationOwner = url.pathname.match(/^\/api\/v1\/testing\/runs\/([^/]+)\/(retry|artifacts\/(updated-workbook|playwright-bundle)(\/promote)?)$/);
+    if (automationOwner) {
+      const runId = parse(uuidSchema,automationOwner[1]);
+      if (automationOwner[2] === "retry") {
+        assert(request.method === "POST",405,"METHOD_NOT_ALLOWED","Gunakan POST.");
+        return send(await retryAutomationRun(session.client,config,runId));
+      }
+      if (automationOwner[4]) {
+        assert(request.method === "POST" && automationOwner[3] === "updated-workbook",405,"METHOD_NOT_ALLOWED","Gunakan POST pada workbook.");
+        return send(await promoteAutomationWorkbook(session.client,config,runId));
+      }
+      assert(request.method === "GET",405,"METHOD_NOT_ALLOWED","Gunakan GET.");
+      return session.apply(await downloadAutomationArtifact(session.client,runId,automationOwner[3] === "updated-workbook" ? "updated_workbook" : "playwright_bundle"));
     }
     const testingRunMatch = url.pathname.match(/^\/api\/v1\/testing\/runs(?:\/([^/]+))?$/);
     if (testingRunMatch) {

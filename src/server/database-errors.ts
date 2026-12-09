@@ -3,7 +3,7 @@ import { Fault } from "./errors";
 const known = new Set([
   "AUTH_REQUIRED", "UNAUTHORIZED_CALLBACK", "MEMBERSHIP_REQUIRED", "INVALID_REQUEST", "INVALID_CALLBACK", "INVALID_CHECKS",
   "JOB_NOT_FOUND", "IDEMPOTENCY_CONFLICT", "DISPATCH_IN_PROGRESS", "TERMINAL_JOB", "ACTION_NOT_ALLOWED",
-  "ATTEMPT_NOT_FOUND", "EXECUTION_MISMATCH", "RECEIVER_CONFLICT", "DISPATCH_REQUIRED", "EXECUTION_NOT_FOUND",
+  "ATTEMPT_NOT_FOUND", "EXECUTION_MISMATCH", "EXECUTION_CONFLICT", "RECEIVER_CONFLICT", "DISPATCH_REQUIRED", "EXECUTION_NOT_FOUND",
   "DRAFT_NOT_FOUND", "DRAFT_CONFLICT", "ARTIFACT_NOT_FOUND", "ARTIFACT_CONFLICT", "ARTIFACT_VERSION_CONFLICT", "ARTIFACT_NOT_READY", "ARTIFACT_EXECUTION_INACTIVE", "ARTIFACT_STORAGE_UNAVAILABLE",
   "TEST_RUN_NOT_FOUND", "TEST_RUN_IN_PROGRESS", "TEST_RUN_NOT_RUNNING", "BUG_DRAFT_NOT_FOUND",
   "ENVIRONMENT_NOT_FOUND", "ENVIRONMENT_CONFLICT", "ENVIRONMENT_IN_USE", "ENVIRONMENT_LIMIT_REACHED", "UNAUTHORIZED_RUNNER",
@@ -19,6 +19,7 @@ export function databaseFault(error: { code?: string; message?: string }): Fault
     IDEMPOTENCY_CONFLICT: "Key sudah digunakan untuk payload berbeda.",
     ARTIFACT_VERSION_CONFLICT: "Versi aktif deliverable sudah berubah. Muat ulang versi terbaru sebelum mengunggah revisi.",
     ARTIFACT_NOT_READY: "Deliverable belum memiliki file awal yang siap direvisi.",
+    EXECUTION_CONFLICT: "Attempt atau status eksekusi telah berubah.",
     TEST_RUN_NOT_FOUND: "Sesi pengujian tidak ditemukan.",
     TEST_RUN_IN_PROGRESS: "Sesi pengujian sedang berjalan. Tunggu sampai selesai.",
     TEST_RUN_NOT_RUNNING: "Sesi pengujian tidak berada dalam status berjalan.",

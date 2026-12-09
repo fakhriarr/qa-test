@@ -48,32 +48,56 @@ import {
 } from "@/components/testing-environment-form";
 import {
   TESTING_XLSX_MAX_BYTES,
+  buildAutomationJobVersionRunRequest,
+  buildAutomationUploadRunForm,
   buildUploadedXlsxPreviewForm,
   buildUploadedXlsxRunForm,
   buildWorkbookJobVersionPreviewRequest,
   buildWorkbookUploadPreviewForm,
+  explainAutomationError,
   explainXlsxError,
   isLegacyXlsFileName,
   isXlsxFileName,
   isXlsxRunEligibleForExport,
   resolveRunnerPreviewDisplay,
+  validateAutomationOptionsInput,
+  type AutomationEnvironmentChoice,
+  type AutomationSecurityModeChoice,
+  type ExecutionModeChoice,
   type WorkbookPreviewResponse,
 } from "@/components/testing-xlsx-client";
 import { KpiCard, StatusChip, formatBytes, formatDateTime, shortId, type Tone } from "@/components/ui";
 
-const runStatusLabel: Record<TestRunStatus, string> = {
+type EffectiveRunStatus = TestRunStatus | "queued";
+
+const runStatusLabel: Record<EffectiveRunStatus, string> = {
   created: "Antrean",
+  queued: "Dalam antrean",
   running: "Berjalan",
   completed: "Selesai",
   failed: "Gagal",
 };
 
-const runStatusTone: Record<TestRunStatus, Tone> = {
+const runStatusTone: Record<EffectiveRunStatus, Tone> = {
   created: "neutral",
+  queued: "info",
   running: "active",
   completed: "done",
   failed: "problem",
 };
+
+const deliveryStatusLabel: Record<NonNullable<TestingRun["deliveryStatus"]>, string> = {
+  not_applicable: "Lokal",
+  pending: "Menunggu kirim",
+  sending: "Mengirim",
+  accepted: "Diterima agent",
+  rejected: "Pengiriman ditolak",
+  unknown: "Pengiriman tidak pasti",
+};
+
+function effectiveRunStatus(run: TestingRun): EffectiveRunStatus {
+  return run.automationStatus ?? run.status;
+}
 
 const translationLabel: Record<CaseTranslationStatus, string> = {
   translated: "Diterjemahkan · Skenario tetap",
@@ -144,6 +168,15 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   const [bugDrafts, setBugDrafts] = useState<BugReportDraft[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState("");
+
+  const [executionMode, setExecutionMode] = useState<ExecutionModeChoice>("openbot_playwright");
+  const [automationEnv, setAutomationEnv] = useState<AutomationEnvironmentChoice>("staging");
+  const [automationTargetUrl, setAutomationTargetUrl] = useState("");
+  const [automationScopeUrlsText, setAutomationScopeUrlsText] = useState("");
+  const [automationProhibitions, setAutomationProhibitions] = useState("");
+  const [automationSecurityMode, setAutomationSecurityMode] = useState<AutomationSecurityModeChoice>("readonly");
+  const [automationAllowFormSubmit, setAutomationAllowFormSubmit] = useState(false);
+  const [selectedCaseKeys, setSelectedCaseKeys] = useState<string[] | null>(null);
 
   const [sourceKind, setSourceKind] = useState<TestingSourceKind>("job_version");
   const [environmentId, setEnvironmentId] = useState<TestingEnvironmentId>(SYNTHETIC_ENVIRONMENT_ID);
@@ -285,6 +318,26 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     [environments, environmentId],
   );
 
+  const savedHttpsEnvironments = useMemo(
+    () => environments.filter(env => !env.isBuiltIn && env.baseUrl.startsWith("https://")),
+    [environments],
+  );
+
+  useEffect(() => {
+    if (automationTargetUrl.trim()) return;
+    const savedBase = savedHttpsEnvironments[0]?.baseUrl;
+    const existingTarget = selectedExisting?.targetUrl?.startsWith("https://") ? selectedExisting.targetUrl : "";
+    const candidate = savedBase || existingTarget;
+    if (candidate) {
+      setAutomationTargetUrl(candidate);
+      setAutomationScopeUrlsText(current => (current.trim() ? current : candidate));
+    }
+  }, [savedHttpsEnvironments, selectedExisting, automationTargetUrl]);
+
+  useEffect(() => {
+    setSelectedCaseKeys(null);
+  }, [preview?.fileSha256, preview?.sourceKind, preview?.totalCases]);
+
   const metrics = useMemo(() => {
     let passed = 0;
     let failed = 0;
@@ -298,17 +351,18 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
     for (const run of runs) {
       const stamp = run.finishedAt ?? run.startedAt ?? run.createdAt;
+      const status = effectiveRunStatus(run);
       allTimes.push(stamp);
       passed += run.counts.passed;
       failed += run.counts.failed;
       blocked += run.counts.blocked;
       totalCases += run.counts.total;
-      if (run.status === "running" || run.status === "created") {
+      if (status === "running" || status === "created" || status === "queued") {
         activeRuns += 1;
         activeTimes.push(stamp);
       }
-      if (run.status === "completed") completedTimes.push(stamp);
-      if (run.status === "failed" || run.counts.failed > 0 || run.counts.blocked > 0) {
+      if (status === "completed") completedTimes.push(stamp);
+      if (status === "failed" || run.counts.failed > 0 || run.counts.blocked > 0) {
         problemTimes.push(stamp);
       }
     }
@@ -329,12 +383,14 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   const filteredRuns = useMemo(() => {
     const needle = runQuery.trim().toLowerCase();
     if (!needle) return runs;
-    return runs.filter(run =>
-      [run.fileName, run.runId, run.environmentName ?? "", run.note ?? "", runStatusLabel[run.status]]
+    return runs.filter(run => {
+      const status = effectiveRunStatus(run);
+      const delivery = run.deliveryStatus ? deliveryStatusLabel[run.deliveryStatus] : "";
+      return [run.fileName, run.runId, run.environmentName ?? "", run.note ?? "", runStatusLabel[status], delivery, run.mode]
         .join(" ")
         .toLowerCase()
-        .includes(needle),
-    );
+        .includes(needle);
+    });
   }, [runs, runQuery]);
 
   const runPreviewForFile = useCallback(async (file: File, targetEnvironmentId: TestingEnvironmentId) => {
@@ -713,10 +769,86 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     resetSubmissionKey();
   }
 
+  function handleExecutionModeChange(next: ExecutionModeChoice) {
+    if (next === executionMode) return;
+    setExecutionMode(next);
+    resetSubmissionKey();
+  }
+
+  function handleAutomationEnvChange(next: AutomationEnvironmentChoice) {
+    setAutomationEnv(next);
+    if (next === "production") {
+      setAutomationSecurityMode("readonly");
+      setAutomationAllowFormSubmit(false);
+    }
+    resetSubmissionKey();
+  }
+
+  function applySavedEnvironmentToAutomation(env: RegisteredTestEnvironment) {
+    const base = env.baseUrl.trim();
+    if (!base.startsWith("https://")) return;
+    setAutomationTargetUrl(base);
+    const entryUrl = env.entryPath && env.entryPath !== "/" ? `${base.replace(/\/+$/u, "")}${env.entryPath}` : base;
+    const extraRoutes = Object.values(env.routes ?? {})
+      .filter((path): path is string => typeof path === "string" && path.startsWith("/"))
+      .map(path => `${base.replace(/\/+$/u, "")}${path === "/" ? "" : path}`);
+    const uniqueScopes = Array.from(new Set([base, entryUrl, ...extraRoutes]));
+    setAutomationScopeUrlsText(uniqueScopes.join("\n"));
+    resetSubmissionKey();
+  }
+
+  function togglePreviewCaseSelection(caseKey: string) {
+    if (!preview) return;
+    const allKeys = preview.cases.map(item => item.caseKey);
+    const currentSet = new Set(selectedCaseKeys ?? allKeys);
+    if (currentSet.has(caseKey)) currentSet.delete(caseKey);
+    else currentSet.add(caseKey);
+    setSelectedCaseKeys(allKeys.filter(key => currentSet.has(key)));
+    resetSubmissionKey();
+  }
+
+  function selectAllPreviewCases() {
+    setSelectedCaseKeys(null);
+    resetSubmissionKey();
+  }
+
+  function clearAllPreviewCases() {
+    setSelectedCaseKeys([]);
+    resetSubmissionKey();
+  }
+
   async function submitRun() {
     if (submitting || !preview || !preview.valid) return;
     if (sourceKind === "uploaded_csv" && !selectedFile) return;
     if (sourceKind === "job_version" && !selectedExisting) return;
+
+    const isOpenBotPlaywright = executionMode === "openbot_playwright";
+    let validatedAutomationOptions: ReturnType<typeof validateAutomationOptionsInput> | null = null;
+    let selectedCasesPayload: Array<{ caseKey: string; skip: boolean }> | undefined;
+
+    if (isOpenBotPlaywright) {
+      validatedAutomationOptions = validateAutomationOptionsInput({
+        environment: automationEnv,
+        targetUrl: automationTargetUrl,
+        scopeUrlsText: automationScopeUrlsText,
+        prohibitions: automationProhibitions,
+        securityMode: automationSecurityMode,
+        allowFormSubmit: automationAllowFormSubmit,
+      });
+      if (!validatedAutomationOptions.ok) {
+        setSubmitError(validatedAutomationOptions.message);
+        return;
+      }
+      if (selectedCaseKeys !== null) {
+        if (selectedCaseKeys.length === 0) {
+          setSubmitError("Pilih minimal 1 test case untuk dijalankan pada mode Playwright via OpenBot.");
+          return;
+        }
+        if (selectedCaseKeys.length < preview.cases.length) {
+          selectedCasesPayload = selectedCaseKeys.map(caseKey => ({ caseKey, skip: false }));
+        }
+      }
+    }
 
     const key = idempotencyKeyRef.current ?? makeUuid();
     idempotencyKeyRef.current = key;
@@ -726,7 +858,42 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
     try {
       let result: CreateRunResponse;
-      if (sourceKind === "uploaded_csv" && selectedFile) {
+      if (isOpenBotPlaywright && validatedAutomationOptions?.ok) {
+        if (sourceKind === "uploaded_csv" && selectedFile) {
+          const form = buildAutomationUploadRunForm({
+            file: selectedFile,
+            options: validatedAutomationOptions.options,
+            selectedCases: selectedCasesPayload,
+            note,
+          });
+          result = await apiRequest<CreateRunResponse>("/testing/automation/runs", {
+            method: "POST",
+            headers: { "Idempotency-Key": key },
+            body: form,
+            signal,
+          });
+        } else if (selectedExisting) {
+          const req = buildAutomationJobVersionRunRequest({
+            jobId: selectedExisting.jobId,
+            deliverableId: selectedExisting.deliverableId,
+            versionId: selectedExisting.versionId,
+            options: validatedAutomationOptions.options,
+            selectedCases: selectedCasesPayload,
+            note,
+          });
+          result = await apiRequest<CreateRunResponse>(req.path, {
+            method: req.method,
+            headers: {
+              ...req.headers,
+              "Idempotency-Key": key,
+            },
+            body: req.body,
+            signal,
+          });
+        } else {
+          return;
+        }
+      } else if (sourceKind === "uploaded_csv" && selectedFile) {
         const form = buildUploadedXlsxRunForm(selectedFile, environmentId, note);
         result = await apiRequest<CreateRunResponse>("/testing/runs", {
           method: "POST",
@@ -760,6 +927,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
       router.push(`/testing/${result.run.runId}`);
     } catch (caught) {
       if (signal.aborted || onAuthFailure(caught)) return;
+      const explain = isOpenBotPlaywright ? explainAutomationError : explainXlsxError;
       if (caught instanceof HttpError && caught.code === "INVALID_CSV_STRUCTURE") {
         idempotencyKeyRef.current = null;
         setRetryReady(false);
@@ -768,15 +936,15 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
       } else if (caught instanceof HttpError && caught.code === "INVALID_WORKBOOK") {
         idempotencyKeyRef.current = null;
         setRetryReady(false);
-        setSubmitError(explainXlsxError(caught, errorText(caught)));
+        setSubmitError(explain(caught, errorText(caught)));
       } else if (caught instanceof HttpError && caught.status >= 400 && caught.status < 500 && caught.status !== 409) {
         idempotencyKeyRef.current = null;
         setRetryReady(false);
-        setSubmitError(explainXlsxError(caught, errorText(caught)));
+        setSubmitError(explain(caught, errorText(caught)));
       } else {
         // Pertahankan Idempotency-Key agar retry aman tanpa sesi atau draf bug ganda.
         setRetryReady(true);
-        setSubmitError(`Pengiriman belum terkonfirmasi. ${explainXlsxError(caught, errorText(caught))} Klik coba ulang untuk mengirim dengan kunci idempoten yang sama tanpa membuat sesi atau draf bug ganda.`);
+        setSubmitError(`Pengiriman belum terkonfirmasi. ${explain(caught, errorText(caught))} Klik coba ulang untuk mengirim dengan kunci idempoten yang sama tanpa membuat sesi atau draf bug ganda.`);
       }
     } finally {
       setSubmitting(false);
@@ -799,10 +967,21 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
   const allValidationErrors = submitErrors.length > 0 ? submitErrors : (preview?.errors ?? []);
   const isRealEnvSelected = Boolean(selectedEnv?.isRealTarget && !selectedEnv?.isBuiltIn);
-  const canSubmit = Boolean(preview?.valid && !previewLoading && !submitting && (
-    (sourceKind === "uploaded_csv" && selectedFile) ||
-    (sourceKind === "job_version" && selectedExisting)
-  ));
+  const isPlaywrightMode = executionMode === "openbot_playwright";
+  const selectedCaseCount = preview
+    ? (selectedCaseKeys === null ? preview.cases.length : selectedCaseKeys.length)
+    : 0;
+  const selectedCaseKeySet = useMemo(() => {
+    if (!preview) return new Set<string>();
+    return new Set(selectedCaseKeys ?? preview.cases.map(item => item.caseKey));
+  }, [preview, selectedCaseKeys]);
+  const canSubmit = Boolean(
+    preview?.valid &&
+    !previewLoading &&
+    !submitting &&
+    ((sourceKind === "uploaded_csv" && selectedFile) || (sourceKind === "job_version" && selectedExisting)) &&
+    (!isPlaywrightMode || (automationTargetUrl.trim().length > 0 && selectedCaseCount > 0)),
+  );
 
   return (
     <DashboardShell
@@ -816,10 +995,12 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
           <h1 id="testing-title">Automation Testing</h1>
         </div>
         <div className="page-header-actions">
-          <span className={`inline-flex items-center px-[12px] py-[7px] rounded-full text-[0.77rem] font-semibold border ${isRealEnvSelected ? "bg-done-soft text-done-text border-done-border" : "bg-warn-soft text-warn-text border-warn-border"}`}>
-            {isRealEnvSelected
-              ? `Environment: ${selectedEnv?.label ?? "Staging HTTPS terdaftar"}`
-              : "Mode aktif: Fixture sintetis"}
+          <span className={`inline-flex items-center px-[12px] py-[7px] rounded-full text-[0.77rem] font-semibold border ${isPlaywrightMode ? "bg-brand-soft text-brand border-brand-border" : isRealEnvSelected ? "bg-done-soft text-done-text border-done-border" : "bg-warn-soft text-warn-text border-warn-border"}`}>
+            {isPlaywrightMode
+              ? `Mode aktif: Playwright via OpenBot (${automationEnv === "production" ? "Production · Baca-saja" : "Staging"})`
+              : isRealEnvSelected
+                ? `Environment: ${selectedEnv?.label ?? "Staging HTTPS terdaftar"}`
+                : "Mode aktif: Fixture sintetis"}
           </span>
           <Link className="button button-primary" href="/permintaan/baru">
             <IconPlus size={15} />
@@ -891,28 +1072,229 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               </div>
             </div>
 
-            <div id="environments">
-              <TestingEnvironmentsCard
-                environments={environments}
-                selectedEnvironmentId={environmentId}
-                checks={checksByEnvironment}
-                onSelectEnvironment={nextId => void handleSelectEnvironment(nextId)}
-                onCreateEnvironment={handleCreateEnvironment}
-                onUpdateEnvironment={handleUpdateEnvironment}
-                onDeleteEnvironment={handleDeleteEnvironment}
-                onCheckConnection={handleCheckConnection}
-                creating={creatingEnv}
-                updating={updatingEnv}
-                deleting={deletingEnv}
-                checking={checkingEnv}
-                selecting={selectingEnv}
-                createError={createEnvError}
-                updateError={updateEnvError}
-                deleteError={deleteEnvError}
-                checkError={checkEnvError}
-                disabled={submitting}
-              />
-            </div>
+            <fieldset className="field mb-[16px]">
+              <legend className="field-label">Mode Eksekusi</legend>
+              <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[10px]" role="radiogroup" aria-label="Pilih mode eksekusi automation">
+                <label className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${executionMode === "openbot_playwright" ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]" : "border-border-strong bg-surface"}`}>
+                  <input
+                    className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
+                    type="radio"
+                    name="executionMode"
+                    value="openbot_playwright"
+                    checked={executionMode === "openbot_playwright"}
+                    onChange={() => handleExecutionModeChange("openbot_playwright")}
+                    disabled={submitting}
+                  />
+                  <span className="flex flex-col gap-[3px] min-w-0">
+                    <strong className="text-[0.85rem] text-ink">Playwright via OpenBot</strong>
+                    <span className="text-[0.75rem] text-muted leading-[1.4]">
+                      Jalankan pengujian Playwright nyata pada URL HTTPS staging atau production (baca-saja) melalui agent OpenBot.
+                    </span>
+                  </span>
+                </label>
+                <label className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${executionMode === "synthetic_fixture" ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]" : "border-border-strong bg-surface"}`}>
+                  <input
+                    className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
+                    type="radio"
+                    name="executionMode"
+                    value="synthetic_fixture"
+                    checked={executionMode === "synthetic_fixture"}
+                    onChange={() => handleExecutionModeChange("synthetic_fixture")}
+                    disabled={submitting}
+                  />
+                  <span className="flex flex-col gap-[3px] min-w-0">
+                    <strong className="text-[0.85rem] text-ink">Synthetic Fixture</strong>
+                    <span className="text-[0.75rem] text-muted leading-[1.4]">
+                      Jalankan skenario fixture sintetis lokal atau staging HTTPS terdaftar secara langsung di server.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+
+            {isPlaywrightMode ? (
+              <div className="mb-[16px] p-[16px] border border-brand-border rounded-[12px] bg-surface-subtle flex flex-col gap-[14px]" aria-label="Konfigurasi Playwright via OpenBot">
+                <div className="flex items-start justify-between gap-[10px] flex-wrap">
+                  <div>
+                    <h3 className="m-0 text-[0.9rem] font-semibold text-ink">Konfigurasi Target Playwright</h3>
+                    <p className="mt-[3px] mb-0 text-[0.76rem] text-muted">
+                      Tentukan environment, URL target HTTPS, cakupan URL satu origin, dan batas keamanan eksekusi.
+                    </p>
+                  </div>
+                  {savedHttpsEnvironments.length > 0 && (
+                    <div className="flex items-center gap-[6px] flex-wrap">
+                      <span className="text-[0.74rem] text-muted">Isi dari tersimpan:</span>
+                      {savedHttpsEnvironments.slice(0, 4).map(env => (
+                        <button
+                          key={env.environmentId}
+                          type="button"
+                          className="button button-quiet button-sm"
+                          disabled={submitting}
+                          onClick={() => applySavedEnvironmentToAutomation(env)}
+                        >
+                          {env.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <fieldset className="field m-0">
+                  <legend className="field-label">Environment Target</legend>
+                  <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[10px]" role="radiogroup" aria-label="Pilih environment automation">
+                    <label className={`flex items-start gap-[10px] px-[12px] py-[10px] border rounded-[10px] ${automationEnv === "staging" ? "border-brand bg-brand-soft" : "border-border-strong bg-surface"}`}>
+                      <input
+                        className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
+                        type="radio"
+                        name="automationEnvironment"
+                        value="staging"
+                        checked={automationEnv === "staging"}
+                        onChange={() => handleAutomationEnvChange("staging")}
+                        disabled={submitting}
+                      />
+                      <span className="flex flex-col gap-[2px] min-w-0">
+                        <strong className="text-[0.82rem] text-ink">Staging</strong>
+                        <span className="text-[0.73rem] text-muted">Mendukung mode baca-saja atau fungsional (opsional submit formulir).</span>
+                      </span>
+                    </label>
+                    <label className={`flex items-start gap-[10px] px-[12px] py-[10px] border rounded-[10px] ${automationEnv === "production" ? "border-warn-border bg-warn-soft" : "border-border-strong bg-surface"}`}>
+                      <input
+                        className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
+                        type="radio"
+                        name="automationEnvironment"
+                        value="production"
+                        checked={automationEnv === "production"}
+                        onChange={() => handleAutomationEnvChange("production")}
+                        disabled={submitting}
+                      />
+                      <span className="flex flex-col gap-[2px] min-w-0">
+                        <strong className="text-[0.82rem] text-ink">Production (Baca-saja)</strong>
+                        <span className="text-[0.73rem] text-muted">Otomatis dikunci ke mode readonly dan tanpa submit formulir.</span>
+                      </span>
+                    </label>
+                  </div>
+                </fieldset>
+
+                {automationEnv === "production" && (
+                  <p className="banner banner-warn m-0 text-[0.78rem]" role="note">
+                    <strong>Perlindungan Production aktif:</strong> kebijakan keamanan dikunci ke <strong>Baca-saja (readonly)</strong> dan opsi <strong>Izinkan submit formulir</strong> dinonaktifkan otomatis.
+                  </p>
+                )}
+
+                <div className="field m-0">
+                  <label className="field-label" htmlFor="automation-target-url">Target URL (HTTPS)</label>
+                  <input
+                    id="automation-target-url"
+                    className="input mono"
+                    type="url"
+                    required
+                    value={automationTargetUrl}
+                    onChange={event => {
+                      setAutomationTargetUrl(event.target.value);
+                      resetSubmissionKey();
+                    }}
+                    placeholder="https://staging.contoh.com"
+                    disabled={submitting}
+                  />
+                </div>
+
+                <div className="field m-0">
+                  <label className="field-label" htmlFor="automation-scope-urls">Cakupan URL / Scope URLs (satu URL per baris)</label>
+                  <textarea
+                    id="automation-scope-urls"
+                    className="input mono min-h-[82px]"
+                    rows={3}
+                    value={automationScopeUrlsText}
+                    onChange={event => {
+                      setAutomationScopeUrlsText(event.target.value);
+                      resetSubmissionKey();
+                    }}
+                    placeholder={"https://staging.contoh.com/\nhttps://staging.contoh.com/pricing"}
+                    disabled={submitting}
+                  />
+                  <p className="help">
+                    Semua URL cakupan wajib memakai HTTPS dan berada pada origin yang sama dengan Target URL. Jika dikosongkan, Target URL dipakai sebagai cakupan utama.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[12px]">
+                  <div className="field m-0">
+                    <label className="field-label" htmlFor="automation-security-mode">Kebijakan Keamanan</label>
+                    <select
+                      id="automation-security-mode"
+                      className="input select"
+                      value={automationEnv === "production" ? "readonly" : automationSecurityMode}
+                      onChange={event => {
+                        setAutomationSecurityMode(event.target.value as AutomationSecurityModeChoice);
+                        resetSubmissionKey();
+                      }}
+                      disabled={submitting || automationEnv === "production"}
+                    >
+                      <option value="readonly">Baca-saja (readonly)</option>
+                      <option value="functional">Fungsional (functional)</option>
+                    </select>
+                  </div>
+                  <div className="field m-0 flex flex-col justify-end">
+                    <label className="flex items-center gap-[8px] px-[12px] py-[10px] border border-border-strong rounded-[10px] bg-surface text-[0.8rem]">
+                      <input
+                        id="automation-allow-form-submit"
+                        type="checkbox"
+                        className="w-[16px] h-[16px] accent-brand"
+                        checked={automationEnv === "production" ? false : automationAllowFormSubmit}
+                        onChange={event => {
+                          setAutomationAllowFormSubmit(event.target.checked);
+                          resetSubmissionKey();
+                        }}
+                        disabled={submitting || automationEnv === "production"}
+                      />
+                      <span className={automationEnv === "production" ? "text-muted" : "text-ink"}>
+                        Izinkan submit formulir (khusus staging)
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="field m-0">
+                  <label className="field-label" htmlFor="automation-prohibitions">Larangan / Batasan Pengujian (opsional)</label>
+                  <textarea
+                    id="automation-prohibitions"
+                    className="input min-h-[64px]"
+                    rows={2}
+                    maxLength={2000}
+                    value={automationProhibitions}
+                    onChange={event => {
+                      setAutomationProhibitions(event.target.value);
+                      resetSubmissionKey();
+                    }}
+                    placeholder="Contoh: Jangan ubah data produksi, jangan hapus akun, hindari checkout pembayaran"
+                    disabled={submitting}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div id="environments">
+                <TestingEnvironmentsCard
+                  environments={environments}
+                  selectedEnvironmentId={environmentId}
+                  checks={checksByEnvironment}
+                  onSelectEnvironment={nextId => void handleSelectEnvironment(nextId)}
+                  onCreateEnvironment={handleCreateEnvironment}
+                  onUpdateEnvironment={handleUpdateEnvironment}
+                  onDeleteEnvironment={handleDeleteEnvironment}
+                  onCheckConnection={handleCheckConnection}
+                  creating={creatingEnv}
+                  updating={updatingEnv}
+                  deleting={deletingEnv}
+                  checking={checkingEnv}
+                  selecting={selectingEnv}
+                  createError={createEnvError}
+                  updateError={updateEnvError}
+                  deleteError={deleteEnvError}
+                  checkError={checkEnvError}
+                  disabled={submitting}
+                />
+              </div>
+            )}
 
             <fieldset className="field">
               <legend className="field-label">Sumber Dokumen Test Case</legend>
@@ -1037,7 +1419,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             )}
 
             <div className="field">
-              <label className="field-label" htmlFor="testing-note">Catatan sesi (opsional)</label>
+              <label className="field-label" htmlFor="testing-note">
+                {isPlaywrightMode ? "Catatan / instruksi tambahan (opsional)" : "Catatan sesi (opsional)"}
+              </label>
               <input
                 id="testing-note"
                 className="input"
@@ -1048,7 +1432,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   setNote(event.target.value);
                   resetSubmissionKey();
                 }}
-                placeholder="Contoh: cek halaman beranda dan navigasi setelah rilis"
+                placeholder={isPlaywrightMode
+                  ? "Contoh: fokuskan pada alur login dan verifikasi navigasi utama"
+                  : "Contoh: cek halaman beranda dan navigasi setelah rilis"}
                 disabled={submitting}
               />
             </div>
@@ -1156,17 +1542,21 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             {preview && preview.valid && previewDisplay && (
               <div
                 className="my-[14px] px-[16px] py-[14px] border border-done-border rounded-[12px] bg-[#f6fdfb] data-[runnable=false]:border-warn-border data-[runnable=false]:bg-warn-soft"
-                data-runnable={preview.hasRunnableCases ? "true" : "false"}
+                data-runnable={isPlaywrightMode || preview.hasRunnableCases ? "true" : "false"}
               >
                 <div className="flex items-start justify-between gap-[12px] flex-wrap">
                   <div>
                     <strong>
-                      {preview.hasRunnableCases
-                        ? (previewDisplay.isXlsx ? "Workbook XLSX valid · Siap dijalankan pada runner" : "Dokumen CSV valid · Siap dijalankan")
-                        : (previewDisplay.isXlsx ? "Workbook XLSX valid · Belum ada case yang bisa dijalankan pada runner saat ini" : "Dokumen CSV valid · Belum ada case yang bisa dijalankan pada runner saat ini")}
+                      {isPlaywrightMode
+                        ? (previewDisplay.isXlsx ? "Workbook XLSX valid · Siap dikirim ke Playwright via OpenBot" : "Dokumen CSV valid · Siap dikirim ke Playwright via OpenBot")
+                        : preview.hasRunnableCases
+                          ? (previewDisplay.isXlsx ? "Workbook XLSX valid · Siap dijalankan pada runner" : "Dokumen CSV valid · Siap dijalankan")
+                          : (previewDisplay.isXlsx ? "Workbook XLSX valid · Belum ada case yang bisa dijalankan pada runner saat ini" : "Dokumen CSV valid · Belum ada case yang bisa dijalankan pada runner saat ini")}
                     </strong>
                     <p className="help">
-                      Target pratinjau: <strong>{preview.environmentName}</strong> · {previewDisplay.fileName} · {formatBytes(previewDisplay.sizeBytes)}
+                      {isPlaywrightMode
+                        ? <>Mode: <strong>Playwright via OpenBot ({automationEnv})</strong> · {previewDisplay.fileName} · {formatBytes(previewDisplay.sizeBytes)}</>
+                        : <>Target pratinjau: <strong>{preview.environmentName}</strong> · {previewDisplay.fileName} · {formatBytes(previewDisplay.sizeBytes)}</>}
                     </p>
                   </div>
                   <button
@@ -1175,20 +1565,34 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     aria-expanded={showCasesPreview}
                     onClick={() => setShowCasesPreview(current => !current)}
                   >
-                    {showCasesPreview ? "Sembunyikan pemetaan runner" : `Lihat pemetaan ${preview.totalCases} case`}
+                    {showCasesPreview
+                      ? (isPlaywrightMode ? "Sembunyikan pilihan case" : "Sembunyikan pemetaan runner")
+                      : (isPlaywrightMode ? `Pilih / lihat ${preview.totalCases} case` : `Lihat pemetaan ${preview.totalCases} case`)}
                   </button>
                 </div>
 
                 <div className="flex items-center gap-[6px] flex-wrap mt-[8px]">
                   <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-pending-border bg-pending-soft text-pending-text">Total: {preview.totalCases}</span>
-                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">Siap dijalankan: {preview.mappedCount}</span>
-                  {preview.translatedCount > 0 && (
-                    <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">Diterjemahkan: {preview.translatedCount}</span>
+                  {isPlaywrightMode ? (
+                    <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-brand-border bg-brand-soft text-brand">
+                      Dipilih untuk dijalankan: {selectedCaseCount} / {preview.totalCases}
+                    </span>
+                  ) : (
+                    <>
+                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">Siap dijalankan: {preview.mappedCount}</span>
+                      {preview.translatedCount > 0 && (
+                        <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">Diterjemahkan: {preview.translatedCount}</span>
+                      )}
+                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-warn-border bg-warn-soft text-warn-text">Terblokir: {preview.blockedCount}</span>
+                    </>
                   )}
-                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-warn-border bg-warn-soft text-warn-text">Terblokir: {preview.blockedCount}</span>
                 </div>
 
-                {!preview.hasRunnableCases ? (
+                {isPlaywrightMode ? (
+                  <p className="help mt-[8px] mb-0">
+                    Mode Playwright via OpenBot mengeksekusi case langsung dari dokumen tanpa bergantung pada pemetaan skenario fixture lokal. Anda dapat memilih sebagian case jika diperlukan.
+                  </p>
+                ) : !preview.hasRunnableCases ? (
                   <p className="mt-[10px] mb-0 text-warn-text text-[0.79rem] leading-[1.5]">
                     {isRealEnvSelected && !preview.registryMatched
                       ? `Struktur sah (${preview.totalCases} case), tetapi target "${preview.environmentName}" belum siap dipakai sehingga seluruh case ditandai Terblokir. Jalankan Cek koneksi, periksa path halaman awal dan teks harapan, lalu coba lagi.`
@@ -1201,48 +1605,83 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 ) : null}
 
                 {showCasesPreview && (
-                  <ul className="list-none mt-[12px] mb-0 pt-[10px] pb-0 px-0 border-t border-dashed border-border-strong flex flex-col gap-[8px] max-h-[320px] overflow-auto">
-                    {preview.cases.map((item: TestingPreviewCase) => {
-                      const wbCase = workbookCaseByKey.get(item.caseKey);
-                      return (
-                        <li
-                          key={item.caseKey}
-                          className="flex flex-col gap-[5px] px-[12px] py-[10px] border border-border rounded-md bg-surface text-[0.8rem] data-[translation=blocked]:border-warn-border data-[translation=blocked]:bg-[#fffdf5]"
-                          data-translation={item.translationStatus}
+                  <>
+                    {isPlaywrightMode && preview.cases.length > 0 && (
+                      <div className="flex items-center gap-[8px] flex-wrap mt-[10px]">
+                        <button
+                          type="button"
+                          className="button button-quiet button-sm"
+                          disabled={submitting}
+                          onClick={selectAllPreviewCases}
                         >
-                          <div className="flex items-center justify-between gap-[10px] flex-wrap">
-                            <div className="flex items-center gap-[7px] flex-wrap">
-                              {wbCase ? (
-                                <>
-                                  <span className="artifact-badge artifact-badge-archived mono">{wbCase.sheet} · B{wbCase.row}</span>
-                                  <strong className="mono">{wbCase.tcId || "Tanpa TC ID"}</strong>
-                                  <span>— {item.title}</span>
-                                </>
-                              ) : (
-                                <>
-                                  <strong className="mono">{item.caseKey}</strong>
-                                  <span>— {item.title}</span>
-                                </>
+                          Pilih semua ({preview.cases.length})
+                        </button>
+                        <button
+                          type="button"
+                          className="button button-quiet button-sm"
+                          disabled={submitting}
+                          onClick={clearAllPreviewCases}
+                        >
+                          Batal pilih semua
+                        </button>
+                      </div>
+                    )}
+                    <ul className="list-none mt-[12px] mb-0 pt-[10px] pb-0 px-0 border-t border-dashed border-border-strong flex flex-col gap-[8px] max-h-[320px] overflow-auto">
+                      {preview.cases.map((item: TestingPreviewCase) => {
+                        const wbCase = workbookCaseByKey.get(item.caseKey);
+                        const isChecked = selectedCaseKeySet.has(item.caseKey);
+                        return (
+                          <li
+                            key={item.caseKey}
+                            className="flex flex-col gap-[5px] px-[12px] py-[10px] border border-border rounded-md bg-surface text-[0.8rem] data-[translation=blocked]:border-warn-border data-[translation=blocked]:bg-[#fffdf5]"
+                            data-translation={isPlaywrightMode ? "playwright" : item.translationStatus}
+                          >
+                            <div className="flex items-center justify-between gap-[10px] flex-wrap">
+                              <div className="flex items-center gap-[7px] flex-wrap">
+                                {isPlaywrightMode && (
+                                  <input
+                                    type="checkbox"
+                                    className="w-[15px] h-[15px] accent-brand"
+                                    aria-label={`Pilih case ${item.caseKey}`}
+                                    checked={isChecked}
+                                    disabled={submitting}
+                                    onChange={() => togglePreviewCaseSelection(item.caseKey)}
+                                  />
+                                )}
+                                {wbCase ? (
+                                  <>
+                                    <span className="artifact-badge artifact-badge-archived mono">{wbCase.sheet} · B{wbCase.row}</span>
+                                    <strong className="mono">{wbCase.tcId || "Tanpa TC ID"}</strong>
+                                    <span>— {item.title}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <strong className="mono">{item.caseKey}</strong>
+                                    <span>— {item.title}</span>
+                                  </>
+                                )}
+                              </div>
+                              {!isPlaywrightMode && (
+                                <span className={`artifact-badge ${item.translationStatus === "blocked" ? "artifact-badge-draft" : "artifact-badge-version"}`}>
+                                  {translationLabel[item.translationStatus]}
+                                </span>
                               )}
                             </div>
-                            <span className={`artifact-badge ${item.translationStatus === "blocked" ? "artifact-badge-draft" : "artifact-badge-version"}`}>
-                              {translationLabel[item.translationStatus]}
-                            </span>
-                          </div>
-                          {item.actionSummary && (
-                            <p className="m-0 text-ink-secondary text-[0.76rem]">
-                              Rencana aksi: <span className="mono">{item.actionSummary}</span>
-                            </p>
-                          )}
-                          {item.blockReason && (
-                            <p className="m-0 text-warn-text text-[0.76rem]">
-                              Alasan terblokir: {item.blockReason}
-                            </p>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
+                            {!isPlaywrightMode && item.actionSummary && (
+                              <p className="m-0 text-ink-secondary text-[0.76rem]">
+                                Rencana aksi: <span className="mono">{item.actionSummary}</span>
+                              </p>
+                            )}
+                            {!isPlaywrightMode && item.blockReason && (
+                              <p className="m-0 text-warn-text text-[0.76rem]">
+                                Alasan terblokir: {item.blockReason}
+                              </p>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
                 )}
               </div>
             )}
@@ -1273,14 +1712,16 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 <IconBolt size={15} />
                 <span>
                   {submitting
-                    ? (sourceKind === "uploaded_csv" ? "Mengunggah & menjalankan…" : "Menjalankan sesi…")
-                    : sourceKind === "uploaded_csv" && selectedUploadIsXlsx
-                      ? "Unggah & jalankan XLSX"
-                      : sourceKind === "uploaded_csv"
-                        ? "Unggah & jalankan CSV"
-                        : selectedExistingIsXlsx
-                          ? "Jalankan sesi XLSX"
-                          : "Jalankan Automation"}
+                    ? (isPlaywrightMode ? "Mengirim ke OpenBot Playwright…" : sourceKind === "uploaded_csv" ? "Mengunggah & menjalankan…" : "Menjalankan sesi…")
+                    : isPlaywrightMode
+                      ? "Jalankan Playwright via OpenBot"
+                      : sourceKind === "uploaded_csv" && selectedUploadIsXlsx
+                        ? "Unggah & jalankan XLSX"
+                        : sourceKind === "uploaded_csv"
+                          ? "Unggah & jalankan CSV"
+                          : selectedExistingIsXlsx
+                            ? "Jalankan sesi XLSX"
+                            : "Jalankan Automation"}
                 </span>
               </button>
             </div>
@@ -1323,14 +1764,24 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 <ul className="list-none m-0 p-0 flex flex-col gap-[10px]">
                   {filteredRuns.map(run => {
                     const isFixtureRun = run.environment === "synthetic_fixture";
-                    const envBadgeText = run.environmentName || (isFixtureRun ? "Fixture sintetis" : "Staging terdaftar");
+                    const isAutomationRun = run.mode === "openbot_playwright";
+                    const status = effectiveRunStatus(run);
+                    const envBadgeText = run.environmentName || (isFixtureRun ? "Fixture sintetis" : run.environment === "production" ? "Production" : "Staging terdaftar");
                     const isXlsxRun = isXlsxRunEligibleForExport(run);
                     return (
                       <li className="flex items-start justify-between gap-[12px] flex-wrap p-[14px] border border-border rounded-[12px] bg-surface-subtle" key={run.runId}>
                         <div className="min-w-0 flex-[1_1_220px]">
                           <div className="flex items-center gap-[7px] flex-wrap">
                             <strong className="mono">#{shortId(run.runId)}</strong>
-                            <StatusChip tone={runStatusTone[run.status]}>{runStatusLabel[run.status]}</StatusChip>
+                            <StatusChip tone={runStatusTone[status]}>{runStatusLabel[status]}</StatusChip>
+                            {isAutomationRun && (
+                              <span className="artifact-badge artifact-badge-version">Playwright OpenBot</span>
+                            )}
+                            {isAutomationRun && run.deliveryStatus && run.deliveryStatus !== "not_applicable" && (
+                              <span className={`artifact-badge ${run.deliveryStatus === "accepted" ? "artifact-badge-final" : run.deliveryStatus === "rejected" ? "artifact-badge-draft" : "artifact-badge-archived"}`}>
+                                {deliveryStatusLabel[run.deliveryStatus]}
+                              </span>
+                            )}
                             <span className={`artifact-badge ${isFixtureRun ? "artifact-badge-draft" : "artifact-badge-version"}`}>
                               {envBadgeText}
                             </span>
@@ -1350,9 +1801,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                         </div>
                         <div className="flex items-center gap-[8px] flex-wrap">
                           <Link className="button button-primary button-sm max-[460px]:w-full" href={`/testing/${run.runId}`}>
-                            {isXlsxRun && run.status === "completed" ? "Buka & ekspor XLSX" : "Buka sesi"}
+                            {!isAutomationRun && isXlsxRun && status === "completed" ? "Buka & ekspor XLSX" : "Buka sesi"}
                           </Link>
-                          {!isXlsxRun && run.status === "completed" && (
+                          {!isAutomationRun && !isXlsxRun && status === "completed" && (
                             <button
                               type="button"
                               className="button button-download button-sm max-[460px]:w-full"
