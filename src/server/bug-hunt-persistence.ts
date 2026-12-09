@@ -118,18 +118,27 @@ export function buildReadOnlyInventory(
 const bucket = "qa-bug-hunt-reports";
 const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 type ArtifactRow = { file_name: "Bug Report.xlsx"; sha256: string; size_bytes: number; ready_at: string | null; object_name: string };
+type SnapshotEmbed = { snapshot: BugHuntProductionRun["snapshot"]; sha256: string };
 type RunRow = {
   run_id: string; status: BugHuntProductionRun["status"]; delivery_status: BugHuntProductionRun["deliveryStatus"];
   result: BugHuntProductionRun["result"]; last_error: BugHuntProductionRun["error"]; version: number;
   created_at: string; updated_at: string;
-  snapshot: { snapshot: BugHuntProductionRun["snapshot"]; sha256: string }; artifact: ArtifactRow | null;
+  snapshot: SnapshotEmbed | SnapshotEmbed[];
+  artifact: ArtifactRow | ArtifactRow[] | null;
 };
+// PostgREST returns one-to-many arrays when a composite FK (owner_id, run_id) does not
+// match the single-column PK (run_id); unwrap both single-object and array embeds safely.
+const unwrapRelation = <T>(raw: T | T[] | null | undefined): T | null =>
+  Array.isArray(raw) ? (raw[0] ?? null) : (raw ?? null);
 const runColumns = "run_id,status,delivery_status,result,last_error,version,created_at,updated_at,snapshot:qa_bug_hunt_snapshots!inner(snapshot,sha256),artifact:qa_bug_hunt_artifacts(file_name,sha256,size_bytes,ready_at,object_name)";
 const artifactDto = (a: ArtifactRow) => ({ fileName: a.file_name, sha256: a.sha256, sizeBytes: a.size_bytes, status: "ready" as const });
 function runDto(r: RunRow): BugHuntProductionRun {
-  return { runId: r.run_id, status: r.status, deliveryStatus: r.delivery_status, snapshot: r.snapshot.snapshot,
-    snapshotHash: r.snapshot.sha256, result: r.result, error: r.last_error, version: r.version,
-    createdAt: r.created_at, updatedAt: r.updated_at, artifact: r.artifact?.ready_at ? artifactDto(r.artifact) : null };
+  const snapshot = unwrapRelation(r.snapshot);
+  assert(snapshot, 503, "DATABASE_UNAVAILABLE", "Snapshot run tidak ditemukan.");
+  const artifact = unwrapRelation(r.artifact);
+  return { runId: r.run_id, status: r.status, deliveryStatus: r.delivery_status, snapshot: snapshot.snapshot,
+    snapshotHash: snapshot.sha256, result: r.result, error: r.last_error, version: r.version,
+    createdAt: r.created_at, updatedAt: r.updated_at, artifact: artifact?.ready_at ? artifactDto(artifact) : null };
 }
 
 export function buildDeepScanInventory(deep: DeepScanResult, start: URL, revision: number): BugHuntScan {
