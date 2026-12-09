@@ -25,7 +25,8 @@ export type HuntRun = Omit<BugHuntRun, "snapshot" | "status" | "snapshotHash" | 
 };
 export type RunCursor = BugHuntRunList["nextCursor"];
 export type DispatchAction = "dispatch" | "retry" | "reconcile";
-export type RunList = { runs: HuntRun[]; nextCursor: RunCursor };
+export type ListedHuntRun = Omit<BugHuntProductionRun, "snapshot"> & { snapshot: Snapshot };
+export type RunList = { runs: ListedHuntRun[]; nextCursor: RunCursor };
 
 export interface BugHuntClient {
   createDraft(body: Pick<Draft, "brief" | "targets">, signal: AbortSignal): Promise<Pick<Draft, "draftId" | "revision">>;
@@ -34,7 +35,7 @@ export interface BugHuntClient {
   scan(id: string, revision: number, signal: AbortSignal): Promise<Scan>;
   startRun(id: string, revision: number, key: string, signal: AbortSignal): Promise<RunStart>;
   getRun(id: string, signal: AbortSignal): Promise<HuntRun>;
-  listRuns?(cursor: RunCursor, signal: AbortSignal): Promise<RunList>;
+  listRuns?(cursor: RunCursor, signal: AbortSignal, limit?: number): Promise<RunList>;
   dispatch?(id: string, action: DispatchAction, signal: AbortSignal): Promise<BugHuntDispatchResponse>;
   download(id: string, signal: AbortSignal): Promise<void>;
 }
@@ -42,11 +43,11 @@ export interface BugHuntClient {
 const root = "/bug-hunts";
 const draftPath = (id: string) => `${root}/drafts/${encodeURIComponent(id)}`;
 const runPath = (id: string) => `${root}/runs/${encodeURIComponent(id)}`;
-function displayRun(run: BugHuntRun | BugHuntProductionRun): HuntRun {
+function displayRun<Run extends BugHuntRun | BugHuntProductionRun>(run: Run): Omit<Run, "snapshot"> & { snapshot: Snapshot } {
   const { brief, targets } = run.snapshot;
   return { ...run, snapshot: { ...brief, targets } };
 }
-export const bugHuntClient: BugHuntClient = {
+export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRuns">> = {
   createDraft: (body, signal) => apiRequest(`${root}/drafts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -75,10 +76,10 @@ export const bugHuntClient: BugHuntClient = {
   async getRun(id, signal) {
     return displayRun(await apiRequest<BugHuntRun | BugHuntProductionRun>(runPath(id), { signal }));
   },
-  async listRuns(cursor, signal) {
-    const query = new URLSearchParams({ limit: "20", ...(cursor ?? {}) });
+  async listRuns(cursor, signal, limit = 20) {
+    const query = new URLSearchParams({ limit: String(limit), ...(cursor ?? {}) });
     const page = await apiRequest<BugHuntRunList>(`${root}/runs?${query}`, { signal });
-    return { ...page, runs: page.runs.map(displayRun) };
+    return { ...page, runs: page.runs.map(run => displayRun(run)) };
   },
   dispatch: (id, action, signal) => apiRequest(`${runPath(id)}/${action}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal,

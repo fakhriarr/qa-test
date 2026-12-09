@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { buildRealSparklinePoints } from "@/components/dashboard-metrics";
 import { IconAlert, IconCheck, IconClock, IconSparkles } from "@/components/icons";
 
@@ -26,7 +26,8 @@ export function KpiCard({
   timestamps?: ReadonlyArray<string | null | undefined>;
   loading?: boolean;
 }) {
-  const spark = buildRealSparklinePoints(loading ? [] : (timestamps ?? []));
+  const gradientId = useId();
+  const spark = buildRealSparklinePoints(loading ? [] : (timestamps ?? []), 84, 32);
   const strokeColor =
     variant === "progress" ? "#EA580C"
       : variant === "pending" ? "#7C3AED"
@@ -39,18 +40,18 @@ export function KpiCard({
         : variant === "finished" ? <IconCheck size={13} />
           : <IconAlert size={13} />;
 
-  const iconBg =
-    variant === "progress" ? "bg-progress-solid"
-      : variant === "pending" ? "bg-pending-solid"
-        : variant === "finished" ? "bg-done-solid"
-          : "bg-danger-solid";
-
   const shareColor = variant === "blocked" ? "text-danger-text" : "text-done-text";
 
   return (
     <article className="bg-surface border border-border rounded-lg px-[20px] py-[18px] flex flex-col gap-[14px] shadow-xs transition-[border-color,box-shadow] duration-150 hover:border-border-strong hover:shadow-sm">
       <div className="flex items-center gap-[9px]">
-        <span className={`w-[24px] h-[24px] rounded-full text-white grid place-items-center flex-none ${iconBg}`} aria-hidden="true">{icon}</span>
+        <span
+          className="w-[24px] h-[24px] rounded-full border border-current/50 bg-current/10 grid place-items-center flex-none"
+          style={{ color: strokeColor }}
+          aria-hidden="true"
+        >
+          {icon}
+        </span>
         <span className="text-[0.84rem] font-medium text-muted">{label}</span>
       </div>
       <div className="flex items-end justify-between gap-[12px]">
@@ -69,8 +70,19 @@ export function KpiCard({
           fill="none"
           aria-hidden="true"
         >
-          <polyline
-            points={spark.points}
+          {spark.hasData && (
+            <>
+              <defs>
+                <linearGradient id={gradientId} x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor={strokeColor} stopOpacity={0.24} />
+                  <stop offset="100%" stopColor={strokeColor} stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <path d={spark.areaPath} fill={`url(#${gradientId})`} />
+            </>
+          )}
+          <path
+            d={spark.linePath}
             fill="none"
             stroke={strokeColor}
             strokeWidth="2"

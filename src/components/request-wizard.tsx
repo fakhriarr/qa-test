@@ -20,10 +20,10 @@ import type { SessionContext } from "@/components/session-gate";
 import { formatDateTime } from "@/components/ui";
 
 const stepList = [
-  { title: "Target & Akses", hint: "URL target, environment, petunjuk akses" },
-  { title: "Cakupan URL", hint: "Pindai halaman publik atau tambah manual" },
-  { title: "Fokus & Output", hint: "Fokus, larangan, kriteria, dan output" },
-  { title: "Tinjau & Kirim", hint: "Periksa ringkasan sebelum dikirim ke agent QA" },
+  { title: "Target & Akses", hint: "URL, environment, dan akses" },
+  { title: "Cakupan URL", hint: "Scan atau tambah manual" },
+  { title: "Fokus & Output", hint: "Fokus, larangan, dan kriteria" },
+  { title: "Tinjau & Kirim", hint: "Ringkasan sebelum dikirim" },
 ] as const;
 
 const environmentOptions: { value: Submission["environment"]; label: string }[] = [

@@ -3,16 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, HttpError } from "@/components/api-client";
 import { bugHuntClient } from "@/components/bug-hunt-client";
-import type { Brief, BugHuntClient, Draft, Focus, HuntEnvironment, HuntRun, RunCursor, RunStatus, Scan, Snapshot, Target } from "@/components/bug-hunt-client";
+import type { Brief, BugHuntClient, Draft, Focus, HuntEnvironment, HuntRun, RunCursor, Scan, Snapshot, Target } from "@/components/bug-hunt-client";
 import BugHuntRun, { focusLabel } from "@/components/bug-hunt-run";
 import BugHuntTargets, { kindLabel } from "@/components/bug-hunt-targets";
 import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-import";
-import { dispatchAction, isReportReady, mergeScanTargets, validHuntUrl } from "@/components/bug-hunt-scope";
+import { dispatchAction, historyStatusLabel, historyStatusTone, isReportReady, mergeScanTargets, validHuntUrl } from "@/components/bug-hunt-scope";
 import { bugHuntPublicUrl } from "@/contracts/bug-hunt";
 import DashboardShell from "@/components/dashboard-shell";
 import { IconCheck, IconClock, IconPlus, IconRefresh } from "@/components/icons";
 import SessionGate, { type SessionContext } from "@/components/session-gate";
-import { StatusChip, type Tone } from "@/components/ui";
+import { StatusChip } from "@/components/ui";
 
 type Operation = "scan" | "save" | "start" | "status" | "download" | "reload" | "list" | "dispatch";
 type DraftRevision = Pick<Draft, "draftId" | "revision">;
@@ -30,7 +30,7 @@ const focusDescription: Record<Focus, string> = {
 
 const stepList = [
   { title: "Brief & Target Awal", hint: "URL awal dan environment uji" },
-  { title: "Target Pemeriksaan", hint: "Pindai halaman atau tambah manual" },
+  { title: "Target Pemeriksaan", hint: "Scan atau tambah manual" },
   { title: "Fokus & Batasan", hint: "Fokus uji, larangan, dan instruksi" },
   { title: "Tinjau & Mulai", hint: "Periksa cakupan sebelum dikunci" },
 ] as const;
@@ -41,30 +41,6 @@ const stepSubtitle = [
   "Pilih area pemeriksaan dan tentukan batasan agar Bug Analyst hanya memeriksa ruang lingkup yang diizinkan.",
   "Periksa ringkasan per bagian. Setelah hunting dimulai, cakupan dikunci dan dikirim ke Bug Analyst.",
 ] as const;
-
-const historyStatusLabel: Record<RunStatus, string> = {
-  handoff_pending: "Menunggu pengiriman",
-  scope_locked: "Cakupan terkunci",
-  dispatched: "Terkirim",
-  inspecting: "Pemeriksaan berjalan",
-  running: "Pemeriksaan berjalan",
-  failed: "Gagal",
-  result_received: "Hasil diterima",
-  report_pending: "Menunggu laporan XLSX",
-  ready: "Laporan siap",
-};
-
-const historyStatusTone: Record<RunStatus, Tone> = {
-  handoff_pending: "neutral",
-  scope_locked: "neutral",
-  dispatched: "info",
-  inspecting: "active",
-  running: "active",
-  failed: "problem",
-  result_received: "info",
-  report_pending: "active",
-  ready: "done",
-};
 
 function friendlyError(error: unknown) {
   if (error instanceof HttpError) {
@@ -80,12 +56,13 @@ function friendlyError(error: unknown) {
   return errorText(error);
 }
 
-export function ConnectedBugHuntWorkspace({ environments, fixture }: {
+export function ConnectedBugHuntWorkspace({ environments, fixture, initialRunId }: {
   environments: HuntEnvironment[];
   fixture: boolean;
+  initialRunId?: string;
 }) {
-  return <SessionGate>{context => <BugHuntWorkspace client={bugHuntClient} environments={environments}
-    context={context} fixture={fixture} />}</SessionGate>;
+  return <SessionGate>{context => <BugHuntWorkspace key={initialRunId} client={bugHuntClient} environments={environments}
+    context={context} fixture={fixture} initialRunId={initialRunId} />}</SessionGate>;
 }
 
 function parseProhibitions(raw: string) {
@@ -102,13 +79,16 @@ function scopeFrom(brief: Brief, prohibitions: string, targets: Target[]) {
   };
 }
 
-export default function BugHuntWorkspace({ client, environments, context, fixture = false }: {
+export default function BugHuntWorkspace({ client, environments, context, fixture = false, initialRunId }: {
   client: BugHuntClient;
   environments: HuntEnvironment[];
   context?: SessionContext;
   fixture?: boolean;
+  initialRunId?: string;
 }) {
-  const [view, setView] = useState<WorkspaceView>("wizard");
+  const [view, setView] = useState<WorkspaceView>(initialRunId ? "history" : "wizard");
+  const [openingLinkedRun, setOpeningLinkedRun] = useState(Boolean(initialRunId));
+  const [linkedRunError, setLinkedRunError] = useState("");
   const [step, setStep] = useState(0);
   const [stepError, setStepError] = useState("");
   const [brief, setBrief] = useState(emptyBrief);
@@ -137,8 +117,26 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const prohibitionLines = parseProhibitions(prohibitions);
   const editorLocked = Boolean(operation || conflict || retryStart);
   const hasHistory = Boolean(!fixture && client.listRuns);
+  const sessionSignal = context?.signal;
+  const onAuthFailure = context?.onAuthFailure;
 
   useEffect(() => () => request.current?.abort(), []);
+
+  useEffect(() => {
+    if (!initialRunId) return;
+    const controller = new AbortController();
+    const signal = sessionSignal ? AbortSignal.any([controller.signal, sessionSignal]) : controller.signal;
+    void client.getRun(initialRunId, signal).then(loaded => {
+      if (signal.aborted) return;
+      setRun(loaded);
+      setStarted({ runId: loaded.runId, snapshot: loaded.snapshot });
+    }).catch(error => {
+      if (!signal.aborted && !onAuthFailure?.(error)) setLinkedRunError(friendlyError(error));
+    }).finally(() => {
+      if (!signal.aborted) setOpeningLinkedRun(false);
+    });
+    return () => controller.abort();
+  }, [client, initialRunId, onAuthFailure, sessionSignal]);
 
   useEffect(() => {
     if (fixture || !client.listRuns) return;
@@ -349,6 +347,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function openRun(id: string) {
+    clearLinkedRun();
     void perform("status", async signal => {
       const loaded = await client.getRun(id, signal);
       if (!signal.aborted) {
@@ -356,6 +355,16 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
         setStarted({ runId: id, snapshot: loaded.snapshot });
       }
     });
+  }
+
+  function clearLinkedRun() {
+    if (!initialRunId) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("runId")) {
+      url.searchParams.delete("runId");
+      window.history.replaceState(null, "", url);
+    }
+    setLinkedRunError("");
   }
 
   function dispatch() {
@@ -370,6 +379,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
 
   function newDraft() {
     if (request.current) return;
+    clearLinkedRun();
     setStarted(null); setRun(null); draft.current = null; attempt.current = null;
     setBrief(emptyBrief); setProhibitions(""); setTargets([]); setScanInfo(null);
     setConflict(false); setRetryStart(false); setIssue(null); setStepError(""); setSavedNotice("");
@@ -378,6 +388,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
 
   function openHistory() {
     if (request.current) return;
+    clearLinkedRun();
     setStarted(null);
     setRun(null);
     setView("history");
@@ -413,7 +424,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     <DashboardShell active="bug-hunt" userEmail={context?.user.email} onLogout={context?.onLogout} containContentScroll={isWizardMode}>
       <section className="page-header shrink-0" aria-labelledby="hunt-title">
         <div className="page-header-copy">
-          <h1 id="hunt-title">{snapshot ? "Detail Bug Hunt" : view === "history" ? "Riwayat Bug Hunt" : "Bug Hunt"}</h1>
+          <h1 id="hunt-title">{snapshot || openingLinkedRun ? "Detail Bug Hunt" : view === "history" ? "Riwayat Bug Hunt" : "Bug Hunt"}</h1>
         </div>
         {(showHistoryAction || !isWizardMode) && (
           <div className="page-header-actions">
@@ -423,7 +434,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                 <span>Riwayat Hunting</span>
               </button>
             )}
-            {!isWizardMode && (
+            {!isWizardMode && !openingLinkedRun && (
               <button type="button" className="button button-primary" disabled={Boolean(operation)} onClick={newDraft}>
                 <IconPlus size={15} />
                 <span>Draf baru</span>
@@ -439,7 +450,9 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
         </p>
       )}
 
-      {snapshot ? (
+      {openingLinkedRun ? (
+        <div className="empty-box" role="status">Memuat detail Bug Hunt…</div>
+      ) : snapshot ? (
         <>
           {errorBanner}
           <BugHuntRun
@@ -466,7 +479,8 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
             </button>
           </div>
 
-          {issue?.operation === "list" && errorBanner}
+          {linkedRunError && <p className="banner banner-error" role="alert">{linkedRunError}</p>}
+          {(issue?.operation === "list" || issue?.operation === "status") && errorBanner}
 
           {history.length === 0 ? (
             <div className="empty-box">

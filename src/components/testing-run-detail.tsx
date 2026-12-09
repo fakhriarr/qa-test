@@ -472,13 +472,6 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
         <p className="banner banner-error mb-[14px]" role="alert">{retryDispatchError}</p>
       )}
 
-      {run.summary && (
-        <div className="banner banner-info mb-[14px]" role="status">
-          <strong>Ringkasan eksekusi</strong>
-          <p className="preserve-lines">{run.summary}</p>
-        </div>
-      )}
-
       {run.lastError && (
         <div className="banner banner-error mb-[14px]" role="alert">
           <strong>Kesalahan terakhir</strong>
@@ -490,7 +483,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
         <div className="banner banner-info" role="note">
           <strong>Sesi Playwright via OpenBot ({envLabel}).</strong>
           <p>
-            Status sesi dan hasil per test case diperbarui otomatis selama eksekusi berada pada antrean atau sedang berjalan. Unduh artefak workbook hasil maupun bundel skrip Playwright setelah agent selesai mengunggahnya.
+            Status sesi dan hasil per test case diperbarui otomatis selama eksekusi. Unduh hasil testing maupun skrip Playwright setelah agent selesai mengunggahnya.
           </p>
         </div>
       ) : isFixtureRun ? (
@@ -520,22 +513,22 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                 <h2 id="automation-artifacts-title">Artefak Hasil Automation</h2>
               </div>
               <p className="panel-lede">
-                Unduh workbook hasil test case terbaru (`.xlsx`) dan bundel skrip Playwright (`.zip` / `.spec.ts`) yang dihasilkan oleh agent OpenBot.
+                Unduh hasil test case terbaru (`.xlsx`) dan skrip Playwright (`.zip` / `.spec.ts`) yang dihasilkan oleh Agent.
               </p>
             </div>
             <div className="flex items-center gap-[8px] flex-wrap">
               <button
                 type="button"
-                className="button button-primary button-sm max-[460px]:w-full"
+                className="button button-download button-sm max-[460px]:w-full"
                 disabled={downloading !== null}
                 onClick={() => void handleDownloadAutomationArtifact("automation_workbook")}
               >
                 <IconDownload size={14} />
-                <span>{downloading === "automation_workbook" ? "Mengunduh…" : "Unduh Workbook Hasil (.xlsx)"}</span>
+                <span>{downloading === "automation_workbook" ? "Mengunduh…" : "Unduh Hasil (.xlsx)"}</span>
               </button>
               <button
                 type="button"
-                className="button button-quiet button-sm max-[460px]:w-full"
+                className="button button-download button-sm max-[460px]:w-full"
                 disabled={downloading !== null}
                 onClick={() => void handleDownloadAutomationArtifact("automation_bundle")}
               >
@@ -589,6 +582,13 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
               </div>
             </div>
           )}
+        </section>
+      )}
+
+      {run.summary && (
+        <section className="mb-[18px] bg-surface px-[16px] py-[14px]" aria-labelledby="run-summary-title">
+          <h2 id="run-summary-title">Ringkasan eksekusi</h2>
+          <p className="preserve-lines mt-[6px] mb-0 text-[0.84rem] leading-[1.55] text-muted" role="status">{run.summary}</p>
         </section>
       )}
 

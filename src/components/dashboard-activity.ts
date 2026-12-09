@@ -1,10 +1,12 @@
 import type { Job } from "@/contracts";
+import type { ListedHuntRun } from "@/components/bug-hunt-client";
+import { historyStatusLabel, historyStatusTone } from "@/components/bug-hunt-scope";
 import { shortId, type Tone } from "@/components/ui";
 
 export type UnifiedRow = {
   key: string;
   href: string;
-  flow: "generate" | "automation";
+  flow: "generate" | "automation" | "bug_hunt";
   flowLabel: string;
   title: string;
   subtitle: string;
@@ -15,6 +17,24 @@ export type UnifiedRow = {
   updatedAt: string;
   tags: string[];
 };
+
+export function bugHuntToRow(run: ListedHuntRun): UnifiedRow {
+  const tone = historyStatusTone[run.status];
+  return {
+    key: `bug-hunt-${run.runId}`,
+    href: `/bug-hunt?runId=${encodeURIComponent(run.runId)}`,
+    flow: "bug_hunt",
+    flowLabel: "Bug Hunt",
+    title: run.snapshot.startUrl,
+    subtitle: `${run.snapshot.environmentId} · ${run.snapshot.targets.length} target`,
+    statusLabel: historyStatusLabel[run.status],
+    tone,
+    bucket: tone === "neutral" ? "not_started" : tone === "done" || tone === "problem" ? tone : "active",
+    actionLabel: "Buka detail",
+    updatedAt: run.updatedAt,
+    tags: [`#${shortId(run.runId)}`],
+  };
+}
 
 export function jobToRow(job: Job): UnifiedRow {
   const base = {

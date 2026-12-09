@@ -6,7 +6,8 @@ import type { Job, JobListResponse } from "@/contracts";
 import { deliverableCatalog, type Draft } from "@/contracts/requests";
 import type { TestingRun } from "@/contracts/testing";
 import { apiRequest, errorText } from "@/components/api-client";
-import { jobToRow, type UnifiedRow } from "@/components/dashboard-activity";
+import { bugHuntClient, type ListedHuntRun } from "@/components/bug-hunt-client";
+import { bugHuntToRow, jobToRow, type UnifiedRow } from "@/components/dashboard-activity";
 import DashboardActivityTable from "@/components/dashboard-activity-table";
 import { formatSharePercent } from "@/components/dashboard-metrics";
 import DashboardShell from "@/components/dashboard-shell";
@@ -24,7 +25,7 @@ import { isXlsxFileName } from "@/components/testing-xlsx-client";
 import { KpiCard, type Tone } from "@/components/ui";
 
 type StatusFilter = "all" | "active" | "not_started" | "done" | "problem";
-type FlowFilter = "all" | "generate" | "automation";
+type FlowFilter = "all" | UnifiedRow["flow"];
 
 const statusFilters: { key: StatusFilter; label: string }[] = [
   { key: "all", label: "All" },
@@ -108,7 +109,9 @@ function DashboardOverview({ context }: { context: SessionContext }) {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [runs, setRuns] = useState<TestingRun[]>([]);
+  const [huntRuns, setHuntRuns] = useState<ListedHuntRun[]>([]);
   const [runsUnavailable, setRunsUnavailable] = useState(false);
+  const [huntRunsUnavailable, setHuntRunsUnavailable] = useState(false);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -120,14 +123,19 @@ function DashboardOverview({ context }: { context: SessionContext }) {
     setState("loading");
     setError("");
     setRunsUnavailable(false);
+    setHuntRunsUnavailable(false);
     try {
-      const [draftResult, jobResult, runOutcome] = await Promise.all([
+      const [draftResult, jobResult, runOutcome, huntOutcome] = await Promise.all([
         apiRequest<{ drafts: Draft[] }>("/drafts", { signal }),
         apiRequest<JobListResponse>("/jobs", { signal }),
         apiRequest<{ runs: TestingRun[] }>("/testing/runs", { signal })
           .then(data => ({ ok: true as const, runs: data.runs }))
           .catch(caught => ({ ok: false as const, error: caught })),
+        bugHuntClient.listRuns(null, signal, 50)
+          .then(data => ({ ok: true as const, runs: data.runs }))
+          .catch(caught => ({ ok: false as const, error: caught })),
       ]);
+      if (signal.aborted) return;
       setDrafts(draftResult.drafts);
       setJobs(jobResult.jobs);
       if (runOutcome.ok) {
@@ -137,6 +145,11 @@ function DashboardOverview({ context }: { context: SessionContext }) {
           setRuns([]);
           setRunsUnavailable(true);
         }
+      }
+      if (huntOutcome.ok) {
+        setHuntRuns(huntOutcome.runs);
+      } else if (!signal.aborted && !onAuthFailure(huntOutcome.error)) {
+        setHuntRunsUnavailable(true);
       }
       setState("ready");
     } catch (caught) {
@@ -153,15 +166,17 @@ function DashboardOverview({ context }: { context: SessionContext }) {
       ...drafts.map(draftToRow),
       ...jobs.map(jobToRow),
       ...runs.map(runToRow),
+      ...huntRuns.map(bugHuntToRow),
     ];
     return all.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  }, [drafts, jobs, runs]);
+  }, [drafts, jobs, runs, huntRuns]);
 
   const counts = useMemo(() => {
     const summary = {
       all: rows.length,
       generate: 0,
       automation: 0,
+      bug_hunt: 0,
       active: 0,
       not_started: 0,
       done: 0,
@@ -172,8 +187,7 @@ function DashboardOverview({ context }: { context: SessionContext }) {
       problemTimes: [] as string[],
     };
     for (const row of rows) {
-      if (row.flow === "generate") summary.generate += 1;
-      else summary.automation += 1;
+      summary[row.flow] += 1;
       summary[row.bucket] += 1;
       if (row.bucket === "active") summary.activeTimes.push(row.updatedAt);
       else if (row.bucket === "not_started") summary.notStartedTimes.push(row.updatedAt);
@@ -277,11 +291,18 @@ function DashboardOverview({ context }: { context: SessionContext }) {
       {runsUnavailable && (
         <div className="banner banner-warn" role="status">
           <strong>Riwayat Automation Testing belum dapat dimuat di ringkasan.</strong>
-          <p>Data Generate Test Case tetap ditampilkan. Buka menu Automation Testing untuk melihat detail sesi.</p>
+          <p>Buka menu Automation Testing untuk melihat detail sesi.</p>
         </div>
       )}
 
-      <section className="bg-surface border border-border rounded-lg shadow-xs overflow-hidden" aria-label="Daftar aktivitas Generate Test Case dan Automation Testing">
+      {huntRunsUnavailable && (
+        <div className="banner banner-warn" role="status">
+          <strong>Riwayat Bug Hunt belum dapat dimuat di ringkasan.</strong>
+          <p>Buka menu Bug Hunt atau muat ulang daftar aktivitas.</p>
+        </div>
+      )}
+
+      <section className="bg-surface border border-border rounded-lg shadow-xs overflow-hidden" aria-label="Daftar aktivitas QA">
         <div className="flex items-center justify-between gap-[12px] flex-wrap px-[12px] py-[12px] max-md:p-[8px] border-b border-border">
           <div className="relative flex-[1_1_260px] max-w-full min-w-0 max-md:max-w-none max-md:basis-full">
             <IconSearch size={16} className="absolute left-[12px] top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
@@ -297,11 +318,12 @@ function DashboardOverview({ context }: { context: SessionContext }) {
           </div>
 
           <div className="flex items-center gap-[8px] flex-wrap max-md:w-full">
-            <div className="inline-flex p-[3px] rounded-md bg-surface-subtle border border-border max-md:w-full max-md:justify-between" role="group" aria-label="Filter alur">
+            <div className="inline-flex flex-wrap p-[3px] rounded-md bg-surface-subtle border border-border max-md:w-full max-md:justify-between" role="group" aria-label="Filter alur">
               {([
                 ["all", `All (${counts.all})`],
                 ["generate", `Generate (${counts.generate})`],
                 ["automation", `Automation (${counts.automation})`],
+                ["bug_hunt", `Bug Hunt (${counts.bug_hunt})`],
               ] as const).map(([key, label]) => (
                 <button
                   key={key}
@@ -361,7 +383,7 @@ function DashboardOverview({ context }: { context: SessionContext }) {
         {state === "loading" && rows.length === 0 ? (
           <div className="empty-box" role="status">
             <strong>Memuat aktivitas QA…</strong>
-            <span>Mengambil draf, permintaan generate test case, dan riwayat sesi automation.</span>
+            <span>Mengambil draf, permintaan Test Case, serta riwayat Automation Testing dan Bug Hunt.</span>
           </div>
         ) : state === "error" && rows.length === 0 ? (
           <div className="empty-box" role="alert">
@@ -374,7 +396,7 @@ function DashboardOverview({ context }: { context: SessionContext }) {
         ) : rows.length === 0 ? (
           <div className="empty-box">
             <strong>Belum ada aktivitas QA</strong>
-            <span>Mulai dengan membuat permintaan Generate Test Case atau jalankan sesi Automation Testing pertama.</span>
+            <span>Mulai dengan membuat Test Case, menjalankan Automation Testing, atau membuat Bug Hunt.</span>
             <div className="empty-actions">
               <Link className="button button-primary" href="/permintaan/baru">
                 <IconPlus size={15} />
@@ -399,7 +421,7 @@ function DashboardOverview({ context }: { context: SessionContext }) {
             </button>
           </div>
         ) : (
-          <DashboardActivityTable rows={visible} caption="Daftar Generate Test Case dan Automation Testing milik akun aktif" showFlow />
+          <DashboardActivityTable rows={visible} caption="Daftar aktivitas QA milik akun aktif" showFlow />
         )}
 
         <div className="flex items-center justify-between gap-[12px] flex-wrap px-[20px] py-[13px] border-t border-border bg-surface-subtle">

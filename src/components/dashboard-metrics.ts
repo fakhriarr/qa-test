@@ -55,7 +55,7 @@ export function formatSharePercent(part: number, total: number): string {
 }
 
 /**
- * Generates deterministic 7-bucket SVG polyline coordinates strictly from real
+ * Generates deterministic 7-bucket SVG coordinates strictly from real
  * record timestamps. When there are no valid timestamps, returns a flat zero line
  * so the UI never fabricates visual trends.
  */
@@ -64,45 +64,53 @@ export function buildRealSparklinePoints(
   width = 84,
   height = 30,
   buckets = 7,
-): { points: string; counts: number[]; hasData: boolean } {
+): { points: string; counts: number[]; hasData: boolean; linePath: string; areaPath: string } {
   const parsed = timestamps
     .map(value => (value ? Date.parse(value) : Number.NaN))
     .filter(value => Number.isFinite(value));
 
   const counts = new Array<number>(buckets).fill(0);
-  if (parsed.length === 0) {
-    const y = height - 4;
-    const pts = counts.map((_, idx) => {
-      const x = buckets === 1 ? width / 2 : (idx / (buckets - 1)) * width;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    });
-    return { points: pts.join(" "), counts, hasData: false };
-  }
+  const hasData = parsed.length > 0;
+  if (hasData) {
+    const maxTs = Math.max(...parsed);
+    const minTs = Math.min(...parsed);
+    const span = Math.max(maxTs - minTs, 1);
 
-  const maxTs = Math.max(...parsed);
-  const minTs = Math.min(...parsed);
-  const span = Math.max(maxTs - minTs, 1);
-
-  if (maxTs === minTs) {
-    counts[buckets - 1] = parsed.length;
-  } else {
-    for (const ts of parsed) {
-      const ratio = (ts - minTs) / span;
-      const bucket = Math.min(buckets - 1, Math.floor(ratio * buckets));
-      counts[bucket] += 1;
+    if (maxTs === minTs) {
+      counts[buckets - 1] = parsed.length;
+    } else {
+      for (const ts of parsed) {
+        const ratio = (ts - minTs) / span;
+        const bucket = Math.min(buckets - 1, Math.floor(ratio * buckets));
+        counts[bucket] += 1;
+      }
     }
   }
 
   const peak = Math.max(...counts, 1);
   const padY = 4;
   const usableHeight = Math.max(height - padY * 2, 4);
-  const pts = counts.map((count, idx) => {
+  const coordinates = counts.map((count, idx) => {
     const x = buckets === 1 ? width / 2 : (idx / (buckets - 1)) * width;
     const y = height - padY - (count / peak) * usableHeight;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
+    return { x, y };
   });
 
-  return { points: pts.join(" "), counts, hasData: true };
+  const points = coordinates.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const first = coordinates[0];
+  const last = coordinates.at(-1);
+  if (!first || !last) return { points, counts, hasData, linePath: "", areaPath: "" };
+
+  let linePath = `M ${first.x} ${first.y.toFixed(1)}`;
+  for (let index = 1; index < coordinates.length; index += 1) {
+    const previous = coordinates[index - 1];
+    const current = coordinates[index];
+    // Keep the curve between each pair of bucket values so it cannot overshoot.
+    const middle = ((previous.x + current.x) / 2).toFixed(1);
+    linePath += ` C ${middle} ${previous.y.toFixed(1)}, ${middle} ${current.y.toFixed(1)}, ${current.x.toFixed(1)} ${current.y.toFixed(1)}`;
+  }
+  const areaPath = hasData ? `${linePath} L ${last.x} ${height} H ${first.x} Z` : "";
+  return { points, counts, hasData, linePath, areaPath };
 }
 
 /**

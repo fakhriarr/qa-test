@@ -169,7 +169,6 @@ export default function DashboardShell({
               >
                 <IconBolt size={17} />
                 <span className="flex-1 min-w-0">Testing</span>
-                {showAutoBadge && <span className={countPillClass}>{automationBadgeCount}</span>}
               </Link>
               <Link
                 className={sidebarLinkBase}

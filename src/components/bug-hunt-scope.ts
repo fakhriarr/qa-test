@@ -1,6 +1,31 @@
-import type { HuntRun, Target } from "@/components/bug-hunt-client";
+import type { HuntRun, RunStatus, Target } from "@/components/bug-hunt-client";
 import { BUG_HUNT_ZERO_MESSAGE } from "@/contracts/bug-hunt";
 import type { DispatchAction } from "@/components/bug-hunt-client";
+import type { Tone } from "@/components/ui";
+
+export const historyStatusLabel: Record<RunStatus, string> = {
+  handoff_pending: "Menunggu pengiriman",
+  scope_locked: "Cakupan terkunci",
+  dispatched: "Terkirim",
+  inspecting: "Pemeriksaan berjalan",
+  running: "Pemeriksaan berjalan",
+  failed: "Gagal",
+  result_received: "Hasil diterima",
+  report_pending: "Menunggu laporan XLSX",
+  ready: "Laporan siap",
+};
+
+export const historyStatusTone: Record<RunStatus, Tone> = {
+  handoff_pending: "neutral",
+  scope_locked: "neutral",
+  dispatched: "info",
+  inspecting: "active",
+  running: "active",
+  failed: "problem",
+  result_received: "info",
+  report_pending: "active",
+  ready: "done",
+};
 
 export function dispatchAction(run: HuntRun | null): DispatchAction | null {
   if (!run || !["scope_locked", "dispatched"].includes(run.status)) return null;

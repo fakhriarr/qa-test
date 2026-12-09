@@ -15,6 +15,7 @@ test("buildRealSparklinePoints menghasilkan garis datar nol saat data kosong (ta
   assert.equal(result.hasData, false);
   assert.deepEqual(result.counts, [0, 0, 0, 0, 0, 0, 0]);
   assert.equal(result.points.split(" ").length, 7);
+  assert.equal(result.areaPath, "");
 });
 
 test("buildRealSparklinePoints memetakan timestamp nyata secara deterministik ke bucket", () => {
@@ -30,6 +31,8 @@ test("buildRealSparklinePoints memetakan timestamp nyata secara deterministik ke
   assert.equal(result.counts.reduce((sum, count) => sum + count, 0), 4);
   assert.equal(result.counts[0], 1);
   assert.equal(result.counts[6], 2);
+  assert.match(result.linePath, /^M 0 15\.0 C .*84\.0 4\.0$/);
+  assert.equal(result.areaPath, `${result.linePath} L 84 30 H 0 Z`);
 });
 
 test("formatSharePercent menangani total nol dan persentase bulat", () => {
