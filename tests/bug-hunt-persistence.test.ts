@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { BugHuntPersistentStore } from "../src/server/bug-hunt-persistence";
@@ -165,4 +166,18 @@ test("getRun, listRuns, and downloadReport unwrap PostgREST array embeds for qa_
   const downloaded = await store.downloadReport(owner, runIdReady, config);
   assert.deepEqual(downloaded, reportBytes);
   await assert.rejects(store.downloadReport(owner, runIdEmpty, config), { status: 409, code: "ARTIFACT_NOT_READY" });
+});
+
+test("migration 020 aligns qa-bug-hunt-reports Storage policies with Smart CDN info/head prechecks", () => {
+  const sql = readFileSync("supabase/migrations/020_bug_hunt_storage_download_info.sql", "utf8");
+  for (const op of [
+    "object.get_authenticated",
+    "object.get_authenticated_info",
+    "object.head_authenticated_info",
+    "object.info_authenticated",
+  ]) {
+    assert.ok(sql.includes(`'${op}'`), `expected migration 020 to allow ${op}`);
+  }
+  assert.ok(sql.includes("CREATE OR REPLACE FUNCTION public.qa_bug_hunt_storage_allowed"));
+  assert.ok(sql.includes("ALTER POLICY qa_bug_hunt_storage_select_fence ON storage.objects"));
 });
