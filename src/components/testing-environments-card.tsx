@@ -194,7 +194,7 @@ export default function TestingEnvironmentsCard({
               <dl className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-y-[8px] gap-x-[14px] mt-[10px] mb-0 pt-[10px] border-t border-dashed border-border-strong">
                 {view.rows.map(row => (
                   <div key={row.label} className="last:col-span-full">
-                    <dt className="mb-[2px] text-muted text-[0.7rem] font-bold uppercase tracking-[0.05em]">{row.label}</dt>
+                    <dt className="mb-[2px] text-muted text-[0.7rem] font-semibold uppercase tracking-[0.05em]">{row.label}</dt>
                     <dd className={row.label === "Status" ? "m-0 text-ink text-[0.8rem]" : "mono m-0 text-ink text-[0.8rem]"}>{row.value}</dd>
                   </div>
                 ))}

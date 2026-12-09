@@ -55,9 +55,9 @@ export function KpiCard({
       </div>
       <div className="flex items-end justify-between gap-[12px]">
         <div className="flex flex-col gap-[5px] min-w-0">
-          <strong className="text-[1.75rem] font-bold tracking-[-0.03em] leading-[1.1] text-ink tabular-nums">{loading ? "—" : value}</strong>
+          <strong className="text-[1.75rem] font-semibold tracking-[-0.03em] leading-[1.1] text-ink tabular-nums">{loading ? "—" : value}</strong>
           <div className="flex items-baseline gap-[6px] flex-wrap text-[0.76rem]">
-            <span className={`font-bold tabular-nums ${shareColor}`}>{loading ? "Memuat…" : sublabel}</span>
+            <span className={`font-semibold tabular-nums ${shareColor}`}>{loading ? "Memuat…" : sublabel}</span>
             {!loading && detail && <span className="text-muted">{detail}</span>}
           </div>
         </div>

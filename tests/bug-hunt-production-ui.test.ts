@@ -80,13 +80,13 @@ test("delivery recovery never redispatches running, failed, ready or report uplo
   }
 });
 
-test("BugHuntWorkspace renders 4-step wizard with separated history tab", () => {
+test("BugHuntWorkspace renders a 4-step wizard with a history button in the page header", () => {
   const markup = renderToStaticMarkup(createElement(BugHuntWorkspace, {
     client: bugHuntClient,
     environments: [{ environmentId: "staging", name: "Staging" }],
   }));
-  assert.match(markup, /Buat Bug Hunt/);
-  assert.match(markup, /Riwayat Hunting/);
+  assert.doesNotMatch(markup, /aria-label="Mode Bug Hunt"/);
+  assert.match(markup, /<div class="page-header-actions"><button[^>]*class="button button-primary"[^>]*>.*?<span>Riwayat Hunting<\/span><\/button>/);
   assert.match(markup, /Brief &amp; Target Awal/);
   assert.match(markup, /Target Pemeriksaan/);
   assert.match(markup, /Fokus &amp; Batasan/);

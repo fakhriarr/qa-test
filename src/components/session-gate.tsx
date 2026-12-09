@@ -110,13 +110,13 @@ export function DashboardSessionProvider({ children }: { children: ReactNode }) 
           : "Menunggu respons layanan autentikasi.";
 
   return (
-    <main className="min-h-screen px-[16px] py-[24px] flex flex-col justify-center bg-canvas">
-      <section className="panel w-full max-w-[460px] mx-auto p-[clamp(24px,4vw,36px)] shadow-md" aria-labelledby="auth-title">
+    <main className="min-h-screen px-[16px] py-[24px] flex flex-col justify-center">
+      <section className="panel w-full max-w-[460px] mx-auto p-[clamp(24px,4vw,36px)] shadow-xs" aria-labelledby="auth-title">
         <div className="inline-flex items-center gap-[10px] mb-[18px] text-[1.05rem] text-ink">
-          <BrandMark size={30} />
-          <strong>Dashboard QA</strong>
+          <BrandMark size={36} />
+          <span className="text-[1.05rem] font-medium tracking-[-0.01em]">Dashboard</span>
         </div>
-        <h1 id="auth-title">{title}</h1>
+        <h1 className="font-semibold" id="auth-title">{title}</h1>
         <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">{description}</p>
         {notice && <p className="banner banner-error" role="alert">{notice}</p>}
         <div className="actions">

@@ -130,23 +130,28 @@
     overflow-wrap: anywhere;
   }
 
+  b,
+  strong {
+    @apply font-semibold;
+  }
+
   h1 {
-    @apply m-0 text-[clamp(1.45rem,2.2vw,1.75rem)] font-bold tracking-[-0.025em] leading-[1.2] text-ink;
+    @apply m-0 text-[clamp(1.45rem,2.2vw,1.75rem)] font-semibold tracking-[-0.025em] leading-[1.2] text-ink;
   }
 
   h2 {
-    @apply m-0 text-[1.08rem] font-[650] tracking-[-0.015em] text-ink;
+    @apply m-0 text-[1.08rem] font-semibold tracking-[-0.015em] text-ink;
   }
 
   h3 {
-    @apply m-0 text-[0.96rem] font-[650] tracking-[-0.01em] text-ink;
+    @apply m-0 text-[0.96rem] font-semibold tracking-[-0.01em] text-ink;
   }
 }
 
 @layer components {
   /* ---------- Typography & A11y Utilities ---------- */
   .eyebrow {
-    @apply m-0 mb-[6px] text-brand text-[0.72rem] font-bold;
+    @apply m-0 mb-[6px] text-brand text-[0.72rem] font-semibold;
   }
 
   .mono {
@@ -274,7 +279,7 @@
   }
 
   .artifact-badge {
-    @apply inline-flex items-center px-[8px] py-[3px] rounded-full border border-transparent text-[0.7rem] font-bold whitespace-nowrap;
+    @apply inline-flex items-center px-[8px] py-[3px] rounded-full border border-transparent text-[0.7rem] font-semibold whitespace-nowrap;
   }
 
   .artifact-badge-version {
@@ -587,7 +592,7 @@
     margin-bottom: 3px;
     color: var(--color-muted);
     font-size: 0.7rem;
-    font-weight: 700;
+    font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
   }

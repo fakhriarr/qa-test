@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import DashboardShell from "@/components/dashboard-shell";
 import type { SessionContext } from "@/components/session-gate";
-import TestCaseNav from "@/components/test-case-nav";
 import { isXlsxFileName, TESTING_XLSX_MAX_BYTES } from "@/components/testing-xlsx-client";
 import { formatDateTime, StatusChip } from "@/components/ui";
 import { API_ROOT } from "@/contracts";
@@ -167,11 +166,9 @@ export default function TestCaseReview({ context }: { context: SessionContext })
 
   return (
     <DashboardShell active="review" userEmail={user.email} onLogout={onLogout}>
-      <TestCaseNav active="review" />
       <section className="page-header" aria-labelledby="review-title">
         <div className="page-header-copy">
           <h1 id="review-title">Review Test Case</h1>
-          <p>Cari skenario tambahan dari satu halaman HTTPS dan tambahkan usulan terpilih ke draft XLSX.</p>
         </div>
       </section>
 

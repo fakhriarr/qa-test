@@ -10,7 +10,7 @@ import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-i
 import { dispatchAction, isReportReady, mergeScanTargets, validHuntUrl } from "@/components/bug-hunt-scope";
 import { bugHuntPublicUrl } from "@/contracts/bug-hunt";
 import DashboardShell from "@/components/dashboard-shell";
-import { IconCheck, IconPlus, IconRefresh } from "@/components/icons";
+import { IconCheck, IconClock, IconPlus, IconRefresh } from "@/components/icons";
 import SessionGate, { type SessionContext } from "@/components/session-gate";
 import { StatusChip, type Tone } from "@/components/ui";
 
@@ -376,18 +376,11 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     setStep(0); setView("wizard");
   }
 
-  function openHistoryTab() {
+  function openHistory() {
     if (request.current) return;
     setStarted(null);
     setRun(null);
     setView("history");
-  }
-
-  function openWizardTab() {
-    if (request.current) return;
-    setStarted(null);
-    setRun(null);
-    setView("wizard");
   }
 
   function reloadDraft() {
@@ -414,60 +407,28 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const snapshot = run?.snapshot ?? started?.snapshot;
   const environmentName = environments.find(item => item.environmentId === brief.environmentId)?.name ?? (brief.environmentId || "Belum dipilih");
   const isWizardMode = !snapshot && view === "wizard";
-  const tabClass = "inline-flex min-h-[44px] items-center gap-[8px] rounded-md px-4 text-sm font-semibold text-ink-secondary transition-colors duration-150 hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-brand aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand";
+  const showHistoryAction = hasHistory && (isWizardMode || Boolean(snapshot));
 
   return (
     <DashboardShell active="bug-hunt" userEmail={context?.user.email} onLogout={context?.onLogout} containContentScroll={isWizardMode}>
-      {hasHistory && (
-        <nav aria-label="Mode Bug Hunt" className="mb-4 flex shrink-0 flex-wrap gap-2">
-          <button
-            type="button"
-            className={tabClass}
-            aria-current={!snapshot && view === "wizard" ? "page" : undefined}
-            disabled={Boolean(operation)}
-            onClick={openWizardTab}
-          >
-            Buat Bug Hunt
-          </button>
-          <button
-            type="button"
-            className={tabClass}
-            aria-current={!snapshot && view === "history" ? "page" : undefined}
-            disabled={Boolean(operation)}
-            onClick={openHistoryTab}
-          >
-            <span>Riwayat Hunting</span>
-            {history.length > 0 && (
-              <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-surface-subtle px-[6px] py-[1px] text-[0.72rem] font-bold text-ink-secondary tabular-nums border border-border">
-                {history.length}
-              </span>
-            )}
-          </button>
-        </nav>
-      )}
-
       <section className="page-header shrink-0" aria-labelledby="hunt-title">
         <div className="page-header-copy">
           <h1 id="hunt-title">{snapshot ? "Detail Bug Hunt" : view === "history" ? "Riwayat Bug Hunt" : "Bug Hunt"}</h1>
-          <p className="page-subtitle">
-            {snapshot
-              ? "Pantau status pemeriksaan, hasil per target, dan unduh laporan Bug Report.xlsx setelah selesai."
-              : view === "history"
-                ? "Daftar sesi Bug Hunt pada akunmu. Pilih salah satu untuk melihat status atau mengunduh laporan."
-                : "Siapkan cakupan pemeriksaan Fungsional, Tampilan, dan Konten untuk Bug Analyst."}
-          </p>
         </div>
-        {(snapshot || view === "history") && (
+        {(showHistoryAction || !isWizardMode) && (
           <div className="page-header-actions">
-            {snapshot && hasHistory && (
-              <button type="button" className="button button-quiet" disabled={Boolean(operation)} onClick={openHistoryTab}>
-                Riwayat hunting
+            {showHistoryAction && (
+              <button type="button" className={`button ${isWizardMode ? "button-primary" : "button-quiet"}`} disabled={Boolean(operation)} onClick={openHistory}>
+                <IconClock size={15} />
+                <span>Riwayat Hunting</span>
               </button>
             )}
-            <button type="button" className="button button-primary" disabled={Boolean(operation)} onClick={newDraft}>
-              <IconPlus size={15} />
-              <span>Draf baru</span>
-            </button>
+            {!isWizardMode && (
+              <button type="button" className="button button-primary" disabled={Boolean(operation)} onClick={newDraft}>
+                <IconPlus size={15} />
+                <span>Draf baru</span>
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -565,7 +526,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                     data-done={index < step ? "true" : undefined}
                     onClick={() => goTo(index, index < step)}
                   >
-                    <span className="grid place-items-center flex-none w-[26px] h-[26px] rounded-full border border-border-strong bg-surface text-muted text-[0.78rem] font-bold tabular-nums group-aria-[current=step]:border-brand group-aria-[current=step]:bg-brand group-aria-[current=step]:text-white group-data-[done=true]:border-done-border group-data-[done=true]:bg-done-soft group-data-[done=true]:text-done-text">
+                    <span className="grid place-items-center flex-none w-[26px] h-[26px] rounded-full border border-border-strong bg-surface text-muted text-[0.78rem] font-semibold tabular-nums group-aria-[current=step]:border-brand group-aria-[current=step]:bg-brand group-aria-[current=step]:text-white group-data-[done=true]:border-done-border group-data-[done=true]:bg-done-soft group-data-[done=true]:text-done-text">
                       {index < step ? <IconCheck size={14} /> : index + 1}
                     </span>
                     <span className="flex flex-col gap-[2px] min-w-0">
@@ -587,7 +548,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
           >
             <div className="pb-[18px] mb-[20px] border-b border-border">
               <div className="flex flex-wrap items-baseline justify-between gap-[10px]">
-                <h2 className="text-[1.32rem] font-bold tracking-[-0.02em] focus:outline-none" id="hunt-step-title" ref={headingRef} tabIndex={-1}>
+                <h2 className="text-[1.32rem] font-semibold tracking-[-0.02em] focus:outline-none" id="hunt-step-title" ref={headingRef} tabIndex={-1}>
                   {stepList[step].title}
                 </h2>
                 <span className="text-[0.76rem] font-semibold text-muted tabular-nums">
@@ -673,11 +634,6 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                   >
                     {operation === "scan" ? "Memindai…" : "Scan target"}
                   </button>
-                  <p className="help m-0 flex-[1_1_260px]" role="status">
-                    {operation === "scan"
-                      ? "Sedang memindai kandidat target dari halaman awal…"
-                      : "Scan baca-saja membaca satu halaman. Konten yang membutuhkan JavaScript bisa terlewat; pemicu popup dideteksi tanpa membukanya."}
-                  </p>
                   {bookmarkHref && <ScanImportHint href={bookmarkHref} />}
                 </div>
 

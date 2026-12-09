@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import TestCaseNav from "@/components/test-case-nav";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JobResponse } from "@/contracts";
@@ -651,7 +650,6 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
   return (
     <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout} containContentScroll>
-      <TestCaseNav active="generate" />
       <section className="page-header shrink-0" aria-labelledby="wizard-page-title">
         <div className="page-header-copy">
           <h1 id="wizard-page-title">{draftId ? "Lanjutkan Generate Test Case" : "Generate Test Case"}</h1>
@@ -673,7 +671,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                   data-done={index < step ? "true" : undefined}
                   onClick={() => goTo(index, index < step)}
                 >
-                  <span className="grid place-items-center flex-none w-[26px] h-[26px] rounded-full border border-border-strong bg-surface text-muted text-[0.78rem] font-bold group-aria-[current=step]:border-brand group-aria-[current=step]:bg-brand group-aria-[current=step]:text-white group-data-[done=true]:border-done-border group-data-[done=true]:bg-done-soft group-data-[done=true]:text-done-text">
+                  <span className="grid place-items-center flex-none w-[26px] h-[26px] rounded-full border border-border-strong bg-surface text-muted text-[0.78rem] font-semibold group-aria-[current=step]:border-brand group-aria-[current=step]:bg-brand group-aria-[current=step]:text-white group-data-[done=true]:border-done-border group-data-[done=true]:bg-done-soft group-data-[done=true]:text-done-text">
                     {index < step ? <IconCheck size={14} /> : index + 1}
                   </span>
                   <span className="flex flex-col gap-[2px] min-w-0">
@@ -690,7 +688,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
         <section ref={formPanelRef} className="min-h-0 min-w-0 overflow-y-auto overscroll-y-contain bg-surface border border-border rounded-lg shadow-xs p-[26px] max-md:p-[16px]" aria-labelledby="step-title" tabIndex={0}>
           <div className="pb-[18px] mb-[20px] border-b border-border">
             <p className="eyebrow">Langkah {step + 1} dari {stepList.length}</p>
-            <h2 className="text-[1.32rem] font-bold tracking-[-0.02em] focus:outline-none" id="step-title" ref={headingRef} tabIndex={-1}>{stepList[step].title}</h2>
+            <h2 className="text-[1.32rem] font-semibold tracking-[-0.02em] focus:outline-none" id="step-title" ref={headingRef} tabIndex={-1}>{stepList[step].title}</h2>
             <p className="mt-[6px] mb-0 text-muted text-[0.86rem]">{
               step === 0 ? "Tentukan URL target dan konteks environment. Kredensial tidak pernah disimpan di draf."
                 : step === 1 ? "Pindai halaman publik dari HTML awal untuk menemukan kandidat, lalu tambah URL manual bila ada yang terlewat."
@@ -780,9 +778,6 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                 <button type="button" className="button button-primary button-sm" onClick={() => void scan()} disabled={scanState === "running"}>
                   {scanState === "running" ? "Memindai…" : "Pindai halaman publik"}
                 </button>
-                <p className="help m-0 flex-[1_1_260px]" role="status">
-                  {scanMessage || "Jika hasil kosong, tambahkan URL manual di bawah."}
-                </p>
                 {bookmarkHref && <ScanImportHint href={bookmarkHref} />}
               </div>
 

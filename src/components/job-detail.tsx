@@ -589,7 +589,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                                 >
                                   <div className="min-w-0 flex-[1_1_220px]">
                                     <div className="flex items-center gap-[7px] flex-wrap">
-                                      <span className="mono font-bold text-ink">v{version.versionNumber}</span>
+                                      <span className="mono font-semibold text-ink">v{version.versionNumber}</span>
                                       <span className={`artifact-badge ${version.isActive ? "artifact-badge-version" : "artifact-badge-archived"}`}>
                                         {version.isActive ? "Aktif" : "Versi lama"}
                                       </span>
@@ -642,7 +642,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                 <ul className="list-none mt-[8px] mb-0 p-0 flex flex-col gap-[12px]">
                   {job.result.checks.map(check => (
                     <li className="flex items-start gap-[10px]" key={check.criterionIndex}>
-                      <span className={`flex-none rounded-full px-[9px] py-[3px] text-[0.7rem] font-bold ${outcomeToneClass[check.outcome]}`}>{outcomeLabel[check.outcome]}</span>
+                      <span className={`flex-none rounded-full px-[9px] py-[3px] text-[0.7rem] font-semibold ${outcomeToneClass[check.outcome]}`}>{outcomeLabel[check.outcome]}</span>
                       <div>
                         <strong>{job.acceptanceCriteria[check.criterionIndex] ?? `Kriteria ${check.criterionIndex + 1}`}</strong>
                         <p className="preserve-lines">{check.note || "Tanpa catatan."}</p>

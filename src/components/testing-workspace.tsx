@@ -1144,7 +1144,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 <ul className="list-none mt-[10px] mb-0 p-0 flex flex-col gap-[7px]">
                   {allValidationErrors.map((err, idx) => (
                     <li key={`${err.row}-${err.column}-${err.code}-${idx}`} className="flex items-baseline gap-[8px] flex-wrap">
-                      <span className="mono font-bold">Baris {err.row}, Kolom {err.column}</span>
+                      <span className="mono font-semibold">Baris {err.row}, Kolom {err.column}</span>
                       <span className="mono px-[6px] py-[2px] rounded-[5px] bg-surface border border-danger-border text-[0.72rem]">{err.code}</span>
                       <span>{err.message}</span>
                     </li>

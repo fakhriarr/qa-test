@@ -19,12 +19,7 @@ function baseProps(size = 18, props: IconProps = {}) {
 }
 
 export function BrandMark({ size = 28 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-      <path d="M16 3C8.82 3 3 8.82 3 16C3 23.18 8.82 29 16 29V23.2C12.02 23.2 8.8 19.98 8.8 16C8.8 12.02 12.02 8.8 16 8.8V3Z" fill="#60A5FA" />
-      <path d="M16 3C23.18 3 29 8.82 29 16C29 23.18 23.18 29 16 29V23.2C19.98 23.2 23.2 19.98 23.2 16C23.2 12.02 19.98 8.8 16 8.8V3Z" fill="#1668E8" />
-    </svg>
-  );
+  return <img src="/icon.svg" alt="" width={size} height={size} />;
 }
 
 export function IconOverview({ size, ...props }: IconProps) {

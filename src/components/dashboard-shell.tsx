@@ -60,7 +60,7 @@ export default function DashboardShell({
   const sidebarLinkBase =
     "flex items-center gap-[10px] px-[12px] py-[10px] rounded-md text-ink-secondary text-[0.86rem] font-medium no-underline transition-[background-color,color] duration-150 hover:bg-surface-hover hover:text-ink aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand aria-[current=page]:font-[650] max-md:min-h-[44px]";
   const countPillClass =
-    "inline-flex items-center justify-center min-w-[22px] h-[20px] px-[6px] rounded-full bg-coral-badge text-white text-[0.7rem] font-bold leading-none tabular-nums";
+    "inline-flex items-center justify-center min-w-[22px] h-[20px] px-[6px] rounded-full bg-coral-badge text-white text-[0.7rem] font-semibold leading-none tabular-nums";
 
   return (
     <div className={`flex flex-col bg-surface ${containContentScroll ? "h-dvh overflow-clip [contain:paint]" : "min-h-screen"}`}>
@@ -86,8 +86,8 @@ export default function DashboardShell({
           </button>
 
           <Link className="inline-flex items-center gap-[10px] no-underline text-ink flex-none" href="/">
-            <BrandMark size={28} />
-            <span className="text-[1.05rem] font-bold tracking-[-0.02em]">Dashboard QA</span>
+            <BrandMark size={36} />
+            <span className="text-[1.05rem] font-medium tracking-[-0.01em]">Dashboard</span>
           </Link>
         </div>
 
@@ -125,7 +125,7 @@ export default function DashboardShell({
         >
           <div className="flex flex-col gap-[18px]">
             <div className="flex items-center gap-[11px] px-[12px] py-[11px] rounded-[12px] border border-border bg-surface-subtle min-w-0">
-              <span className="w-[34px] h-[34px] rounded-[9px] bg-[#2b3445] text-white text-[0.78rem] font-bold grid place-items-center flex-none" aria-hidden="true">QA</span>
+              <span className="w-[34px] h-[34px] rounded-[9px] bg-[#2b3445] text-white text-[0.78rem] font-semibold grid place-items-center flex-none" aria-hidden="true">QA</span>
               <div className="flex flex-col min-w-0 leading-[1.3]">
                 <strong className="text-[0.84rem] font-[650] text-ink overflow-hidden text-ellipsis whitespace-nowrap">{workspaceLabel}</strong>
                 <span className="text-[0.74rem] text-muted overflow-hidden text-ellipsis whitespace-nowrap" title={userEmail ?? "Akun internal"}>{userEmail ?? "Workspace internal"}</span>

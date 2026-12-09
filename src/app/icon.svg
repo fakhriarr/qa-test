@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 -3.5 207 207" fill="none">
+  <!-- q: circular bowl + seamless downward stem flowing into -45deg check flick -->
+  <circle cx="64" cy="106" r="31" stroke="#0066FF" stroke-width="18"/>
+  <path d="M 95 75 L 95 144 C 95 168, 105 172, 122 155" stroke="#0066FF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- a: matching geometric single-story bowl + rounded stem -->
+  <circle cx="156" cy="106" r="31" stroke="#0066FF" stroke-width="18"/>
+  <path d="M 187 75 L 187 137" stroke="#0066FF" stroke-width="18" stroke-linecap="round"/>
+
+  <!-- i: rounded stem + soft 4-point AI spark dot -->
+  <path d="M 217 75 L 217 137" stroke="#0066FF" stroke-width="18" stroke-linecap="round"/>
+  <path d="M 217 29 C 219 39.5, 222.5 41, 231 43 C 222.5 45, 219 46.5, 217 57 C 215 46.5, 211.5 45, 203 43 C 211.5 41, 215 39.5, 217 29 Z" fill="#0066FF"/>
+</svg>

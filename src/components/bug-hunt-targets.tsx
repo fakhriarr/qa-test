@@ -127,7 +127,7 @@ export default function BugHuntTargets({ targets, startUrl, onChange }: {
             })}
           </ul>
         ) : (
-          <p className="empty-inline-box text-[0.83rem] text-muted">
+          <p className="empty-inline-box text-[0.83rem] text-muted mb-4">
             Belum ada target. Klik <strong>Scan target</strong> di atas untuk memindai halaman awal, atau tambahkan target secara manual di bawah.
           </p>
         )}

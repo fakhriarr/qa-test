@@ -437,7 +437,7 @@ export default function TestRunsPanel({
             Pilih versi CSV immutable dan test case yang memiliki mapping ke skenario fixture pradefinisi, lalu jalankan secara eksplisit.
           </p>
         </div>
-        <span className="inline-flex items-center px-[11px] py-[5px] rounded-full border border-warn-border bg-warn-soft text-warn-text text-[0.73rem] font-bold" title="Dijalankan in-process pada fixture sintetis proyek, bukan situs target asli">
+        <span className="inline-flex items-center px-[11px] py-[5px] rounded-full border border-warn-border bg-warn-soft text-warn-text text-[0.73rem] font-semibold" title="Dijalankan in-process pada fixture sintetis proyek, bukan situs target asli">
           Fixture sintetis · Bukan tes target asli
         </span>
       </div>
