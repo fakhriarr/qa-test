@@ -1,12 +1,10 @@
-import type { Focus, HuntRun, RunStatus, Snapshot } from "@/components/bug-hunt-client";
+import type { HuntRun, RunStatus, Snapshot } from "@/components/bug-hunt-client";
+import { focusLabel, runMode } from "@/components/bug-hunt-policy";
+import { ModeBadge } from "@/components/bug-hunt-policy-ui";
 import { dispatchAction, isReportReady, NO_VERIFIED_BUGS, verifiedBugCount } from "@/components/bug-hunt-scope";
 import { kindLabel } from "@/components/bug-hunt-targets";
 
-export const focusLabel: Record<Focus, string> = {
-  functional: "Fungsional",
-  visual: "Tampilan",
-  content: "Konten",
-};
+export { focusLabel };
 
 const runLabel: Record<RunStatus, string> = {
   handoff_pending: "Menunggu pengiriman ke Bug Analyst",
@@ -25,7 +23,7 @@ const deliveryLabel = { not_sent: "Belum dikirim", sending: "Sedang dikirim", ac
   failed: "Pengiriman ditolak", unknown: "Hasil pengiriman belum diketahui" };
 const actionLabel = { dispatch: "Kirim tugas", retry: "Ulangi pengiriman", reconcile: "Rekonsiliasi pengiriman" };
 
-export default function BugHuntRun({ run, snapshot, environmentName, refresh, refreshing, download, downloading, dispatch }: {
+export default function BugHuntRun({ run, snapshot, environmentName, refresh, refreshing, download, downloading, dispatch, notice }: {
   run: HuntRun | null;
   snapshot: Snapshot;
   environmentName: string;
@@ -34,6 +32,8 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
   download: () => void;
   downloading: boolean;
   dispatch?: () => void;
+  // Persistent refusal shown next to the dispatch button (e.g. ORIGIN_NOT_TRUSTED); never implies the run was sent.
+  notice?: string;
 }) {
   const result = run?.result;
   const ready = isReportReady(run);
@@ -60,6 +60,7 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
             </button>}
           </div>
         </div>
+        {notice && <div className="banner banner-error" role="alert"><strong>Pengiriman ditolak</strong><p>{notice}</p></div>}
         {action === "reconcile" && <p className="text-sm text-muted">Rekonsiliasi memakai run dan ID pengiriman yang sama. Tunggu proses pengiriman aktif selesai sebelum mencoba lagi.</p>}
         {run?.status === "report_pending" && <p className="banner banner-info">Menunggu unggahan Bug Report.xlsx dengan 12 kolom resmi. Bug Analyst dapat melanjutkan unggahan file yang sama tanpa mengulang hunting.</p>}
         {run?.error && (
@@ -79,6 +80,7 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
         <dl className="mt-4 grid min-w-0 gap-4 text-sm sm:grid-cols-2">
           <div className="min-w-0"><dt className="field-label">URL awal</dt><dd className="[overflow-wrap:anywhere]">{snapshot.startUrl}</dd></div>
           <div><dt className="field-label">Environment</dt><dd>{environmentName}</dd></div>
+          <div><dt className="field-label">Mode</dt><dd><ModeBadge mode={runMode(snapshot)} /></dd></div>
           <div><dt className="field-label">Fokus</dt><dd>{snapshot.focus.map(focus => focusLabel[focus]).join(", ")}</dd></div>
           <div><dt className="field-label">Larangan tambahan</dt>
             <dd>{snapshot.prohibitions.length > 0

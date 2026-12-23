@@ -3,8 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, HttpError } from "@/components/api-client";
 import { bugHuntClient } from "@/components/bug-hunt-client";
-import type { Brief, BugHuntClient, Draft, Focus, HuntEnvironment, HuntRun, RunCursor, Scan, Snapshot, Target } from "@/components/bug-hunt-client";
-import BugHuntRun, { focusLabel } from "@/components/bug-hunt-run";
+import type { Brief, BugHuntClient, Draft, HuntEnvironment, HuntRun, RunCursor, Scan, Snapshot, Target } from "@/components/bug-hunt-client";
+import BugHuntRun from "@/components/bug-hunt-run";
+import {
+  briefForRequest, credentialIssue, dummySubmitGate, focusDescription, focusLabel, focuses, originCheckKey, ORIGIN_NOT_TRUSTED_MESSAGE,
+  originRefusal, plannedMode, prohibitionCredentialIssue, runMode, shouldClearDummyOption, startRefusal, type OriginCheckState,
+} from "@/components/bug-hunt-policy";
+import { DummySubmitOption, LoginGatedNote, ModeBadge } from "@/components/bug-hunt-policy-ui";
 import BugHuntTargets, { kindLabel } from "@/components/bug-hunt-targets";
 import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-import";
 import { dispatchAction, historyStatusLabel, historyStatusTone, isReportReady, mergeScanTargets, validHuntUrl } from "@/components/bug-hunt-scope";
@@ -20,13 +25,6 @@ type StartAttempt = DraftRevision & { key: string; snapshot: Snapshot };
 type WorkspaceView = "wizard" | "history";
 
 const emptyBrief: Brief = { environmentId: "", startUrl: "", prohibitions: [], instructions: "", focus: [] };
-const focuses: Focus[] = ["functional", "visual", "content"];
-
-const focusDescription: Record<Focus, string> = {
-  functional: "Alur interaksi, tombol, formulir, dan navigasi halaman.",
-  visual: "Tata letak, responsivitas, kontras, dan konsistensi tampilan.",
-  content: "Teks, label, informasi produk, dan kelengkapan pesan.",
-};
 
 const stepList = [
   { title: "Brief & Target Awal", hint: "URL awal dan environment uji" },
@@ -49,6 +47,7 @@ function friendlyError(error: unknown) {
       WEBHOOK_UNCONFIGURED: "Jalur pengiriman Bug Analyst belum dikonfigurasi. Draf tetap tersimpan; hubungi operator, lalu coba lagi.",
       SCAN_UNAVAILABLE: "Halaman tidak dapat dipindai. Tambahkan dan pilih target manual untuk melanjutkan.",
       DISPATCH_IN_PROGRESS: "Pengiriman masih diproses. Periksa status beberapa saat lagi sebelum merekonsiliasi.",
+      ORIGIN_NOT_TRUSTED: ORIGIN_NOT_TRUSTED_MESSAGE,
       ARTIFACT_NOT_READY: "Laporan belum siap. Periksa status; unggahan file dapat dilanjutkan tanpa mengulang hunting.",
     };
     if (messages[error.code]) return messages[error.code];
@@ -105,12 +104,27 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const [cursor, setCursor] = useState<RunCursor>(null);
   const [savedNotice, setSavedNotice] = useState("");
   const bookmarkHref = useBookmarkletHref();
+  const [originCheck, setOriginCheck] = useState<OriginCheckState>(null);
+  const [dispatchNotice, setDispatchNotice] = useState<{ runId: string; message: string } | null>(null);
 
   const request = useRef<AbortController | null>(null);
   const draft = useRef<DraftRevision | null>(null);
   const attempt = useRef<StartAttempt | null>(null);
   const formPanelRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+
+  const trimmedUrl = brief.startUrl.trim();
+  const urlCanonical = bugHuntPublicUrl.safeParse(trimmedUrl).success;
+  const originSupported = Boolean(client.originCheck) && !fixture;
+  const needsOriginCheck = originSupported && brief.environmentId === "staging" && urlCanonical;
+  const checkKey = originCheckKey(brief.environmentId, trimmedUrl);
+  const gate = dummySubmitGate({ environmentId: brief.environmentId, startUrl: trimmedUrl, supported: originSupported,
+    urlValid: urlCanonical, check: originCheck });
+  const dummyOn = gate.allowed && brief.options?.submitDummyData === true;
+  // Payload brief: options only when the toggle is on AND the gate is open; otherwise the key is omitted entirely.
+  const requestBrief = briefForRequest(brief, gate);
+  const instructionsIssue = credentialIssue(brief.instructions);
+  const prohibitionsIssue = prohibitionCredentialIssue(parseProhibitions(prohibitions));
 
   const selectedTargets = targets.filter(target => target.selected);
   const selectedCount = selectedTargets.length;
@@ -121,6 +135,29 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const onAuthFailure = context?.onAuthFailure;
 
   useEffect(() => () => request.current?.abort(), []);
+
+  // Informational preflight only; the server recomputes authorization at dispatch.
+  useEffect(() => {
+    if (!needsOriginCheck || !client.originCheck) return;
+    const controller = new AbortController();
+    const signal = sessionSignal ? AbortSignal.any([controller.signal, sessionSignal]) : controller.signal;
+    const timer = window.setTimeout(() => {
+      setOriginCheck({ key: checkKey, result: "checking" });
+      void client.originCheck!(trimmedUrl, signal).then(result => {
+        if (!signal.aborted) setOriginCheck({ key: checkKey, result: result.status === "verified_staging" ? "verified_staging" : "unverified" });
+      }).catch(error => {
+        if (!signal.aborted && !onAuthFailure?.(error)) setOriginCheck({ key: checkKey, result: "error" });
+      });
+    }, 500);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [client, needsOriginCheck, checkKey, trimmedUrl, onAuthFailure, sessionSignal]);
+
+  // Drop a stale opt-in as soon as the conditions no longer hold (never while a check is still running).
+  useEffect(() => {
+    if (brief.options && shouldClearDummyOption(gate, brief.environmentId)) {
+      setBrief(previous => { const { options: _options, ...rest } = previous; return rest; });
+    }
+  }, [brief.options, brief.environmentId, gate.allowed, gate.status]);
 
   useEffect(() => {
     if (!initialRunId) return;
@@ -184,7 +221,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function stepIssue(index: number): string | null {
-    const scope = scopeFrom(brief, prohibitions, targets);
+    const scope = scopeFrom(requestBrief, prohibitions, targets);
     if (index === 0) {
       if (!validHuntUrl(scope.startUrl)) return "Masukkan URL HTTPS yang valid tanpa kredensial.";
       if (!fixture && !bugHuntPublicUrl.safeParse(scope.startUrl).success) {
@@ -204,6 +241,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       if (scope.prohibitions.length > 25) return "Masukkan maksimal 25 baris larangan.";
       if (scope.prohibitions.some(line => line.length > 2000)) return "Batasi setiap baris larangan hingga 2.000 karakter.";
       if (scope.instructions.length > 2000) return "Instruksi tambahan maksimal 2.000 karakter.";
+      if (instructionsIssue || prohibitionsIssue) return instructionsIssue ?? prohibitionsIssue;
       return null;
     }
     return null;
@@ -233,6 +271,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     else if (!environments.some(environment => environment.environmentId === scope.environmentId)) message = "Pilih environment yang tersedia untuk Bug Hunt.";
     else if (scope.prohibitions.length > 25) message = "Masukkan maksimal 25 baris larangan.";
     else if (scope.prohibitions.some(line => line.length > 2000)) message = "Batasi setiap baris larangan hingga 2.000 karakter.";
+    else if (credentialIssue(scope.instructions) || prohibitionCredentialIssue(scope.prohibitions)) message = credentialIssue(scope.instructions) ?? prohibitionCredentialIssue(scope.prohibitions) ?? "";
     else if (task === "start" && scope.targets.length === 0) message = "Pilih minimal satu target.";
     else if (task === "start" && scope.focus.length === 0) message = "Pilih minimal satu fokus.";
     if (message) setIssue({ operation: task, message });
@@ -253,7 +292,9 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function changeScope(nextBrief: Brief) {
-    setBrief(nextBrief);
+    // URL/environment changed: the dummy-submit opt-in must be re-confirmed against the new origin.
+    const { options: _options, ...withoutOptions } = nextBrief;
+    setBrief(withoutOptions);
     setTargets([]);
     setScanInfo(null);
     setIssue(null);
@@ -262,7 +303,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function save() {
-    const { targets: _selectedTargets, ...nextBrief } = scopeFrom(brief, prohibitions, targets);
+    const { targets: _selectedTargets, ...nextBrief } = scopeFrom(requestBrief, prohibitions, targets);
     if (editorLocked || !validate("save", { ...nextBrief, targets: [] })) return;
     void perform("save", async signal => {
       await saveDraft(nextBrief, signal);
@@ -271,7 +312,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function scan() {
-    const { targets: _selectedTargets, ...nextBrief } = scopeFrom(brief, prohibitions, targets);
+    const { targets: _selectedTargets, ...nextBrief } = scopeFrom(requestBrief, prohibitions, targets);
     if (editorLocked || !validate("scan", { ...nextBrief, targets: [] })) return;
     setScanInfo(null);
     setStepError("");
@@ -290,7 +331,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function start() {
-    const snapshot = scopeFrom(brief, prohibitions, targets);
+    const snapshot = scopeFrom(requestBrief, prohibitions, targets);
     if (!retryStart && (editorLocked || !validate("start", snapshot))) return;
     void perform("start", async signal => {
       let pending = attempt.current;
@@ -301,8 +342,12 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
         attempt.current = pending;
       }
       let runId: string;
+      let refusal: string | null = null;
       try {
-        ({ runId } = await client.startRun(pending.draftId, pending.revision, pending.key, signal));
+        const startedRun = await client.startRun(pending.draftId, pending.revision, pending.key, signal);
+        ({ runId } = startedRun);
+        // Origin revoked between start and dispatch: the run exists (scope_locked / not_sent); keep its dispatch button.
+        refusal = startRefusal(startedRun);
       } catch (error) {
         if (signal.aborted) return;
         if (!(error instanceof HttpError) || (error.status >= 500 && !["SETUP_REQUIRED", "WEBHOOK_UNCONFIGURED"].includes(error.code))) setRetryStart(true);
@@ -314,6 +359,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       }
       if (signal.aborted) return;
       setStarted({ runId, snapshot: pending.snapshot });
+      setDispatchNotice(refusal ? { runId, message: refusal } : null);
       setRetryStart(false);
       attempt.current = null;
       const loaded = await client.getRun(runId, signal);
@@ -351,6 +397,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     void perform("status", async signal => {
       const loaded = await client.getRun(id, signal);
       if (!signal.aborted) {
+        setDispatchNotice(null);
         setRun(loaded);
         setStarted({ runId: id, snapshot: loaded.snapshot });
       }
@@ -371,7 +418,18 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     const action = dispatchAction(run);
     if (!run || !action || !client.dispatch) return;
     void perform("dispatch", async signal => {
-      await client.dispatch!(run.runId, action, signal);
+      try {
+        await client.dispatch!(run.runId, action, signal);
+      } catch (error) {
+        // Refused: keep the run state as it was (not sent) and show why; never pretend it was delivered.
+        const refusal = originRefusal(error);
+        if (refusal) {
+          if (!signal.aborted) setDispatchNotice({ runId: run.runId, message: refusal });
+          return;
+        }
+        throw error;
+      }
+      if (!signal.aborted) setDispatchNotice(null);
       const loaded = await client.getRun(run.runId, signal);
       if (!signal.aborted) setRun(loaded);
     });
@@ -380,7 +438,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   function newDraft() {
     if (request.current) return;
     clearLinkedRun();
-    setStarted(null); setRun(null); draft.current = null; attempt.current = null;
+    setStarted(null); setRun(null); setDispatchNotice(null); draft.current = null; attempt.current = null;
     setBrief(emptyBrief); setProhibitions(""); setTargets([]); setScanInfo(null);
     setConflict(false); setRetryStart(false); setIssue(null); setStepError(""); setSavedNotice("");
     setStep(0); setView("wizard");
@@ -464,6 +522,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
             download={download}
             downloading={operation === "download"}
             dispatch={client.dispatch && !fixture ? dispatch : undefined}
+            notice={run && dispatchNotice?.runId === run.runId && run.status === "scope_locked" ? dispatchNotice.message : undefined}
           />
         </>
       ) : view === "history" && hasHistory ? (
@@ -504,6 +563,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                       <span className="text-[0.76rem] text-muted tabular-nums">
                         {item.snapshot.targets.length} target
                       </span>
+                      <StatusChip tone={runMode(item.snapshot).kind === "dummy_submit" ? "active" : "neutral"}>{runMode(item.snapshot).label}</StatusChip>
                     </div>
                   </div>
                   <button
@@ -612,6 +672,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                         ? "Gunakan URL fixture lokal https://bug-hunt.example.test/."
                         : "Gunakan URL HTTPS publik lengkap tanpa query, fragmen, port, atau kredensial."}
                     </p>
+                    <LoginGatedNote />
                   </div>
 
                   <div className="field">
@@ -660,10 +721,12 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                   </div>
                 )}
 
+                <div className="banner banner-info"><LoginGatedNote /></div>
+
                 {scanInfo && (
-                  <div className={`banner ${scanInfo.partial ? "banner-warn" : "banner-info"}`} role="status">
-                    <strong>{scanInfo.partial ? "Hasil scan parsial" : "Scan selesai"}</strong>
-                    {scanInfo.warnings.map((warning, index) => <p key={index}>{warning}</p>)}
+                  <div className={`banner ${scanInfo.partial || scanInfo.warnings.length > 0 ? "banner-warn" : "banner-info"}`} role="status">
+                    <strong>{scanInfo.partial ? "Hasil scan parsial" : scanInfo.warnings.length > 0 ? "Scan selesai dengan peringatan" : "Scan selesai"}</strong>
+                    {scanInfo.warnings.map((warning, index) => <p key={index} data-testid="scan-warning">{warning}</p>)}
                     {scanInfo.partial && <p>Tinjau kandidat dan tambahkan target yang terlewat secara manual.</p>}
                   </div>
                 )}
@@ -717,6 +780,18 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                   </div>
                 </fieldset>
 
+                <DummySubmitOption
+                  gate={gate}
+                  checked={dummyOn}
+                  onChange={checked => {
+                    setBrief(previous => {
+                      const { options: _options, ...rest } = previous;
+                      return checked && gate.allowed ? { ...rest, options: { submitDummyData: true } } : rest;
+                    });
+                    setStepError("");
+                  }}
+                />
+
                 <div className="two-col-fields">
                   <div className="field">
                     <label className="field-label" htmlFor="hunt-prohibitions">Larangan tambahan</label>
@@ -728,7 +803,9 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                       onChange={event => setProhibitions(event.target.value)}
                       placeholder="Satu larangan per baris, misalnya:&#10;Jangan submit formulir&#10;Jangan hapus data pengguna"
                       aria-describedby="hunt-prohibitions-help"
+                      aria-invalid={prohibitionsIssue ? true : undefined}
                     />
+                    {prohibitionsIssue && <p className="banner banner-error" role="alert" data-testid="prohibitions-credentials-error">{prohibitionsIssue}</p>}
                     <div className="mt-[6px] flex items-center justify-between gap-[8px]">
                       <p id="hunt-prohibitions-help" className="help m-0">Satu larangan per baris. Kebijakan environment tetap berlaku.</p>
                       <span className="text-[0.74rem] text-muted tabular-nums shrink-0">{prohibitionLines.length}/25 baris</span>
@@ -745,7 +822,9 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                       value={brief.instructions}
                       onChange={event => setBrief({ ...brief, instructions: event.target.value })}
                       placeholder="Contoh: utamakan pengecekan tampilan mobile dan validasi input kosong."
+                      aria-invalid={instructionsIssue ? true : undefined}
                     />
+                    {instructionsIssue && <p className="banner banner-error" role="alert" data-testid="instructions-credentials-error">{instructionsIssue}</p>}
                     <div className="mt-[6px] flex items-center justify-between gap-[8px]">
                       <p className="help m-0">Catatan tambahan untuk memandu Bug Analyst.</p>
                       <span className="text-[0.74rem] text-muted tabular-nums shrink-0">{brief.instructions.trim().length}/2.000</span>
@@ -766,6 +845,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                     <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[0.76rem] [&_dt]:font-semibold [&_dd]:m-0 [&_dd]:text-[0.84rem] [&_dd]:text-ink [&_dd]:min-w-0">
                       <div><dt>URL awal</dt><dd className="mono">{brief.startUrl.trim() || "Belum diisi"}</dd></div>
                       <div><dt>Environment</dt><dd>{environmentName}</dd></div>
+                      <div><dt>Mode</dt><dd><ModeBadge mode={plannedMode(requestBrief, gate, brief.environmentId)} /></dd></div>
                     </dl>
                   </section>
 

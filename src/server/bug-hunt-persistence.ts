@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { bugHuntPublicUrl, bugHuntProductionBrief, scanImportSchema, type BugHuntBrief, type BugHuntDraft, type BugHuntScan,
   type BugHuntTarget, type BugHuntProductionRun, type BugHuntDispatchResponse, type BugHuntProductionStart,
-  type BugHuntRunList } from "../contracts/bug-hunt";
+  type BugHuntRunList, type BugHuntAuthorization, type BugHuntOriginCheck } from "../contracts/bug-hunt";
 import { createPublicClient } from "./auth";
 import { boundedBytes, parse, rawJsonBody, trustedHost } from "./boundary";
 import { readConfig, readBugHuntWebhookConfig, type AppConfig } from "./config";
@@ -23,6 +23,7 @@ const messages: Record<string, [number, string]> = {
   SCOPE_DENIED: [422, "Gunakan environment standar dan URL HTTPS publik dalam origin yang sama."],
   INVALID_TARGETS: [422, "Target anak harus merujuk ke halaman induk dalam cakupan."],
   EMPTY_SCOPE: [422, "Pilih minimal satu fokus dan satu target."],
+  ORIGIN_NOT_TRUSTED: [422, "Origin ini tidak lagi terverifikasi sebagai staging tepercaya. Matikan opsi kirim data dummy atau hubungi operator."],
 };
 
 export function bugHuntPersistenceFault(error: { code?: string; message?: string }) {
@@ -115,6 +116,23 @@ export function buildReadOnlyInventory(
   return { scanId: randomUUID(), revision, targets, warnings, partial: true };
 }
 
+const LOGIN_PATH = /(login|signin|sign-in|masuk|auth|sso)/i;
+export const LOGIN_WALL_WARNING = "Halaman mengalihkan ke login; inventaris tidak bisa dibuat tanpa sesi. Tambahkan target manual atau gunakan QA Scan Import dari browser yang sudah login.";
+export const CROSS_ORIGIN_REDIRECT_MESSAGE = "Halaman mengalihkan ke origin lain (kemungkinan SSO/login). Tambahkan target manual atau gunakan QA Scan Import dari browser yang sudah login.";
+const redirectWarning = (final: URL) => `Halaman awal dialihkan ke ${final.pathname}. Periksa apakah target yang dipilih sudah benar.`;
+export const htmlHasPasswordField = (html: string) =>
+  [...staticHtmlElements(html)].some(el => el.tag === "input" && el.attrs.get("type")?.toLowerCase() === "password");
+// A redirect (final URL differs from the start URL) that lands on a password form or a login-like path.
+// Scans never carry cookies or credentials, so such a page is a wall, not an inventory source.
+export function isLoginWall(start: URL, final: URL, hasPasswordField: boolean) {
+  return final.href !== start.href && (hasPasswordField || LOGIN_PATH.test(final.pathname));
+}
+export function loginWallInventory(start: URL, revision: number): BugHuntScan {
+  return { scanId: randomUUID(), revision, partial: true, warnings: [LOGIN_WALL_WARNING], targets: [{
+    id: randomUUID(), kind: "page", parentId: null, label: start.pathname, url: start.href,
+    locator: null, source: "scan", selected: true }] };
+}
+
 const bucket = "qa-bug-hunt-reports";
 const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 type ArtifactRow = { file_name: "Bug Report.xlsx"; sha256: string; size_bytes: number; ready_at: string | null; object_name: string };
@@ -143,7 +161,9 @@ function runDto(r: RunRow): BugHuntProductionRun {
 
 export function buildDeepScanInventory(deep: DeepScanResult, start: URL, revision: number): BugHuntScan {
   const finalUrl = new URL(deep.finalUrl);
+  const hadQuery = Boolean(finalUrl.search);
   finalUrl.hash = "";
+  finalUrl.search = "";
   const page: BugHuntTarget = {
     id: randomUUID(), kind: "page", parentId: null, label: finalUrl.pathname,
     url: finalUrl.href, locator: null, source: "scan", selected: true,
@@ -196,8 +216,10 @@ export function buildDeepScanInventory(deep: DeepScanResult, start: URL, revisio
   }
 
   const warnings = deep.warnings.length > 0
-    ? deep.warnings
+    ? [...deep.warnings]
     : ["Inventaris Deep Scan (headless Chromium read-only)."];
+  if (hadQuery) warnings.push("Query pada URL halaman dibuang karena target tidak boleh memuat query.");
+  if (finalUrl.href !== start.href) warnings.push(redirectWarning(finalUrl));
   return { scanId: randomUUID(), revision, targets, warnings, partial: true };
 }
 
@@ -231,6 +253,7 @@ export class BugHuntPersistentStore {
       const imported = parsed.data;
       return {
         finalUrl: imported.finalUrl, links: imported.links, sections: imported.sections, popups: imported.popups,
+        hasPasswordField: imported.pageSummary?.forms.some(form => form.fields.some(field => field.type.toLowerCase() === "password")) ?? false,
         warnings: [`Inventaris dari DOM browser laptop (bookmarklet QA), diimpor ${data.imported_at}.`, ...imported.warnings],
       };
     };
@@ -278,16 +301,25 @@ export class BugHuntPersistentStore {
     const imported = await this.readScanImport(start.href).catch(() => null);
     if (imported) {
       const importedUrl = new URL(imported.finalUrl);
-      if (importedUrl.origin === start.origin) result = buildDeepScanInventory(imported, start, revision);
+      if (importedUrl.origin === start.origin) {
+        result = isLoginWall(start, importedUrl, imported.hasPasswordField === true)
+          ? loginWallInventory(start, revision) : buildDeepScanInventory(imported, start, revision);
+      }
     }
     if (!result) {
       let fastScan: BugHuntScan | null = null;
       let fastError: unknown = null;
+      let loginWall: BugHuntScan | null = null;
       try {
         const { html, url } = await this.readHtml(start.href);
-        assert(url.origin === start.origin, 422, "SCAN_UNAVAILABLE", "Respons HTML tidak sesuai dengan origin URL awal.");
-        const sitemapUrls = await this.readSitemap(url).catch(() => []);
-        fastScan = buildReadOnlyInventory(html, url, null, revision, sitemapUrls);
+        assert(url.origin === start.origin, 422, "SCAN_UNAVAILABLE", CROSS_ORIGIN_REDIRECT_MESSAGE);
+        if (isLoginWall(start, url, htmlHasPasswordField(html))) {
+          loginWall = loginWallInventory(start, revision);
+        } else {
+          const sitemapUrls = await this.readSitemap(url).catch(() => []);
+          fastScan = buildReadOnlyInventory(html, url, null, revision, sitemapUrls);
+          if (url.href !== start.href) fastScan.warnings.push(redirectWarning(url));
+        }
       } catch (error) {
         if (error instanceof Fault && ["DISCOVERY_UNAVAILABLE", "DISCOVERY_TARGET_DENIED"].includes(error.code)) {
           fastError = new Fault(422, "SCAN_UNAVAILABLE", "HTML tidak dapat dibaca. Tambahkan target manual.");
@@ -296,13 +328,14 @@ export class BugHuntPersistentStore {
         }
       }
 
-      result = fastScan;
-      if (!result || result.targets.length <= 1) {
+      result = loginWall ?? fastScan;
+      if (!loginWall && (!result || result.targets.length <= 1)) {
         const deep = await this.runDeepScan(start.href).catch(() => null);
         if (deep) {
           const deepUrl = new URL(deep.finalUrl);
           if (deepUrl.origin === start.origin) {
-            result = buildDeepScanInventory(deep, start, revision);
+            result = isLoginWall(start, deepUrl, deep.hasPasswordField === true)
+              ? loginWallInventory(start, revision) : buildDeepScanInventory(deep, start, revision);
           }
         }
       }
@@ -320,8 +353,21 @@ export class BugHuntPersistentStore {
     readBugHuntWebhookConfig();
     const started = await this.rpc<BugHuntProductionStart>("qa_bug_hunt_start", { p_id: draftId, p_revision: revision, p_key: key });
     if (started.replay) return { ...started, deliveryStatus: (await this.getRun(ownerId, started.runId)).deliveryStatus };
-    const dispatched = await this.dispatch(ownerId, started.runId);
-    return { ...started, status: dispatched.status, deliveryStatus: dispatched.deliveryStatus };
+    try {
+      const dispatched = await this.dispatch(ownerId, started.runId);
+      return { ...started, status: dispatched.status, deliveryStatus: dispatched.deliveryStatus };
+    } catch (error) {
+      // Origin revoked between start and dispatch: the run exists (scope_locked/not_sent); surface it with the error
+      // so the UI can show the run and its dispatch button instead of losing the runId.
+      if (error instanceof Fault && error.code === "ORIGIN_NOT_TRUSTED") {
+        return { ...started, deliveryStatus: "not_sent", error: { code: error.code, message: error.message } };
+      }
+      throw error;
+    }
+  }
+
+  async originCheck(startUrl: string): Promise<BugHuntOriginCheck> {
+    return this.rpc<BugHuntOriginCheck>("qa_bug_hunt_origin_status", { p_url: startUrl });
   }
 
   async getRun(ownerId: string, runId: string): Promise<BugHuntProductionRun> {
@@ -345,12 +391,14 @@ export class BugHuntPersistentStore {
   async dispatch(ownerId: string, runId: string, action: "dispatch" | "retry" | "reconcile" = "dispatch"): Promise<BugHuntDispatchResponse> {
     const webhook = readBugHuntWebhookConfig(), config = readConfig(), run = await this.getRun(ownerId, runId);
     const token = bugHuntCallbackToken(webhook.callbackKeyMaterial, runId, run.snapshot.snapshotId);
-    const claim = await this.rpc<{ attemptId: string | null; replay: boolean; status: BugHuntProductionRun["status"]; deliveryStatus: BugHuntProductionRun["deliveryStatus"] }>(
+    const claim = await this.rpc<{ attemptId: string | null; replay: boolean; status: BugHuntProductionRun["status"];
+      deliveryStatus: BugHuntProductionRun["deliveryStatus"]; authorization?: BugHuntAuthorization }>(
       "qa_bug_hunt_claim_dispatch", { p_run_id: runId, p_callback_token_hash: bugHuntSha(token),
         p_storage_cap_hash: bugHuntSha(bugHuntStorageCapability(webhook.callbackKeyMaterial, runId)),
         p_retry: action === "retry", p_reconcile: action === "reconcile" });
     if (claim.replay) return { runId, status: claim.status, deliveryStatus: claim.deliveryStatus, replay: true };
-    const outcome = await sendBugHuntDispatch(config.origin, webhook, run);
+    // Permissions come from the claim (registry re-read inside the run lock), never from the brief.
+    const outcome = await sendBugHuntDispatch(config.origin, webhook, run, claim.authorization);
     return this.rpc<BugHuntDispatchResponse>("qa_bug_hunt_record_webhook_outcome", {
       p_run_id: runId, p_attempt_id: claim.attemptId, p_outcome: outcome.outcome,
       p_error_code: outcome.outcome === "rejected" ? outcome.code : null,

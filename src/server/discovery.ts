@@ -325,6 +325,8 @@ export type DeepScanResult = {
     locator: string | null;
   }>;
   warnings: string[];
+  // Set by the bookmarklet import when the captured page had a password field (login-wall detection).
+  hasPasswordField?: boolean;
 };
 
 export function readDeepScanConfig(env: Record<string, string | undefined> = process.env): DeepScanConfig | null {

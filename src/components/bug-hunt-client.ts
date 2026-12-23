@@ -2,6 +2,7 @@ import { API_ROOT } from "@/contracts";
 import type {
   BugHuntBrief, BugHuntDraft, BugHuntResult, BugHuntRun, BugHuntScan, BugHuntStart, BugHuntTarget,
   BugHuntProductionRun, BugHuntProductionStart, BugHuntProductionResult, BugHuntRunList, BugHuntDispatchResponse,
+  BugHuntOriginCheck, BugHuntSnapshot,
 } from "@/contracts/bug-hunt";
 import { apiRequest, downloadDeliverable } from "@/components/api-client";
 
@@ -12,7 +13,13 @@ export type TargetKind = Target["kind"];
 export type HuntEnvironment = { environmentId: string; name: string };
 export type Draft = BugHuntDraft;
 export type Scan = BugHuntScan;
-export type Snapshot = Brief & { targets: Target[] };
+// Flattened run snapshot. policyVersion/authorization exist only on snapshots read back from the server.
+export type Snapshot = Brief & {
+  targets: Target[];
+  policyVersion?: BugHuntSnapshot["policyVersion"];
+  authorization?: BugHuntSnapshot["authorization"];
+};
+export type OriginCheck = BugHuntOriginCheck;
 export type RunStart = BugHuntStart | BugHuntProductionStart;
 export type RunStatus = BugHuntRun["status"] | BugHuntProductionRun["status"] | "inspecting" | "result_received";
 export type HuntResult = BugHuntResult;
@@ -35,6 +42,7 @@ export interface BugHuntClient {
   scan(id: string, revision: number, signal: AbortSignal): Promise<Scan>;
   startRun(id: string, revision: number, key: string, signal: AbortSignal): Promise<RunStart>;
   getRun(id: string, signal: AbortSignal): Promise<HuntRun>;
+  originCheck?(startUrl: string, signal: AbortSignal): Promise<OriginCheck>;
   listRuns?(cursor: RunCursor, signal: AbortSignal, limit?: number): Promise<RunList>;
   dispatch?(id: string, action: DispatchAction, signal: AbortSignal): Promise<BugHuntDispatchResponse>;
   download(id: string, signal: AbortSignal): Promise<void>;
@@ -44,10 +52,10 @@ const root = "/bug-hunts";
 const draftPath = (id: string) => `${root}/drafts/${encodeURIComponent(id)}`;
 const runPath = (id: string) => `${root}/runs/${encodeURIComponent(id)}`;
 function displayRun<Run extends BugHuntRun | BugHuntProductionRun>(run: Run): Omit<Run, "snapshot"> & { snapshot: Snapshot } {
-  const { brief, targets } = run.snapshot;
-  return { ...run, snapshot: { ...brief, targets } };
+  const { brief, targets, policyVersion, authorization } = run.snapshot;
+  return { ...run, snapshot: { ...brief, targets, policyVersion, ...(authorization ? { authorization } : {}) } };
 }
-export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRuns">> = {
+export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRuns" | "originCheck">> = {
   createDraft: (body, signal) => apiRequest(`${root}/drafts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -71,6 +79,12 @@ export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRu
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify({ revision }),
+    signal,
+  }),
+  originCheck: (startUrl, signal) => apiRequest(`${root}/origin-checks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ startUrl }),
     signal,
   }),
   async getRun(id, signal) {

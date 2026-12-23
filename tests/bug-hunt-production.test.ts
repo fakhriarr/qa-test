@@ -96,7 +96,7 @@ test("Production brief accepts four environments and rejects unsafe URL literals
 });
 
 test("dispatch is signed, stable by run and contains canonical template plus isolated tokens", async () => {
-  const d = buildBugHuntDispatch("https://dashboard.example.com", webhook, run, 123000);
+  const d = buildBugHuntDispatch("https://dashboard.example.com", webhook, run, undefined, 123000);
   assert.equal(d.payload.type, "qa.bug_hunt.dispatch");
   assert.equal(d.payload.data.schemaVersion, 2);
   assert.equal(d.headers["x-openbot-signature"], signOpenBotWebhook(webhook.webhookSecret, "123", "qa-bug-hunt:" + runId, d.bytes));
@@ -105,7 +105,7 @@ test("dispatch is signed, stable by run and contains canonical template plus iso
   assert.notEqual(d.payload.data.reportUpload.token, bugHuntStorageCapability(webhook.callbackKeyMaterial, runId));
   assert.notEqual(d.payload.data.callback.token, bugHuntCallbackToken(webhook.callbackKeyMaterial, runId, randomUUID()));
   for (const status of [202, 401, 500]) {
-    const outcome = await sendBugHuntDispatch("https://dashboard.example.com", webhook, run, (async (_url, init) => {
+    const outcome = await sendBugHuntDispatch("https://dashboard.example.com", webhook, run, undefined, (async (_url, init) => {
       assert.equal(init?.redirect, "error"); return new Response(null, { status });
     }) as typeof fetch);
     assert.equal(outcome.outcome, status === 202 ? "accepted" : status === 401 ? "rejected" : "unknown");
