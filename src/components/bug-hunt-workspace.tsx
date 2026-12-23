@@ -10,6 +10,7 @@ import {
   originRefusal, plannedMode, prohibitionCredentialIssue, runMode, shouldClearDummyOption, startRefusal, type OriginCheckState,
 } from "@/components/bug-hunt-policy";
 import { DummySubmitOption, LoginGatedNote, ModeBadge } from "@/components/bug-hunt-policy-ui";
+import BugHuntListInput from "@/components/bug-hunt-list-input";
 import BugHuntTargets, { kindLabel } from "@/components/bug-hunt-targets";
 import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-import";
 import { dispatchAction, historyStatusLabel, historyStatusTone, isReportReady, mergeScanTargets, validHuntUrl } from "@/components/bug-hunt-scope";
@@ -64,16 +65,23 @@ export function ConnectedBugHuntWorkspace({ environments, fixture, initialRunId 
     context={context} fixture={fixture} initialRunId={initialRunId} />}</SessionGate>;
 }
 
-function parseProhibitions(raw: string) {
-  return raw.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+function cleanLines(lines: string[]) {
+  return lines.map(line => line.trim()).filter(Boolean);
 }
 
-function scopeFrom(brief: Brief, prohibitions: string, targets: Target[]) {
+// Instructions stay a single string in the contract: one list entry per line.
+function splitLines(raw: string) {
+  return cleanLines(raw.split(/\r?\n/u));
+}
+
+const emptyPending = { prohibition: "", instruction: "" };
+
+function scopeFrom(brief: Brief, prohibitions: string[], instructions: string[], targets: Target[]) {
   return {
     ...brief,
     startUrl: brief.startUrl.trim(),
-    instructions: brief.instructions.trim(),
-    prohibitions: parseProhibitions(prohibitions),
+    instructions: cleanLines(instructions).join("\n"),
+    prohibitions: cleanLines(prohibitions),
     targets: targets.filter(target => target.selected),
   };
 }
@@ -91,7 +99,9 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const [step, setStep] = useState(0);
   const [stepError, setStepError] = useState("");
   const [brief, setBrief] = useState(emptyBrief);
-  const [prohibitions, setProhibitions] = useState("");
+  const [prohibitions, setProhibitions] = useState<string[]>([]);
+  const [instructions, setInstructions] = useState<string[]>([]);
+  const [pending, setPending] = useState(emptyPending);
   const [targets, setTargets] = useState<Target[]>([]);
   const [scanInfo, setScanInfo] = useState<Pick<Scan, "partial" | "warnings"> | null>(null);
   const [issue, setIssue] = useState<{ operation: Operation; message: string } | null>(null);
@@ -123,12 +133,13 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const dummyOn = gate.allowed && brief.options?.submitDummyData === true;
   // Payload brief: options only when the toggle is on AND the gate is open; otherwise the key is omitted entirely.
   const requestBrief = briefForRequest(brief, gate);
-  const instructionsIssue = credentialIssue(brief.instructions);
-  const prohibitionsIssue = prohibitionCredentialIssue(parseProhibitions(prohibitions));
+  const prohibitionLines = cleanLines(prohibitions);
+  const instructionsText = cleanLines(instructions).join("\n");
+  const instructionsIssue = credentialIssue(instructionsText) ?? credentialIssue(pending.instruction);
+  const prohibitionsIssue = prohibitionCredentialIssue([...prohibitionLines, pending.prohibition]);
 
   const selectedTargets = targets.filter(target => target.selected);
   const selectedCount = selectedTargets.length;
-  const prohibitionLines = parseProhibitions(prohibitions);
   const editorLocked = Boolean(operation || conflict || retryStart);
   const hasHistory = Boolean(!fixture && client.listRuns);
   const sessionSignal = context?.signal;
@@ -221,7 +232,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function stepIssue(index: number): string | null {
-    const scope = scopeFrom(requestBrief, prohibitions, targets);
+    const scope = scopeFrom(requestBrief, prohibitions, instructions, targets);
     if (index === 0) {
       if (!validHuntUrl(scope.startUrl)) return "Masukkan URL HTTPS yang valid tanpa kredensial.";
       if (!fixture && !bugHuntPublicUrl.safeParse(scope.startUrl).success) {
@@ -242,6 +253,8 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       if (scope.prohibitions.some(line => line.length > 2000)) return "Batasi setiap baris larangan hingga 2.000 karakter.";
       if (scope.instructions.length > 2000) return "Instruksi tambahan maksimal 2.000 karakter.";
       if (instructionsIssue || prohibitionsIssue) return instructionsIssue ?? prohibitionsIssue;
+      if (pending.prohibition.trim()) return "Larangan yang masih diketik belum ditambahkan. Klik Tambah atau kosongkan kolomnya.";
+      if (pending.instruction.trim()) return "Instruksi yang masih diketik belum ditambahkan. Klik Tambah atau kosongkan kolomnya.";
       return null;
     }
     return null;
@@ -303,7 +316,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function save() {
-    const { targets: _selectedTargets, ...nextBrief } = scopeFrom(requestBrief, prohibitions, targets);
+    const { targets: _selectedTargets, ...nextBrief } = scopeFrom(requestBrief, prohibitions, instructions, targets);
     if (editorLocked || !validate("save", { ...nextBrief, targets: [] })) return;
     void perform("save", async signal => {
       await saveDraft(nextBrief, signal);
@@ -312,7 +325,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function scan() {
-    const { targets: _selectedTargets, ...nextBrief } = scopeFrom(requestBrief, prohibitions, targets);
+    const { targets: _selectedTargets, ...nextBrief } = scopeFrom(requestBrief, prohibitions, instructions, targets);
     if (editorLocked || !validate("scan", { ...nextBrief, targets: [] })) return;
     setScanInfo(null);
     setStepError("");
@@ -331,7 +344,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function start() {
-    const snapshot = scopeFrom(requestBrief, prohibitions, targets);
+    const snapshot = scopeFrom(requestBrief, prohibitions, instructions, targets);
     if (!retryStart && (editorLocked || !validate("start", snapshot))) return;
     void perform("start", async signal => {
       let pending = attempt.current;
@@ -439,7 +452,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     if (request.current) return;
     clearLinkedRun();
     setStarted(null); setRun(null); setDispatchNotice(null); draft.current = null; attempt.current = null;
-    setBrief(emptyBrief); setProhibitions(""); setTargets([]); setScanInfo(null);
+    setBrief(emptyBrief); setProhibitions([]); setInstructions([]); setPending(emptyPending); setTargets([]); setScanInfo(null);
     setConflict(false); setRetryStart(false); setIssue(null); setStepError(""); setSavedNotice("");
     setStep(0); setView("wizard");
   }
@@ -460,7 +473,9 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       if (signal.aborted) return;
       draft.current = { draftId: latest.draftId, revision: latest.revision };
       setBrief(latest.brief);
-      setProhibitions(latest.brief.prohibitions.join("\n"));
+      setProhibitions(latest.brief.prohibitions);
+      setInstructions(splitLines(latest.brief.instructions));
+      setPending(emptyPending);
       setTargets(latest.targets);
       setScanInfo(null);
       setConflict(false);
@@ -792,44 +807,37 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                   }}
                 />
 
-                <div className="two-col-fields">
-                  <div className="field">
-                    <label className="field-label" htmlFor="hunt-prohibitions">Larangan tambahan</label>
-                    <textarea
-                      id="hunt-prohibitions"
-                      className="input textarea"
-                      rows={4}
-                      value={prohibitions}
-                      onChange={event => setProhibitions(event.target.value)}
-                      placeholder="Satu larangan per baris, misalnya:&#10;Jangan submit formulir&#10;Jangan hapus data pengguna"
-                      aria-describedby="hunt-prohibitions-help"
-                      aria-invalid={prohibitionsIssue ? true : undefined}
-                    />
-                    {prohibitionsIssue && <p className="banner banner-error" role="alert" data-testid="prohibitions-credentials-error">{prohibitionsIssue}</p>}
-                    <div className="mt-[6px] flex items-center justify-between gap-[8px]">
-                      <p id="hunt-prohibitions-help" className="help m-0">Satu larangan per baris. Kebijakan environment tetap berlaku.</p>
-                      <span className="text-[0.74rem] text-muted tabular-nums shrink-0">{prohibitionLines.length}/25 baris</span>
-                    </div>
-                  </div>
-
-                  <div className="field">
-                    <label className="field-label" htmlFor="hunt-instructions">Instruksi tambahan (opsional)</label>
-                    <textarea
-                      id="hunt-instructions"
-                      className="input textarea"
-                      rows={4}
-                      maxLength={2000}
-                      value={brief.instructions}
-                      onChange={event => setBrief({ ...brief, instructions: event.target.value })}
-                      placeholder="Contoh: utamakan pengecekan tampilan mobile dan validasi input kosong."
-                      aria-invalid={instructionsIssue ? true : undefined}
-                    />
-                    {instructionsIssue && <p className="banner banner-error" role="alert" data-testid="instructions-credentials-error">{instructionsIssue}</p>}
-                    <div className="mt-[6px] flex items-center justify-between gap-[8px]">
-                      <p className="help m-0">Catatan tambahan untuk memandu Bug Analyst.</p>
-                      <span className="text-[0.74rem] text-muted tabular-nums shrink-0">{brief.instructions.trim().length}/2.000</span>
-                    </div>
-                  </div>
+                <div className="two-col-fields items-start max-md:grid-cols-1">
+                  <BugHuntListInput
+                    id="hunt-prohibitions"
+                    label="Larangan tambahan"
+                    itemLabel="Larangan"
+                    placeholder="Contoh: Jangan submit formulir"
+                    help="Tambahkan satu per satu. Kebijakan environment tetap berlaku."
+                    counter={`${prohibitionLines.length}/25`}
+                    items={prohibitions}
+                    onItemsChange={next => { setProhibitions(next); setStepError(""); }}
+                    pending={pending.prohibition}
+                    onPendingChange={value => { setPending(previous => ({ ...previous, prohibition: value })); setStepError(""); }}
+                    maxItems={25}
+                    issue={prohibitionsIssue}
+                    issueTestId="prohibitions-credentials-error"
+                  />
+                  <BugHuntListInput
+                    id="hunt-instructions"
+                    label="Instruksi tambahan (opsional)"
+                    itemLabel="Instruksi"
+                    placeholder="Contoh: utamakan tampilan mobile"
+                    help="Tambahkan satu per satu untuk memandu Bug Analyst."
+                    counter={`${instructionsText.length.toLocaleString("id-ID")}/2.000`}
+                    items={instructions}
+                    onItemsChange={next => { setInstructions(next); setStepError(""); }}
+                    pending={pending.instruction}
+                    onPendingChange={value => { setPending(previous => ({ ...previous, instruction: value })); setStepError(""); }}
+                    maxTotalLength={2000}
+                    issue={instructionsIssue}
+                    issueTestId="instructions-credentials-error"
+                  />
                 </div>
               </fieldset>
             )}
@@ -895,7 +903,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                       <div>
                         <dt>Instruksi tambahan</dt>
                         <dd className="preserve-lines">
-                          {brief.instructions.trim() || <span className="empty-inline">Tidak ada instruksi tambahan.</span>}
+                          {instructionsText || <span className="empty-inline">Tidak ada instruksi tambahan.</span>}
                         </dd>
                       </div>
                     </dl>
