@@ -2,7 +2,7 @@ import "./only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
-  BUG_HUNT_FIXTURE, bugHuntOriginCheckRequest, bugHuntListRunsQuery, bugHuntFixtureResult, bugHuntIdempotencyKey, bugHuntRevision, createBugHuntDraft, replaceBugHuntDraft,
+  BUG_HUNT_FIXTURE, bugHuntListRunsQuery, bugHuntFixtureResult, bugHuntIdempotencyKey, bugHuntRevision, createBugHuntDraft, replaceBugHuntDraft,
 } from "../contracts/bug-hunt";
 import { createSession } from "./auth";
 import { boundedBytes, parse, rawJsonBody, trustedRequest } from "./boundary";
@@ -82,11 +82,8 @@ async function handleOwnedRequest(request: Request, url: URL, ownerId: string, s
     return reply(await store.createDraft(ownerId, brief, targets), 201);
   }
   if (path === base + "/origin-checks") {
-    // POST body (not GET ?url=): this handler rejects query strings. Read-only registry lookup.
-    assert(method === "POST", 405, "METHOD_NOT_ALLOWED", "Gunakan POST.");
-    const { startUrl } = await body(request, bugHuntOriginCheckRequest);
-    return reply(store instanceof BugHuntPersistentStore ? await store.originCheck(startUrl)
-      : { origin: new URL(startUrl).origin, status: "unverified" as const });
+    // Removed in policy v3: runs no longer need an origin check.
+    throw new Fault(404, "ROUTE_NOT_FOUND", "Endpoint tidak ditemukan.");
   }
   const draft = path.match(/^\/api\/v1\/bug-hunts\/drafts\/([^/]+)(?:\/(scans|runs))?$/);
   if (draft) {

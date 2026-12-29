@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { bugHuntPublicUrl, bugHuntProductionBrief, scanImportSchema, type BugHuntBrief, type BugHuntDraft, type BugHuntScan,
   type BugHuntTarget, type BugHuntProductionRun, type BugHuntDispatchResponse, type BugHuntProductionStart,
-  type BugHuntRunList, type BugHuntAuthorization, type BugHuntOriginCheck } from "../contracts/bug-hunt";
+  type BugHuntRunList, type BugHuntAuthorization } from "../contracts/bug-hunt";
 import { createPublicClient } from "./auth";
 import { boundedBytes, parse, rawJsonBody, trustedHost } from "./boundary";
 import { readConfig, readBugHuntWebhookConfig, type AppConfig } from "./config";
@@ -23,7 +23,6 @@ const messages: Record<string, [number, string]> = {
   SCOPE_DENIED: [422, "Gunakan environment standar dan URL HTTPS publik dalam origin yang sama."],
   INVALID_TARGETS: [422, "Target anak harus merujuk ke halaman induk dalam cakupan."],
   EMPTY_SCOPE: [422, "Pilih minimal satu fokus dan satu target."],
-  ORIGIN_NOT_TRUSTED: [422, "Origin ini tidak lagi terverifikasi sebagai staging tepercaya. Matikan opsi kirim data dummy atau hubungi operator."],
 };
 
 export function bugHuntPersistenceFault(error: { code?: string; message?: string }) {
@@ -353,21 +352,8 @@ export class BugHuntPersistentStore {
     readBugHuntWebhookConfig();
     const started = await this.rpc<BugHuntProductionStart>("qa_bug_hunt_start", { p_id: draftId, p_revision: revision, p_key: key });
     if (started.replay) return { ...started, deliveryStatus: (await this.getRun(ownerId, started.runId)).deliveryStatus };
-    try {
-      const dispatched = await this.dispatch(ownerId, started.runId);
-      return { ...started, status: dispatched.status, deliveryStatus: dispatched.deliveryStatus };
-    } catch (error) {
-      // Origin revoked between start and dispatch: the run exists (scope_locked/not_sent); surface it with the error
-      // so the UI can show the run and its dispatch button instead of losing the runId.
-      if (error instanceof Fault && error.code === "ORIGIN_NOT_TRUSTED") {
-        return { ...started, deliveryStatus: "not_sent", error: { code: error.code, message: error.message } };
-      }
-      throw error;
-    }
-  }
-
-  async originCheck(startUrl: string): Promise<BugHuntOriginCheck> {
-    return this.rpc<BugHuntOriginCheck>("qa_bug_hunt_origin_status", { p_url: startUrl });
+    const dispatched = await this.dispatch(ownerId, started.runId);
+    return { ...started, status: dispatched.status, deliveryStatus: dispatched.deliveryStatus };
   }
 
   async getRun(ownerId: string, runId: string): Promise<BugHuntProductionRun> {

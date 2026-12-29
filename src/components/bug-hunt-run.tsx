@@ -25,7 +25,7 @@ const deliveryLabel = { not_sent: "Belum dikirim", sending: "Sedang dikirim", ac
   failed: "Pengiriman ditolak", unknown: "Hasil pengiriman belum diketahui" };
 const actionLabel = { dispatch: "Kirim tugas", retry: "Ulangi pengiriman", reconcile: "Rekonsiliasi pengiriman" };
 
-export default function BugHuntRun({ run, snapshot, environmentName, refresh, refreshing, download, downloading, dispatch, notice }: {
+export default function BugHuntRun({ run, snapshot, environmentName, refresh, refreshing, download, downloading, dispatch }: {
   run: HuntRun | null;
   snapshot: Snapshot;
   environmentName: string;
@@ -34,8 +34,6 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
   download: () => void;
   downloading: boolean;
   dispatch?: () => void;
-  // Persistent refusal shown next to the dispatch button (e.g. ORIGIN_NOT_TRUSTED); never implies the run was sent.
-  notice?: string;
 }) {
   const result = run?.result;
   const ready = isReportReady(run);
@@ -62,7 +60,6 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
             </Button>}
           </div>
         </div>
-        {notice && <div className="banner banner-error" role="alert"><strong>Pengiriman ditolak</strong><p>{notice}</p></div>}
         {action === "reconcile" && <p className="text-[13px] text-muted">Rekonsiliasi memakai run dan ID pengiriman yang sama. Tunggu proses pengiriman aktif selesai sebelum mencoba lagi.</p>}
         {run?.status === "report_pending" && <p className="banner banner-info">Menunggu unggahan Bug Report.xlsx dengan 12 kolom resmi. Bug Analyst dapat melanjutkan unggahan file yang sama tanpa mengulang hunting.</p>}
         {run?.error && (

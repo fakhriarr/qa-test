@@ -1,7 +1,7 @@
 import "./only";
 import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
-import { BUG_HUNT_REPORT_TEMPLATE, bugHuntCallback, wantsDummySubmit, type BugHuntAuthorization,
-  type BugHuntOriginCheckStatus, type BugHuntProductionRun } from "../contracts/bug-hunt";
+import { BUG_HUNT_REPORT_TEMPLATE, bugHuntCallback, type BugHuntAuthorization,
+  type BugHuntProductionRun } from "../contracts/bug-hunt";
 import { parse } from "./boundary";
 import type { WebhookConfig } from "./config";
 import { assert } from "./errors";
@@ -31,37 +31,24 @@ export function verifyBugHuntCallback(config: WebhookConfig, request: Request, r
     signCallbackPayload(token, timestamp, raw).slice(7));
   return { event, token };
 }
-export const BUG_HUNT_POLICY_VERSION = "bug-hunt-policy-v2";
-const POLICY_FORBIDDEN = ["performance_testing", "security_exploitation", "destructive_mutations"];
-const BASE_FORBIDDEN_ACTIONS = ["edit_existing_data", "delete_data", "payment", "send_email", "send_whatsapp", "send_notification",
-  "upload_file", "fuzzing", "injection", "auth_bypass", "port_scan", "exploitation", "performance_testing", "store_or_reveal_credentials"];
-// Pure and fail-closed: dummy submit is emitted only when the claim authorization (from qa_bug_hunt_claim_dispatch)
-// AND the snapshot agree. Anything missing, stale or inconsistent degrades to read-only, never the reverse.
-export function buildBugHuntPolicy(run: Pick<BugHuntProductionRun, "snapshot">, authorization?: BugHuntAuthorization | null,
-  now = Date.now()) {
-  const { brief, policyVersion } = run.snapshot, sameOrigin = new URL(brief.startUrl).origin;
-  // An authorization for another origin is inconsistent with this snapshot: ignore it entirely.
-  const claim = authorization?.origin === sameOrigin ? authorization : null;
-  const dummy = claim?.mode === "staging_dummy_submit" && claim.originCheck.status === "verified_staging" &&
-    policyVersion === BUG_HUNT_POLICY_VERSION &&
-    wantsDummySubmit(brief) && brief.environmentId === "staging";
-  const status: BugHuntOriginCheckStatus = dummy ? "verified_staging"
-    : policyVersion !== BUG_HUNT_POLICY_VERSION ? "legacy_snapshot"
-    : brief.environmentId === "production" ? "production"
-    : claim?.originCheck.status === "verified_staging" ? "verified_staging" : "unverified";
-  const originCheck = { status, source: "server_registry" as const,
-    checkedAt: claim?.originCheck.checkedAt ?? new Date(now).toISOString() };
-  const security = { passiveOnly: true, allowed: ["response_headers", "cookie_attributes", "visible_information"] };
-  const common = { version: BUG_HUNT_POLICY_VERSION, sameOrigin, forbidden: POLICY_FORBIDDEN, originCheck };
-  const tail = { security, instructionsCanOnlyRestrict: true, snapshotPolicyVersion: policyVersion };
-  if (!dummy) return { ...common, mode: "readonly" as const,
-    permissions: { submitDummyData: false, maxSavedRecords: 0, allowedOrigins: [] as string[], onCrossOriginRedirect: "stop" as const },
-    forbiddenActions: [...BASE_FORBIDDEN_ACTIONS, "create_data", "submit_forms"], ...tail };
-  return { ...common, mode: "staging_dummy_submit" as const,
-    permissions: { submitDummyData: true, maxSavedRecords: 10, dummyDataPrefix: "[QA]", dummyEmailDomain: "example.com",
-      allowedOrigins: [sameOrigin], onCrossOriginRedirect: "stop" as const, countOnlyPersistedRecords: true },
-    reporting: { savedRecordCount: { field: "summaryMessage", format: "Data dummy tersimpan: N (prefix [QA])" } },
-    forbiddenActions: BASE_FORBIDDEN_ACTIONS, ...tail };
+export const BUG_HUNT_POLICY_VERSION = "bug-hunt-policy-v3";
+// Pure and fail-closed: dummy submit needs the current policy version, a non-production environment and a
+// claim authorization for the same origin. Missing, stale or inconsistent input degrades to read-only,
+// never the reverse. Only user-written prohibitions/instructions restrict the work; there are no built-in ones.
+export function buildBugHuntPolicy(run: Pick<BugHuntProductionRun, "snapshot">, authorization?: BugHuntAuthorization | null) {
+  const { brief, policyVersion } = run.snapshot;
+  let sameOrigin: string | null = null;
+  try { sameOrigin = new URL(brief.startUrl).origin; } catch { sameOrigin = null; }
+  const claim = sameOrigin && authorization?.origin === sameOrigin ? authorization : null;
+  const dummy = claim?.mode === "dummy_submit" && policyVersion === BUG_HUNT_POLICY_VERSION &&
+    brief.environmentId !== "production";
+  return { version: BUG_HUNT_POLICY_VERSION, mode: dummy ? "dummy_submit" as const : "readonly" as const,
+    sameOrigin, snapshotPolicyVersion: policyVersion,
+    permissions: { submitDummyData: dummy, allowedOrigins: sameOrigin ? [sameOrigin] : [],
+      onCrossOriginRedirect: "stop" as const },
+    forbiddenActions: [] as string[],
+    security: { passiveOnly: true, allowed: ["response_headers", "cookie_attributes", "visible_information"] },
+    instructionsCanOnlyRestrict: true };
 }
 export function buildBugHuntDispatch(origin: string, config: WebhookConfig, run: BugHuntProductionRun,
   authorization?: BugHuntAuthorization | null, now = Date.now()) {
@@ -72,7 +59,7 @@ export function buildBugHuntDispatch(origin: string, config: WebhookConfig, run:
     schemaVersion: 2, runId: run.runId, snapshotId: run.snapshot.snapshotId, snapshotHash: run.snapshotHash,
     environment: brief.environmentId, startUrl: brief.startUrl, focus: brief.focus, prohibitions: brief.prohibitions,
     instructions: brief.instructions, targets,
-    policy: buildBugHuntPolicy(run, authorization, now),
+    policy: buildBugHuntPolicy(run, authorization),
     reportTemplate: BUG_HUNT_REPORT_TEMPLATE,
     callback: { url: origin + "/api/v1/callbacks/bug-hunt", token: callbackToken },
     reportUpload: { url: `${origin}/api/v1/callbacks/bug-hunt/runs/${run.runId}/report`, method: "PUT",

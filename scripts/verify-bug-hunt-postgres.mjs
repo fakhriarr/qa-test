@@ -48,8 +48,9 @@ try {
     CREATE FUNCTION storage.foldername(name text) RETURNS text[] LANGUAGE sql IMMUTABLE
       AS 'SELECT (string_to_array(name,''/''))[1:array_length(string_to_array(name,''/''),1)-1]';
   `);
-  const migrations = (await readdir(new URL("../supabase/migrations/", import.meta.url))).filter(f => /^(00[1-9]|01[0-8]|022)_.*\.sql$/.test(f)).sort();
+  const migrations = (await readdir(new URL("../supabase/migrations/", import.meta.url))).filter(f => /^(00[1-9]|01[0-8]|022|023)_.*\.sql$/.test(f)).sort();
   const legacyOwner = randomUUID(), legacyDraft = randomUUID(), legacySnapshot = randomUUID(), legacyRun = randomUUID();
+  const legacyOptionsDraft = randomUUID(), legacyOptionsSnapshot = randomUUID(), legacyRunOptions = randomUUID();
   for (const file of migrations) {
     if (file.startsWith("018_")) {
       await db.query("INSERT INTO auth.users VALUES($1)", [legacyOwner]);
@@ -58,13 +59,18 @@ try {
       await db.query("INSERT INTO public.qa_bug_hunt_snapshots(snapshot_id,owner_id,draft_id,draft_revision,snapshot) VALUES($1,$2,$3,1,'{}')", [legacySnapshot, legacyOwner, legacyDraft]);
       await db.query("INSERT INTO public.qa_bug_hunt_runs(run_id,owner_id,snapshot_id,idempotency_key) VALUES($1,$2,$3,$4)", [legacyRun, legacyOwner, legacySnapshot, randomUUID()]);
       await db.query("INSERT INTO public.qa_bug_hunt_artifacts(owner_id,run_id,file_name,size_bytes,sha256) VALUES($1,$2,'Bug Report.xlsx',32,$3)", [legacyOwner, legacyRun, "1".repeat(64)]);
+      // Written under policy v2 with the removed `options` key; migration 023 must strip it.
+      const legacyOptionsBrief = { environmentId: "staging", startUrl: "https://staging-bo.jogjacodinghouse.com/", prohibitions: [], instructions: "", focus: ["functional"], options: { submitDummyData: true } };
+      await db.query("INSERT INTO public.qa_bug_hunt_drafts(draft_id,owner_id,brief,targets) VALUES($1,$2,$3,'[]')", [legacyOptionsDraft, legacyOwner, JSON.stringify(legacyOptionsBrief)]);
+      await db.query("INSERT INTO public.qa_bug_hunt_snapshots(snapshot_id,owner_id,draft_id,draft_revision,snapshot) VALUES($1,$2,$3,1,$4)", [legacyOptionsSnapshot, legacyOwner, legacyOptionsDraft, JSON.stringify({ snapshotId: legacyOptionsSnapshot, draftId: legacyOptionsDraft, revision: 1, createdAt: new Date().toISOString(), brief: legacyOptionsBrief, targets: [], policyVersion: "bug-hunt-policy-v2" })]);
+      await db.query("INSERT INTO public.qa_bug_hunt_runs(run_id,owner_id,snapshot_id,idempotency_key) VALUES($1,$2,$3,$4)", [legacyRunOptions, legacyOwner, legacyOptionsSnapshot, randomUUID()]);
     }
     await db.exec(await readFile(new URL("../supabase/migrations/" + file, import.meta.url), "utf8"));
   }
   const legacy = (await db.query("SELECT * FROM public.qa_bug_hunt_artifacts WHERE run_id=$1", [legacyRun])).rows[0];
   assert.equal(legacy.sha256, "1".repeat(64)); assert.equal(legacy.ready_at, null);
   assert.equal(legacy.object_name, `${legacyOwner}/${legacyRun}/report.xlsx`);
-  console.log("PASS migrations 001–018 + 022 on isolated embedded PostgreSQL; Storage catalog/operation functions simulated, actual migration RLS policies");
+  console.log("PASS migrations 001–018 + 022 + 023 on isolated embedded PostgreSQL; Storage catalog/operation functions simulated, actual migration RLS policies");
   for (const user of [owner, other, inactive]) {
     await db.query("INSERT INTO auth.users VALUES($1)", [user]);
     await db.query("INSERT INTO public.qa_members VALUES($1,$2)", [user, user !== inactive]);
@@ -184,175 +190,111 @@ try {
   assert.deepEqual(await as(db, owner, tx => start(tx, draft.draftId, 1)), { ...started, status: "ready", replay: true });
   console.log("PASS disk reopen keeps snapshot, ready run, result and immutable artifact; no live service contacted");
 
-  // ---- Migration 022: trusted origins, six focus values, options.submitDummyData, run authorization ----
+  // ---- Migration 023: policy v3 (no origin registry, dummy submit by default off production) ----
   const seedOrigin = "https://staging-bo.jogjacodinghouse.com";
   const bo = { ...brief, startUrl: seedOrigin + "/" };
   const boTargets = JSON.stringify([{ ...target, id: randomUUID(), url: bo.startUrl }]);
-  const dummyOn = { submitDummyData: true };
   const sixFocus = ["functional", "visual", "content", "validation", "data_consistency", "passive_security"];
   const origins = () => db.query("SELECT origin,environment,active,revoked_at FROM public.qa_bug_hunt_trusted_origins ORDER BY origin");
-  const setTrust = async active => db.query(active
-    ? "UPDATE public.qa_bug_hunt_trusted_origins SET active=true,revoked_at=NULL WHERE origin=$1"
-    : "UPDATE public.qa_bug_hunt_trusted_origins SET active=false,revoked_at=clock_timestamp() WHERE origin=$1", [seedOrigin]);
 
-  // 1. seed + RLS/GRANT + CHECK + immutability
+  // 1. the deprecated 022 table is kept for audit but stays closed to clients
   const seeded = (await origins()).rows;
-  assert.equal(seeded.length, 1); assert.equal(seeded[0].origin, seedOrigin); assert.equal(seeded[0].environment, "staging"); assert.equal(seeded[0].active, true);
+  assert.equal(seeded.length, 1); assert.equal(seeded[0].origin, seedOrigin); assert.equal(seeded[0].active, true);
   for (const id of [owner, null]) {
     for (const sql of ["SELECT * FROM public.qa_bug_hunt_trusted_origins",
-      `INSERT INTO public.qa_bug_hunt_trusted_origins(origin) VALUES('https://evil.example.com')`,
       "UPDATE public.qa_bug_hunt_trusted_origins SET active=false", "DELETE FROM public.qa_bug_hunt_trusted_origins"]) {
       await assert.rejects(as(db, id, tx => tx.query(sql)), { code: "42501" }, `${id ? "authenticated" : "anon"}: ${sql}`);
     }
   }
-  for (const bad of ["https://*.x.com", "https://x.com:8443", "https://x.com/path", "http://x.com", "https://x", "https://X.com", "https://x.com/"]) {
-    await assert.rejects(db.query("INSERT INTO public.qa_bug_hunt_trusted_origins(origin) VALUES($1)", [bad]), { code: "23514" }, bad);
-  }
-  await assert.rejects(db.query("UPDATE public.qa_bug_hunt_trusted_origins SET active=false WHERE origin=$1", [seedOrigin]), { code: "23514" });
-  await assert.rejects(db.query("UPDATE public.qa_bug_hunt_trusted_origins SET origin='https://other.example.com'"), { code: "23514" });
-  await assert.rejects(db.query("DELETE FROM public.qa_bug_hunt_trusted_origins"), { code: "23514" });
-  for (const fn of ["qa_bug_hunt_run_authorization('{}'::jsonb)", "qa_bug_hunt_origin_of('https://x.com/')"]) {
-    await assert.rejects(as(db, owner, tx => tx.query(`SELECT public.${fn}`)), { code: "42501" }, fn);
-  }
-  assert.equal((await origins()).rows.length, 1);
 
-  // 2. preflight RPC
-  const status = (tx, url) => rpc(tx, "SELECT public.qa_bug_hunt_origin_status($1) value", [url]);
-  await assert.rejects(as(db, null, tx => status(tx, bo.startUrl)), { code: "42501" });
-  await assert.rejects(as(db, inactive, tx => status(tx, bo.startUrl)), { code: "PT403" });
-  assert.deepEqual(await as(db, owner, tx => status(tx, bo.startUrl)), { origin: seedOrigin, status: "verified_staging" });
-  assert.deepEqual(await as(db, owner, tx => status(tx, seedOrigin + "/orders/1")), { origin: seedOrigin, status: "verified_staging" });
-  for (const [url, expectedOrigin] of [[origin + "/", origin], ["https://sub.staging-bo.jogjacodinghouse.com/", "https://sub.staging-bo.jogjacodinghouse.com"],
-    ["https://staging-bo.jogjacodinghouse.com:8443/", "https://staging-bo.jogjacodinghouse.com:8443"], ["http://staging-bo.jogjacodinghouse.com/", null]]) {
-    assert.deepEqual(await as(db, owner, tx => status(tx, url)), { origin: expectedOrigin, status: "unverified" }, url);
-  }
-  await assert.rejects(as(db, owner, tx => status(tx, "https://x.com/" + "a".repeat(2100))), { code: "PT400" });
-  await setTrust(false);
-  assert.equal((await as(db, owner, tx => status(tx, bo.startUrl))).status, "unverified");
-  await setTrust(true);
+  // 2. one-time cleanup: v2 `brief.options` is gone from drafts and snapshots
+  const cleanedDraft = (await db.query("SELECT brief FROM public.qa_bug_hunt_drafts WHERE draft_id=$1", [legacyOptionsDraft])).rows[0].brief;
+  const cleanedSnapshot = (await db.query("SELECT snapshot FROM public.qa_bug_hunt_snapshots WHERE snapshot_id=$1", [legacyOptionsSnapshot])).rows[0].snapshot;
+  assert.equal("options" in cleanedDraft, false, "draft options stripped");
+  assert.equal("options" in cleanedSnapshot.brief, false, "snapshot brief options stripped");
+  assert.equal(cleanedSnapshot.policyVersion, "bug-hunt-policy-v2");
+  assert.equal(cleanedDraft.focus[0], "functional", "other brief fields untouched");
+  await assert.rejects(db.exec("UPDATE public.qa_bug_hunt_snapshots SET snapshot=snapshot"), { code: "23514" }, "snapshot immutability restored");
 
-  // 3. write_draft: focus and options
+  // 3. validate_scope: six focus values, no `options` key
   for (const focus of [sixFocus, ["passive_security"], ["validation", "data_consistency"], ["functional", "visual", "content"]]) {
     await as(db, owner, tx => write(tx, { ...bo, focus }, boTargets));
   }
   for (const focus of [[...sixFocus, "functional"], ["performance"], ["functional", "functional"], "functional"]) {
     await assert.rejects(as(db, owner, tx => write(tx, { ...bo, focus }, boTargets)), { code: "PT400", message: "INVALID_REQUEST" }, JSON.stringify(focus));
   }
-  await as(db, owner, tx => write(tx, bo, boTargets)); // no options (legacy shape)
-  await as(db, owner, tx => write(tx, { ...bo, options: { submitDummyData: false } }, boTargets));
-  await as(db, owner, tx => write(tx, { ...bo, options: dummyOn }, boTargets));
-  for (const options of [{ submitDummyData: "yes" }, { submitDummyData: true, extra: 1 }, {}, null, [], "x", { submitdummydata: true }]) {
-    await assert.rejects(as(db, owner, tx => write(tx, { ...bo, options }, boTargets)), { code: "PT400", message: "INVALID_REQUEST" }, JSON.stringify(options));
+  for (const legacy of [{ submitDummyData: true }, { submitDummyData: false }]) {
+    await assert.rejects(as(db, owner, tx => write(tx, { ...bo, options: legacy }, boTargets)), { code: "PT400", message: "INVALID_REQUEST" }, JSON.stringify(legacy));
   }
+  await as(db, owner, tx => write(tx, bo, boTargets));
   await assert.rejects(as(db, owner, tx => write(tx, { ...bo, other: 1 }, boTargets)), { code: "PT400" });
-  await setTrust(false);
-  await as(db, owner, tx => write(tx, { ...bo, options: dummyOn }, boTargets)); // trust is not checked when saving a draft
-  await setTrust(true);
 
-  // 4. start
+  // 4. start: every environment and origin starts; snapshot is v3 and records {mode, origin}
   const snapshotOf = id => db.query("SELECT snapshot FROM public.qa_bug_hunt_snapshots WHERE snapshot_id=$1", [id]).then(r => r.rows[0].snapshot);
   const startFor = async (briefValue, targetValue = boTargets, requestKey = randomUUID()) => {
     const d = await as(db, owner, tx => write(tx, briefValue, targetValue));
     return { draft: d, key: requestKey, result: await as(db, owner, tx => start(tx, d.draftId, d.revision, requestKey)) };
   };
-  const dummyRun = await startFor({ ...bo, focus: sixFocus, options: dummyOn });
-  const dummySnapshot = await snapshotOf(dummyRun.result.snapshotId);
-  assert.equal(dummySnapshot.policyVersion, "bug-hunt-policy-v2");
-  assert.equal(dummySnapshot.authorization.origin, seedOrigin);
-  assert.equal(dummySnapshot.authorization.originCheck.status, "verified_staging");
-  assert.equal(dummySnapshot.authorization.originCheck.source, "server_registry");
-  assert.ok(dummySnapshot.authorization.originCheck.checkedAt);
-  assert.equal(dummySnapshot.brief.options.submitDummyData, true);
-  assert.equal("mode" in dummySnapshot.authorization, false, "mode is derived at dispatch, not stored");
-  const countsBefore = [await count(db, "qa_bug_hunt_snapshots"), await count(db, "qa_bug_hunt_runs")];
-  const unlistedBrief = { ...brief, startUrl: origin + "/", options: dummyOn };
-  for (const [name, briefValue, t] of [["unlisted origin", unlistedBrief, targets],
-    ["production label on trusted origin", { ...bo, environmentId: "production", options: dummyOn }, boTargets],
-    ["development label on trusted origin", { ...bo, environmentId: "development", options: dummyOn }, boTargets],
-    ["other label on trusted origin", { ...bo, environmentId: "other", options: dummyOn }, boTargets]]) {
-    const d = await as(db, owner, tx => write(tx, briefValue, t));
-    await assert.rejects(as(db, owner, tx => start(tx, d.draftId, d.revision, randomUUID())), { code: "PT422", message: "ORIGIN_NOT_TRUSTED" }, name);
+  const envRuns = {};
+  for (const [name, startUrl, environmentId, mode] of [
+    ["development", seedOrigin + "/", "development", "dummy_submit"],
+    ["staging", seedOrigin + "/", "staging", "dummy_submit"],
+    ["other", "https://unregistered.example.com/", "other", "dummy_submit"],
+    ["production", seedOrigin + "/", "production", "readonly"]]) {
+    const run = await startFor({ ...bo, startUrl, environmentId, focus: sixFocus }, JSON.stringify([{ ...target, id: randomUUID(), url: startUrl }]));
+    const snapshot = await snapshotOf(run.result.snapshotId);
+    assert.equal(snapshot.policyVersion, "bug-hunt-policy-v3", name);
+    assert.equal(snapshot.authorization.mode, mode, name);
+    assert.equal(snapshot.authorization.origin, new URL(startUrl).origin, name);
+    assert.equal("originCheck" in snapshot.authorization, false, name + ": no registry record");
+    assert.equal("options" in snapshot.brief, false, name + ": no options key");
+    envRuns[name] = { run, startUrl };
   }
-  await setTrust(false);
-  const revokedDraft = await as(db, owner, tx => write(tx, { ...bo, options: dummyOn }, boTargets));
-  await assert.rejects(as(db, owner, tx => start(tx, revokedDraft.draftId, 1, randomUUID())), { code: "PT422", message: "ORIGIN_NOT_TRUSTED" });
-  await setTrust(true);
-  assert.deepEqual([await count(db, "qa_bug_hunt_snapshots"), await count(db, "qa_bug_hunt_runs")], countsBefore, "refused starts leave no snapshot/run rows");
-  const readonlyRuns = {
-    unlisted: await startFor({ ...brief, options: { submitDummyData: false } }, targets),
-    production: await startFor({ ...bo, environmentId: "production" }),
-    toggleOff: await startFor({ ...bo, options: { submitDummyData: false } }),
-    noOptions: await startFor(bo),
-  };
-  assert.equal((await snapshotOf(readonlyRuns.unlisted.result.snapshotId)).authorization.originCheck.status, "unverified");
-  assert.equal((await snapshotOf(readonlyRuns.production.result.snapshotId)).authorization.originCheck.status, "production");
-  assert.equal((await snapshotOf(readonlyRuns.noOptions.result.snapshotId)).authorization.originCheck.status, "verified_staging");
-  assert.equal((await snapshotOf(readonlyRuns.noOptions.result.snapshotId)).brief.options, undefined, "no default is injected into the brief");
+  const countsBefore = [await count(db, "qa_bug_hunt_snapshots"), await count(db, "qa_bug_hunt_runs")];
+  const boRun = await startFor(bo);
+  assert.equal((await snapshotOf(boRun.result.snapshotId)).policyVersion, "bug-hunt-policy-v3");
+  assert.equal((await snapshotOf(boRun.result.snapshotId)).brief.options, undefined, "no default is injected into the brief");
+  assert.deepEqual([await count(db, "qa_bug_hunt_snapshots"), await count(db, "qa_bug_hunt_runs")], [countsBefore[0] + 1, countsBefore[1] + 1]);
 
-  // 5. replay survives revocation (idempotency)
-  await setTrust(false);
-  assert.deepEqual(await as(db, owner, tx => start(tx, dummyRun.draft.draftId, dummyRun.draft.revision, dummyRun.key)), { ...dummyRun.result, replay: true });
-  await setTrust(true);
+  // 5. run_authorization matrix: non-production v3 -> dummy_submit; production/legacy -> readonly
+  for (const [snapshot, mode] of [
+    [{ policyVersion: "bug-hunt-policy-v3", brief: bo }, "dummy_submit"],
+    [{ policyVersion: "bug-hunt-policy-v3", brief: { ...bo, environmentId: "development" } }, "dummy_submit"],
+    [{ policyVersion: "bug-hunt-policy-v3", brief: { ...bo, environmentId: "other", startUrl: origin + "/" } }, "dummy_submit"],
+    [{ policyVersion: "bug-hunt-policy-v3", brief: { ...bo, environmentId: "production" } }, "readonly"],
+    [{ policyVersion: "bug-hunt-policy-v2", brief: bo }, "readonly"],
+    [{ policyVersion: "open-readonly-v1", brief: bo }, "readonly"],
+    [{}, "readonly"]]) {
+    const value = (await db.query("SELECT public.qa_bug_hunt_run_authorization($1::jsonb) value", [JSON.stringify(snapshot)])).rows[0].value;
+    assert.equal(value.mode, mode, JSON.stringify(snapshot));
+  }
+  await assert.rejects(as(db, owner, tx => tx.query("SELECT public.qa_bug_hunt_run_authorization('{}'::jsonb)")), { code: "42501" });
 
-  // 6. claim_dispatch re-verifies on dispatch, retry and reconcile
-  const runState = id => db.query("SELECT delivery_status,active_attempt_id,status,version FROM public.qa_bug_hunt_runs WHERE run_id=$1", [id]).then(r => r.rows[0]);
+  // 6. claim_dispatch: mode comes from the snapshot, never refused for an origin
   const claimFor = (runId, retry = false, reconcile = false) => as(db, owner, tx => claim(tx, retry, reconcile, runId));
   const outcomeFor = (runId, attempt, value) => as(db, owner, tx => rpc(tx, "SELECT public.qa_bug_hunt_record_webhook_outcome($1,$2,$3,NULL,NULL) value", [runId, attempt, value]));
-  const refuse = async (runId, retry, reconcile, name) => {
-    const [before, attempts] = [await runState(runId), await count(db, "qa_bug_hunt_dispatch_attempts")];
-    await setTrust(false);
-    try { await assert.rejects(claimFor(runId, retry, reconcile), { code: "PT422", message: "ORIGIN_NOT_TRUSTED" }, name); }
-    finally { await setTrust(true); }
-    assert.deepEqual(await runState(runId), before, name + ": run state unchanged");
-    assert.equal(await count(db, "qa_bug_hunt_dispatch_attempts"), attempts, name + ": no new attempt");
-  };
-  const A = dummyRun.result.runId;
-  await refuse(A, false, false, "dispatch");
-  const firstClaim = await claimFor(A);
-  assert.equal(firstClaim.authorization.mode, "staging_dummy_submit");
-  assert.equal(firstClaim.authorization.origin, seedOrigin);
-  assert.equal(firstClaim.authorization.originCheck.status, "verified_staging");
-  assert.equal(firstClaim.authorization.originCheck.source, "server_registry");
-  assert.ok(firstClaim.authorization.originCheck.checkedAt);
-  await outcomeFor(A, firstClaim.attemptId, "rejected");
-  await refuse(A, true, false, "retry");
-  const retried = await claimFor(A, true);
-  assert.equal(retried.authorization.mode, "staging_dummy_submit");
-  await outcomeFor(A, retried.attemptId, "unknown");
-  await refuse(A, false, true, "reconcile");
-  const reconciled = await claimFor(A, false, true);
-  assert.equal(reconciled.authorization.mode, "staging_dummy_submit");
-  await outcomeFor(A, reconciled.attemptId, "accepted");
-  assert.equal((await claimFor(A)).replay, true, "accepted run replays without re-checking trust");
-  await setTrust(false);
-  const replayWhileRevoked = await claimFor(A);
-  assert.equal(replayWhileRevoked.replay, true); assert.equal("authorization" in replayWhileRevoked, false);
-  await setTrust(true);
-  // read-only runs are unaffected by revocation and never upgraded
-  await setTrust(false);
-  for (const [name, hunt, expectedStatus] of [["toggle off", readonlyRuns.toggleOff, "unverified"], ["no options", readonlyRuns.noOptions, "unverified"],
-    ["production", readonlyRuns.production, "production"], ["unlisted origin", readonlyRuns.unlisted, "unverified"]]) {
-    const ok = await claimFor(hunt.result.runId);
-    assert.equal(ok.authorization.mode, "readonly", name); assert.equal(ok.authorization.originCheck.status, expectedStatus, name);
-    await outcomeFor(hunt.result.runId, ok.attemptId, "accepted");
+  for (const [name, { run, startUrl }, mode] of [["development", envRuns.development, "dummy_submit"], ["staging", envRuns.staging, "dummy_submit"],
+    ["other", envRuns.other, "dummy_submit"], ["production", envRuns.production, "readonly"]]) {
+    const first = await claimFor(run.result.runId);
+    assert.equal(first.authorization.mode, mode, name);
+    assert.equal(first.authorization.origin, new URL(startUrl).origin, name);
+    assert.deepEqual(Object.keys(first.authorization).sort(), ["mode", "origin"], name);
+    await outcomeFor(run.result.runId, first.attemptId, "rejected");
+    const retried = await claimFor(run.result.runId, true);
+    assert.equal(retried.authorization.mode, mode, name + " retry");
+    await outcomeFor(run.result.runId, retried.attemptId, "accepted");
+    assert.equal((await claimFor(run.result.runId)).replay, true, name + ": accepted run replays");
   }
-  await setTrust(true);
 
-  // 7. legacy snapshot ('{}' from 018 seed) is read-only, never errors, never upgraded
+  // 7. legacy snapshots are read-only, never errors, never upgraded
   const legacyClaim = await as(db, legacyOwner, tx => claim(tx, false, false, legacyRun));
-  assert.equal(legacyClaim.authorization.mode, "readonly"); assert.equal(legacyClaim.authorization.originCheck.status, "legacy_snapshot");
-  for (const [snapshot, mode, statusValue] of [
-    ["{}", "readonly", "legacy_snapshot"],
-    [JSON.stringify({ policyVersion: "open-readonly-v1", brief: { ...bo, options: dummyOn } }), "readonly", "legacy_snapshot"],
-    [JSON.stringify({ policyVersion: "bug-hunt-policy-v2", brief: { ...bo, options: dummyOn } }), "staging_dummy_submit", "verified_staging"],
-    [JSON.stringify({ policyVersion: "bug-hunt-policy-v2", brief: { ...bo, environmentId: "production", options: dummyOn } }), "readonly", "production"],
-    [JSON.stringify({ policyVersion: "bug-hunt-policy-v2", brief: { ...bo, options: { submitDummyData: false } } }), "readonly", "verified_staging"],
-    [JSON.stringify({ policyVersion: "bug-hunt-policy-v2", brief: { ...bo, startUrl: origin + "/", options: dummyOn } }), "readonly", "unverified"]]) {
-    const value = (await db.query("SELECT public.qa_bug_hunt_run_authorization($1::jsonb) value", [snapshot])).rows[0].value;
-    assert.equal(value.mode, mode, snapshot); assert.equal(value.status, statusValue, snapshot);
-  }
-  console.log("PASS 022: trusted-origin seed/RLS/CHECK/immutability, preflight RPC, 6 focus + options validation, start refusal without rows, replay after revoke,");
-  console.log("     claim re-verification on dispatch/retry/reconcile with unchanged state, read-only runs unaffected, legacy snapshots never upgraded");
+  assert.equal(legacyClaim.authorization.mode, "readonly");
+  assert.deepEqual(Object.keys(legacyClaim.authorization).sort(), ["mode", "origin"]);
+  const strippedClaim = await as(db, legacyOwner, tx => claim(tx, false, false, legacyRunOptions));
+  assert.equal(strippedClaim.authorization.mode, "readonly", "v2 snapshot with stripped options is still readonly");
+  console.log("PASS 023: deprecated origin table closed, options stripped from old rows and rejected on new briefs,");
+  console.log("     start/claim matrix development/staging/other -> dummy_submit and production/legacy -> readonly,");
+  console.log("     no origin refusal, no permission fields beyond {mode, origin}, replay unchanged");
 } finally {
   if (db) await db.close();
   await rm(directory, { recursive: true, force: true });

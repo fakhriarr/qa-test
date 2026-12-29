@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { BUG_HUNT_ERRORS, BUG_HUNT_FOCUS, BUG_HUNT_REPORT_TEMPLATE, BUG_HUNT_CREDENTIALS_MESSAGE, bugHuntBrief,
-  bugHuntCallback, bugHuntOriginCheckRequest, bugHuntProductionBrief, createBugHuntProductionDraft, replaceBugHuntProductionDraft,
-  wantsDummySubmit, type BugHuntAuthorization, type BugHuntProductionRun } from "../src/contracts/bug-hunt";
-import { bugHuntPersistenceFault, BugHuntPersistentStore, buildDeepScanInventory, LOGIN_WALL_WARNING,
+import { BUG_HUNT_ENDPOINTS, BUG_HUNT_ERRORS, BUG_HUNT_FOCUS, BUG_HUNT_REPORT_TEMPLATE, BUG_HUNT_CREDENTIALS_MESSAGE,
+  bugHuntBrief, bugHuntCallback, bugHuntProductionBrief, createBugHuntProductionDraft, replaceBugHuntProductionDraft,
+  type BugHuntAuthorization, type BugHuntProductionRun } from "../src/contracts/bug-hunt";
+import { BugHuntPersistentStore, buildDeepScanInventory, LOGIN_WALL_WARNING,
   CROSS_ORIGIN_REDIRECT_MESSAGE } from "../src/server/bug-hunt-persistence";
 import { buildBugHuntDispatch, buildBugHuntPolicy, bugHuntCallbackToken } from "../src/server/bug-hunt-webhook";
 import { handleBugHunt } from "../src/server/bug-hunt-api";
@@ -13,12 +13,12 @@ import { readBugHuntWebhookConfig } from "../src/server/config";
 import { Fault } from "../src/server/errors";
 import { signOpenBotWebhook } from "../src/server/webhook";
 
-const stagingBo = "https://staging-bo.jogjacodinghouse.com";
+const staging = "https://staging.example.com";
 const webhook = readBugHuntWebhookConfig({ QA_BUG_HUNT_WEBHOOK_URL: "https://routine.example.com/hook",
   QA_BUG_HUNT_WEBHOOK_SECRET: "synthetic-test-signing-material" });
-const baseBrief = { environmentId: "staging", startUrl: stagingBo + "/", focus: ["functional"], prohibitions: ["Jangan hapus data."],
-  instructions: "Periksa halaman daftar.", } as const;
-const dummyBrief = { ...baseBrief, focus: [...BUG_HUNT_FOCUS], options: { submitDummyData: true } };
+const baseBrief = { environmentId: "staging", startUrl: staging + "/", focus: ["functional"], prohibitions: ["Jangan hapus data."],
+  instructions: "Periksa halaman daftar." } as const;
+const dummyBrief = { ...baseBrief, focus: [...BUG_HUNT_FOCUS] };
 const mkRun = (brief: Record<string, unknown>, policyVersion: string): BugHuntProductionRun => {
   const runId = randomUUID(), snapshotId = randomUUID(), targetId = randomUUID();
   return { runId, status: "scope_locked", deliveryStatus: "not_sent", snapshotHash: "a".repeat(64),
@@ -27,14 +27,12 @@ const mkRun = (brief: Record<string, unknown>, policyVersion: string): BugHuntPr
     artifact: null, result: null, error: null, version: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   } as unknown as BugHuntProductionRun;
 };
-const verified = (overrides: Partial<BugHuntAuthorization> = {}): BugHuntAuthorization => ({ mode: "staging_dummy_submit", origin: stagingBo,
-  originCheck: { status: "verified_staging", source: "server_registry", checkedAt: "2026-12-23T00:00:00.000Z" }, ...overrides });
-const readonlyAuth = (status: BugHuntAuthorization["originCheck"]["status"]): BugHuntAuthorization => ({ mode: "readonly", origin: stagingBo,
-  originCheck: { status, source: "server_registry", checkedAt: "2026-12-23T00:00:00.000Z" } });
+const dummyAuth = (origin = staging): BugHuntAuthorization => ({ mode: "dummy_submit", origin });
+const readonlyAuth = (origin: string | null = staging): BugHuntAuthorization => ({ mode: "readonly", origin });
 
 // --- contracts --------------------------------------------------------------------------------
 
-test("focus: six canonical values, unique, legacy briefs without options stay valid", () => {
+test("focus: six canonical values, unique; briefs no longer accept the removed options key", () => {
   assert.deepEqual([...BUG_HUNT_FOCUS], ["functional", "visual", "content", "validation", "data_consistency", "passive_security"]);
   assert.ok(bugHuntProductionBrief.safeParse({ ...baseBrief, focus: [...BUG_HUNT_FOCUS] }).success);
   assert.ok(bugHuntProductionBrief.safeParse({ ...baseBrief, focus: ["functional", "visual", "content"] }).success, "legacy 3-focus brief");
@@ -43,16 +41,9 @@ test("focus: six canonical values, unique, legacy briefs without options stay va
   assert.equal(bugHuntProductionBrief.safeParse({ ...baseBrief, focus: ["performance"] }).success, false, "foreign value");
   assert.equal(bugHuntProductionBrief.safeParse({ ...baseBrief, focus: [...BUG_HUNT_FOCUS, "functional"] }).success, false, "7 values");
   assert.equal(bugHuntBrief.safeParse({ ...baseBrief, startUrl: "https://example.com/", focus: [...BUG_HUNT_FOCUS] }).success, true);
-});
-
-test("brief.options: optional strict {submitDummyData:boolean}; absent means false", () => {
-  assert.equal(wantsDummySubmit(baseBrief as never), false);
-  assert.equal(wantsDummySubmit({ options: { submitDummyData: false } }), false);
-  assert.equal(wantsDummySubmit({ options: { submitDummyData: true } }), true);
-  assert.ok(bugHuntProductionBrief.safeParse({ ...baseBrief, options: { submitDummyData: false } }).success);
-  assert.ok(bugHuntProductionBrief.safeParse(dummyBrief).success);
-  for (const options of [{ submitDummyData: "yes" }, { submitDummyData: true, extra: 1 }, {}, null, []]) {
+  for (const options of [{ submitDummyData: true }, { submitDummyData: false }, {}, null, "x"]) {
     assert.equal(bugHuntProductionBrief.safeParse({ ...baseBrief, options }).success, false, JSON.stringify(options));
+    assert.equal(bugHuntBrief.safeParse({ ...baseBrief, options }).success, false, JSON.stringify(options));
   }
   assert.equal(bugHuntProductionBrief.safeParse({ ...baseBrief, ownerId: randomUUID() }).success, false);
   assert.ok(createBugHuntProductionDraft.safeParse({ brief: dummyBrief, targets: [] }).success);
@@ -74,81 +65,84 @@ test("credential guard rejects assignments with a clear message, but not ordinar
   }
 });
 
-test("origin-check request/error codes; ORIGIN_NOT_TRUSTED (422) differs from CSRF ORIGIN_NOT_ALLOWED (403)", () => {
-  assert.equal(BUG_HUNT_ERRORS.ORIGIN_NOT_TRUSTED, 422);
-  assert.equal(BUG_HUNT_ERRORS.ORIGIN_NOT_ALLOWED, 403);
-  assert.ok(bugHuntOriginCheckRequest.safeParse({ startUrl: stagingBo + "/" }).success);
-  for (const bad of [{ startUrl: "http://x.com/" }, { startUrl: stagingBo + "/?q=1" }, { startUrl: stagingBo + "/", extra: 1 }, {}]) {
-    assert.equal(bugHuntOriginCheckRequest.safeParse(bad).success, false);
-  }
-  const fault = bugHuntPersistenceFault({ code: "PT422", message: "ORIGIN_NOT_TRUSTED" });
-  assert.equal(fault.status, 422); assert.equal(fault.code, "ORIGIN_NOT_TRUSTED");
-  assert.match(fault.message, /tidak lagi terverifikasi/);
+test("removed v2 surface: no origin-checks endpoint and no ORIGIN_NOT_TRUSTED error code", () => {
+  assert.equal("originChecks" in BUG_HUNT_ENDPOINTS, false);
+  assert.equal("ORIGIN_NOT_TRUSTED" in BUG_HUNT_ERRORS, false);
+  assert.equal(BUG_HUNT_ERRORS.ORIGIN_NOT_ALLOWED, 403, "CSRF guard code is unrelated and stays");
 });
 
-// --- policy v2 --------------------------------------------------------------------------------
+// --- policy v3 --------------------------------------------------------------------------------
 
-test("policy: dummy submit only when claim authorization AND snapshot agree; shape matches spec B4", () => {
-  const run = mkRun(dummyBrief, "bug-hunt-policy-v2");
-  const policy = buildBugHuntPolicy(run, verified());
-  assert.equal(policy.mode, "staging_dummy_submit");
-  assert.equal(policy.version, "bug-hunt-policy-v2");
-  assert.equal(policy.sameOrigin, stagingBo);
-  assert.deepEqual(policy.forbidden, ["performance_testing", "security_exploitation", "destructive_mutations"]);
-  assert.deepEqual(policy.originCheck, { status: "verified_staging", source: "server_registry", checkedAt: "2026-12-23T00:00:00.000Z" });
-  assert.deepEqual(policy.permissions, { submitDummyData: true, maxSavedRecords: 10, dummyDataPrefix: "[QA]", dummyEmailDomain: "example.com",
-    allowedOrigins: [stagingBo], onCrossOriginRedirect: "stop", countOnlyPersistedRecords: true });
-  for (const action of ["edit_existing_data", "delete_data", "payment", "send_email", "send_whatsapp", "send_notification", "upload_file",
-    "fuzzing", "injection", "auth_bypass", "port_scan", "exploitation", "performance_testing", "store_or_reveal_credentials"]) {
-    assert.ok(policy.forbiddenActions.includes(action), action);
+test("policy: dummy submit by default for non-production; permissions carry no record/prefix limits", () => {
+  for (const environmentId of ["development", "staging", "other"]) {
+    const run = mkRun({ ...dummyBrief, environmentId }, "bug-hunt-policy-v3");
+    const policy = buildBugHuntPolicy(run, dummyAuth());
+    assert.equal(policy.mode, "dummy_submit", environmentId);
+    assert.equal(policy.version, "bug-hunt-policy-v3", environmentId);
+    assert.equal(policy.sameOrigin, staging, environmentId);
+    assert.deepEqual(policy.permissions, { submitDummyData: true, allowedOrigins: [staging], onCrossOriginRedirect: "stop" }, environmentId);
+    assert.deepEqual(policy.forbiddenActions, [], environmentId);
+    assert.deepEqual(policy.security, { passiveOnly: true, allowed: ["response_headers", "cookie_attributes", "visible_information"] });
+    assert.equal(policy.instructionsCanOnlyRestrict, true);
+    assert.equal(policy.snapshotPolicyVersion, "bug-hunt-policy-v3");
+    assert.equal("maxSavedRecords" in policy.permissions, false);
+    assert.equal("dummyDataPrefix" in policy.permissions, false);
+    assert.equal("dummyEmailDomain" in policy.permissions, false);
+    assert.equal("originCheck" in policy, false);
+    assert.equal("forbidden" in policy, false);
+    assert.equal("reporting" in policy, false);
   }
-  assert.equal(policy.forbiddenActions.includes("create_data"), false);
-  assert.deepEqual(policy.security, { passiveOnly: true, allowed: ["response_headers", "cookie_attributes", "visible_information"] });
-  assert.equal(policy.instructionsCanOnlyRestrict, true);
-  assert.equal(policy.snapshotPolicyVersion, "bug-hunt-policy-v2");
-  assert.match(JSON.stringify(policy.reporting), /Data dummy tersimpan: N/);
 });
 
-test("policy fails closed to read-only for toggle off, production, unverified, legacy, missing or inconsistent authorization", () => {
-  const cases: Array<[string, BugHuntProductionRun, BugHuntAuthorization | undefined | null, string]> = [
-    ["toggle off, verified origin", mkRun({ ...baseBrief, options: { submitDummyData: false } }, "bug-hunt-policy-v2"), readonlyAuth("verified_staging"), "verified_staging"],
-    ["no options, no authorization", mkRun(baseBrief, "bug-hunt-policy-v2"), undefined, "unverified"],
-    ["null authorization with toggle on", mkRun(dummyBrief, "bug-hunt-policy-v2"), null, "unverified"],
-    ["production label even if claim says dummy", mkRun({ ...dummyBrief, environmentId: "production" }, "bug-hunt-policy-v2"), verified(), "production"],
-    ["development label even if claim says dummy", mkRun({ ...dummyBrief, environmentId: "development" }, "bug-hunt-policy-v2"), verified(), "verified_staging"],
-    ["unverified status", mkRun(dummyBrief, "bug-hunt-policy-v2"), verified({ originCheck: { status: "unverified", source: "server_registry", checkedAt: "x" } }), "unverified"],
-    ["origin mismatch", mkRun(dummyBrief, "bug-hunt-policy-v2"), verified({ origin: "https://other.example.com" }), "unverified"],
-    ["claim says readonly", mkRun(dummyBrief, "bug-hunt-policy-v2"), readonlyAuth("verified_staging"), "verified_staging"],
-    ["legacy snapshot is never upgraded", mkRun(dummyBrief, "open-readonly-v1"), verified(), "legacy_snapshot"],
-    ["read-only-v1 legacy", mkRun(baseBrief, "read-only-v1"), undefined, "legacy_snapshot"],
+test("policy fails closed to read-only: production, legacy snapshot, missing/mismatched/readonly claim", () => {
+  const cases: Array<[string, BugHuntProductionRun, BugHuntAuthorization | undefined | null]> = [
+    ["production", mkRun({ ...dummyBrief, environmentId: "production" }, "bug-hunt-policy-v3"), dummyAuth()],
+    ["policy v2 snapshot", mkRun({ ...dummyBrief, environmentId: "staging" }, "bug-hunt-policy-v2"), dummyAuth()],
+    ["open-readonly-v1", mkRun(dummyBrief, "open-readonly-v1"), dummyAuth()],
+    ["read-only-v1", mkRun(baseBrief, "read-only-v1"), undefined],
+    ["fixture-v1", mkRun(baseBrief, "fixture-v1"), dummyAuth()],
+    ["no claim", mkRun(dummyBrief, "bug-hunt-policy-v3"), undefined],
+    ["null claim", mkRun(dummyBrief, "bug-hunt-policy-v3"), null],
+    ["claim readonly", mkRun(dummyBrief, "bug-hunt-policy-v3"), readonlyAuth()],
+    ["claim for another origin", mkRun(dummyBrief, "bug-hunt-policy-v3"), dummyAuth("https://other.example.com")],
+    ["claim with null origin", mkRun(dummyBrief, "bug-hunt-policy-v3"), dummyAuth(null as unknown as string)],
   ];
-  for (const [name, run, authorization, status] of cases) {
+  for (const [name, run, authorization] of cases) {
     const policy = buildBugHuntPolicy(run, authorization);
     assert.equal(policy.mode, "readonly", name);
-    assert.equal(policy.version, "bug-hunt-policy-v2", name);
-    assert.equal(policy.originCheck.status, status, name);
-    assert.deepEqual(policy.permissions, { submitDummyData: false, maxSavedRecords: 0, allowedOrigins: [], onCrossOriginRedirect: "stop" }, name);
-    assert.ok(policy.forbiddenActions.includes("create_data") && policy.forbiddenActions.includes("submit_forms"), name);
+    assert.equal(policy.version, "bug-hunt-policy-v3", name);
+    assert.equal(policy.permissions.submitDummyData, false, name);
+    assert.deepEqual(policy.permissions.allowedOrigins, [new URL(String(run.snapshot.brief.startUrl)).origin], name);
+    assert.equal(policy.permissions.onCrossOriginRedirect, "stop", name);
+    assert.deepEqual(policy.forbiddenActions, [], name);
     assert.equal(policy.snapshotPolicyVersion, run.snapshot.policyVersion, name);
-    assert.equal(policy.sameOrigin, new URL(String(run.snapshot.brief.startUrl)).origin, name);
   }
 });
 
-test("dispatch payload: v2 policy, old fields intact, callback/report contract unchanged, signed, under 64 KiB", () => {
-  const run = mkRun(dummyBrief, "bug-hunt-policy-v2");
-  const dispatch = buildBugHuntDispatch("https://dashboard.example.com", webhook, run, verified(), 123000);
+test("policy on a legacy snapshot without a brief is read-only, never a crash", () => {
+  const run = mkRun({}, "open-readonly-v1");
+  const policy = buildBugHuntPolicy(run, dummyAuth());
+  assert.equal(policy.mode, "readonly");
+  assert.equal(policy.sameOrigin, null);
+  assert.deepEqual(policy.permissions.allowedOrigins, []);
+});
+
+test("dispatch payload: v3 policy, same-origin only, old fields intact, callback/report contract unchanged, signed, < 64 KiB", () => {
+  const run = mkRun(dummyBrief, "bug-hunt-policy-v3");
+  const dispatch = buildBugHuntDispatch("https://dashboard.example.com", webhook, run, dummyAuth(), 123000);
   const data = dispatch.payload.data;
-  assert.equal(data.policy.mode, "staging_dummy_submit");
+  assert.equal(data.policy.mode, "dummy_submit");
   assert.equal(data.schemaVersion, 2);
   assert.deepEqual(data.focus, [...BUG_HUNT_FOCUS]);
-  assert.equal(data.startUrl, stagingBo + "/"); assert.equal(data.environment, "staging");
+  assert.equal(data.startUrl, staging + "/"); assert.equal(data.environment, "staging");
   assert.deepEqual(data.reportTemplate, BUG_HUNT_REPORT_TEMPLATE); assert.equal(data.reportTemplate.columns.length, 12);
   assert.equal(data.callback.token, bugHuntCallbackToken(webhook.callbackKeyMaterial, run.runId, run.snapshot.snapshotId));
-  assert.equal(JSON.stringify(data).includes("options"), false, "brief.options is not forwarded; only policy carries permission");
+  assert.equal(JSON.stringify(data).includes("options"), false, "no per-run opt-in is forwarded");
+  assert.equal(data.policy.permissions.allowedOrigins[0], staging, "same-origin is the only navigation scope");
   assert.equal(dispatch.headers["x-openbot-signature"], signOpenBotWebhook(webhook.webhookSecret, "123", "qa-bug-hunt:" + run.runId, dispatch.bytes));
   assert.ok(dispatch.bytes.length < 65536, String(dispatch.bytes.length));
-  const fallback = buildBugHuntDispatch("https://dashboard.example.com", webhook, run, undefined, 123000);
-  assert.equal(fallback.payload.data.policy.mode, "readonly", "builder defaults to read-only without a claim authorization");
+  assert.equal(buildBugHuntDispatch("https://dashboard.example.com", webhook, run, undefined, 123000).payload.data.policy.mode,
+    "readonly", "builder defaults to read-only without a claim authorization");
   assert.equal(bugHuntCallback.safeParse({ schemaVersion: 3, eventId: randomUUID(), runId: run.runId, snapshotId: run.snapshot.snapshotId, sequence: 1, status: "running" }).success, false);
 });
 
@@ -169,10 +163,10 @@ function fakeClient(run: BugHuntProductionRun, rpc: (name: string, args: Record<
   return { from: () => ({ select: () => chain }), rpc } as unknown as SupabaseClient;
 }
 
-test("dispatch() builds the policy from the claim authorization, never from the brief", async t => {
+test("dispatch() builds the policy from the claim mode, never from the brief", async t => {
   env(t);
-  for (const [claimAuth, expected] of [[verified(), "staging_dummy_submit"], [readonlyAuth("verified_staging"), "readonly"], [undefined, "readonly"]] as const) {
-    const run = mkRun(dummyBrief, "bug-hunt-policy-v2"), sent: Array<{ data: { policy: { mode: string } } }> = [], calls: string[] = [];
+  for (const [claimAuth, expected] of [[dummyAuth(), "dummy_submit"], [readonlyAuth(), "readonly"], [undefined, "readonly"]] as const) {
+    const run = mkRun(dummyBrief, "bug-hunt-policy-v3"), sent: Array<{ data: { policy: { mode: string } } }> = [], calls: string[] = [];
     t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
       sent.push(JSON.parse(Buffer.from(init!.body as Uint8Array).toString())); return new Response(null, { status: 202 });
     });
@@ -189,69 +183,48 @@ test("dispatch() builds the policy from the claim authorization, never from the 
   }
 });
 
-for (const action of ["dispatch", "retry", "reconcile"] as const) {
-  test(`dispatch() ${action}: ORIGIN_NOT_TRUSTED from claim is HTTP 422 and sends nothing`, async t => {
-    env(t);
-    const run = mkRun(dummyBrief, "bug-hunt-policy-v2"), calls: string[] = [];
-    const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 202 }));
-    const store = new BugHuntPersistentStore(fakeClient(run, async (name, args) => {
-      calls.push(name);
-      assert.equal(args.p_retry, action === "retry"); assert.equal(args.p_reconcile, action === "reconcile");
-      return { error: { code: "PT422", message: "ORIGIN_NOT_TRUSTED" } };
-    }));
-    await assert.rejects(store.dispatch(randomUUID(), run.runId, action), (error: Fault) => error.status === 422 && error.code === "ORIGIN_NOT_TRUSTED");
-    assert.deepEqual(calls, ["qa_bug_hunt_claim_dispatch"]);
-    assert.equal(fetchMock.mock.callCount(), 0);
-  });
-}
-
-test("start(): origin revoked between start and dispatch returns the run (not_sent) plus the error; start-time refusal stays an error", async t => {
+test("start(): returns the started run with the dispatch status; a dispatch failure propagates", async t => {
   env(t);
-  const run = mkRun(dummyBrief, "bug-hunt-policy-v2");
+  const run = mkRun(dummyBrief, "bug-hunt-policy-v3");
   const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 202 }));
   const started = { runId: run.runId, status: "scope_locked", snapshotId: run.snapshot.snapshotId, snapshotHash: run.snapshotHash, replay: false };
-  const store = new BugHuntPersistentStore(fakeClient(run, async name =>
-    name === "qa_bug_hunt_start" ? { data: started } : { error: { code: "PT422", message: "ORIGIN_NOT_TRUSTED" } }));
+  const store = new BugHuntPersistentStore(fakeClient(run, async name => {
+    if (name === "qa_bug_hunt_start") return { data: started };
+    if (name === "qa_bug_hunt_claim_dispatch") return { data: { replay: false, attemptId: randomUUID(), status: "scope_locked",
+      deliveryStatus: "sending", authorization: dummyAuth() } };
+    return { data: { runId: run.runId, status: "dispatched", deliveryStatus: "accepted", replay: false } };
+  }));
   const result = await store.start(randomUUID(), randomUUID(), 1, randomUUID());
-  assert.equal(result.runId, run.runId); assert.equal(result.status, "scope_locked"); assert.equal(result.deliveryStatus, "not_sent");
-  assert.equal(result.error?.code, "ORIGIN_NOT_TRUSTED");
-  const refused = new BugHuntPersistentStore(fakeClient(run, async () => ({ error: { code: "PT422", message: "ORIGIN_NOT_TRUSTED" } })));
-  await assert.rejects(refused.start(randomUUID(), randomUUID(), 1, randomUUID()), { code: "ORIGIN_NOT_TRUSTED", status: 422 });
-  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(result.runId, run.runId); assert.equal(result.status, "dispatched"); assert.equal(result.deliveryStatus, "accepted");
+  assert.equal(fetchMock.mock.callCount(), 1);
+  const failing = new BugHuntPersistentStore(fakeClient(run, async name =>
+    name === "qa_bug_hunt_start" ? { data: started } : { error: { code: "PT409", message: "ACTION_NOT_ALLOWED" } }));
+  await assert.rejects(failing.start(randomUUID(), randomUUID(), 1, randomUUID()), (error: Fault) => error.code === "ACTION_NOT_ALLOWED" && error.status === 409);
 });
 
-test("POST /api/v1/bug-hunts/origin-checks calls the registry RPC; GET and bad bodies are rejected", async t => {
+test("POST /api/v1/bug-hunts/origin-checks is gone: 404 and no registry RPC", async t => {
   const origin = "https://dashboard.example.com", authOrigin = "https://fixture-auth.example.com", owner = randomUUID();
   const values = { NODE_ENV: "production", QA_APP_ORIGIN: origin, NEXT_PUBLIC_SUPABASE_URL: authOrigin,
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_synthetic" } as Record<string, string>;
   const old = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
   Object.assign(process.env, values); delete process.env.QA_BUG_HUNT_FIXTURE; delete process.env.QA_BUG_HUNT_PERSISTENCE_PREVIEW;
   t.after(() => { for (const [key, value] of Object.entries(old)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
-  const rpcCalls: Array<{ name: string; body: unknown }> = [];
-  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
     const u = new URL(input instanceof Request ? input.url : input);
-    assert.equal(u.origin, authOrigin);
+    calls.push(u.pathname);
     if (u.pathname === "/auth/v1/user") return Response.json({ id: owner });
     if (u.pathname === "/rest/v1/qa_members") return Response.json([{ active: true }]);
-    if (u.pathname === "/rest/v1/rpc/qa_bug_hunt_origin_status") {
-      const body = JSON.parse(String(init?.body)); rpcCalls.push({ name: "origin_status", body });
-      return Response.json({ origin: stagingBo, status: body.p_url.startsWith(stagingBo) ? "verified_staging" : "unverified" });
-    }
     assert.fail("Unexpected request " + u.pathname);
   });
-  const call = (method: string, body?: unknown) => {
-    const session = { access_token: "synthetic-a", refresh_token: "r", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: owner } };
-    return handleBugHunt(new Request(origin + "/api/v1/bug-hunts/origin-checks", { method, headers: { host: new URL(origin).host, origin,
-      "content-type": "application/json", cookie: "sb-fixture-auth-auth-token=base64-" + Buffer.from(JSON.stringify(session)).toString("base64url") },
-    body: body === undefined ? undefined : JSON.stringify(body) }));
-  };
-  const ok = await call("POST", { startUrl: stagingBo + "/" });
-  assert.equal(ok.status, 200); assert.deepEqual(await ok.json(), { origin: stagingBo, status: "verified_staging" });
-  assert.deepEqual(rpcCalls[0].body, { p_url: stagingBo + "/" });
-  assert.equal((await call("GET")).status, 405);
-  const bad = await call("POST", { startUrl: "http://staging-bo.jogjacodinghouse.com/" });
-  assert.equal(bad.status, 400); assert.equal((await bad.json()).error.code, "INVALID_REQUEST");
-  assert.equal(rpcCalls.length, 1);
+  const session = { access_token: "synthetic-a", refresh_token: "r", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: owner } };
+  const response = await handleBugHunt(new Request(origin + "/api/v1/bug-hunts/origin-checks", { method: "POST",
+    headers: { host: new URL(origin).host, origin, "content-type": "application/json",
+      cookie: "sb-fixture-auth-auth-token=base64-" + Buffer.from(JSON.stringify(session)).toString("base64url") },
+    body: JSON.stringify({ startUrl: staging + "/" }) }));
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).error.code, "ROUTE_NOT_FOUND");
+  assert.deepEqual(calls.filter(path => path.includes("rpc")), []);
 });
 
 // --- scan: login wall, redirect warnings, query stripping ------------------------------------------

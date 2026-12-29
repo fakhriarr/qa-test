@@ -2,7 +2,7 @@ import { API_ROOT } from "@/contracts";
 import type {
   BugHuntBrief, BugHuntDraft, BugHuntResult, BugHuntRun, BugHuntScan, BugHuntStart, BugHuntTarget,
   BugHuntProductionRun, BugHuntProductionStart, BugHuntProductionResult, BugHuntRunList, BugHuntDispatchResponse,
-  BugHuntOriginCheck, BugHuntSnapshot,
+  BugHuntSnapshot,
 } from "@/contracts/bug-hunt";
 import { apiRequest, downloadDeliverable } from "@/components/api-client";
 
@@ -19,7 +19,6 @@ export type Snapshot = Brief & {
   policyVersion?: BugHuntSnapshot["policyVersion"];
   authorization?: BugHuntSnapshot["authorization"];
 };
-export type OriginCheck = BugHuntOriginCheck;
 export type RunStart = BugHuntStart | BugHuntProductionStart;
 export type RunStatus = BugHuntRun["status"] | BugHuntProductionRun["status"] | "inspecting" | "result_received";
 export type HuntResult = BugHuntResult;
@@ -42,7 +41,6 @@ export interface BugHuntClient {
   scan(id: string, revision: number, signal: AbortSignal): Promise<Scan>;
   startRun(id: string, revision: number, key: string, signal: AbortSignal): Promise<RunStart>;
   getRun(id: string, signal: AbortSignal): Promise<HuntRun>;
-  originCheck?(startUrl: string, signal: AbortSignal): Promise<OriginCheck>;
   listRuns?(cursor: RunCursor, signal: AbortSignal, limit?: number): Promise<RunList>;
   dispatch?(id: string, action: DispatchAction, signal: AbortSignal): Promise<BugHuntDispatchResponse>;
   download(id: string, signal: AbortSignal): Promise<void>;
@@ -55,7 +53,7 @@ function displayRun<Run extends BugHuntRun | BugHuntProductionRun>(run: Run): Om
   const { brief, targets, policyVersion, authorization } = run.snapshot;
   return { ...run, snapshot: { ...brief, targets, policyVersion, ...(authorization ? { authorization } : {}) } };
 }
-export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRuns" | "originCheck">> = {
+export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRuns">> = {
   createDraft: (body, signal) => apiRequest(`${root}/drafts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -79,12 +77,6 @@ export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRu
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": key },
     body: JSON.stringify({ revision }),
-    signal,
-  }),
-  originCheck: (startUrl, signal) => apiRequest(`${root}/origin-checks`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ startUrl }),
     signal,
   }),
   async getRun(id, signal) {

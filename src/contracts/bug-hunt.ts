@@ -39,8 +39,7 @@ export const bugHuntBrief = z.strictObject({
   instructions: z.string().trim().max(2000).refine(noCredentials, BUG_HUNT_CREDENTIALS_MESSAGE),
   focus: z.array(z.enum(BUG_HUNT_FOCUS)).max(BUG_HUNT_FOCUS.length)
     .refine(items => new Set(items).size === items.length, "Fokus harus unik."),
-  // Optional; absent means false. Dummy submit is authorised server-side per run (see policy v2).
-  options: z.strictObject({ submitDummyData: z.boolean() }).optional(),
+  // Policy v3: no per-run submit flag or origin registry. Strict, so a leftover `options` key is rejected.
 });
 export const bugHuntTarget = z.strictObject({
   id: uuid,
@@ -65,7 +64,6 @@ export const bugHuntFixtureResult = z.strictObject({
   simulateUploadFailure: z.boolean().default(false),
 });
 export type BugHuntBrief = z.infer<typeof bugHuntBrief>;
-export const wantsDummySubmit = (brief: Pick<BugHuntBrief, "options">) => brief.options?.submitDummyData === true;
 export type BugHuntTarget = z.infer<typeof bugHuntTarget>;
 export type BugHuntDraft = { draftId: string; revision: number; brief: BugHuntBrief; targets: BugHuntTarget[] };
 export type BugHuntScan = {
@@ -74,9 +72,9 @@ export type BugHuntScan = {
 export type BugHuntSnapshot = {
   snapshotId: string; createdAt: string; draftId: string; revision: number; brief: BugHuntBrief;
   targets: BugHuntTarget[];
-  policyVersion: "fixture-v1" | "read-only-v1" | "open-readonly-v1" | "bug-hunt-policy-v2";
-  // Audit record written at start (policy v2 only); never the source of permission.
-  authorization?: { origin: string; originCheck?: { status: BugHuntOriginCheckStatus; source: "server_registry"; checkedAt: string } };
+  policyVersion: "fixture-v1" | "read-only-v1" | "open-readonly-v1" | "bug-hunt-policy-v2" | "bug-hunt-policy-v3";
+  // Audit record written at start (policy v3 only); never the source of permission.
+  authorization?: BugHuntAuthorization;
 };
 export type BugHuntStart<S extends string = "handoff_pending"> = {
   runId: string; status: S; snapshotId: string; snapshotHash: string; replay: boolean;
@@ -149,8 +147,6 @@ export type BugHuntProductionRun = Omit<BugHuntRun<BugHuntStatus>, "result"> & {
 };
 export type BugHuntProductionStart = BugHuntStart<BugHuntStatus> & {
   deliveryStatus?: z.infer<typeof bugHuntDeliveryStatus>;
-  // Present only when the run was created but dispatch was refused (ORIGIN_NOT_TRUSTED after start).
-  error?: { code: string; message: string };
 };
 export const bugHuntListRunsQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(50).default(20), before: z.iso.datetime({ offset: true }).optional(),
@@ -166,16 +162,12 @@ export const BUG_HUNT_ENDPOINTS = {
   retry: "/api/v1/bug-hunts/runs/{runId}/retry", reconcile: "/api/v1/bug-hunts/runs/{runId}/reconcile",
   callback: "/api/v1/callbacks/bug-hunt", upload: "/api/v1/callbacks/bug-hunt/runs/{runId}/report",
   download: "/api/v1/bug-hunts/runs/{runId}/report.xlsx",
-  originChecks: "/api/v1/bug-hunts/origin-checks",
 } as const;
 export const BUG_HUNT_ERRORS = {
   SETUP_REQUIRED: 503, WEBHOOK_UNCONFIGURED: 503, DATABASE_UNAVAILABLE: 503, ROUTE_NOT_FOUND: 404,
   AUTH_REQUIRED: 401, MEMBERSHIP_REQUIRED: 403, NOT_FOUND: 404, SCOPE_DENIED: 422, INVALID_TARGETS: 422,
   EMPTY_SCOPE: 422, SCAN_UNAVAILABLE: 422, REVISION_CONFLICT: 409, IDEMPOTENCY_CONFLICT: 409,
   DISPATCH_IN_PROGRESS: 409, ACTION_NOT_ALLOWED: 409, UNAUTHORIZED_CALLBACK: 401,
-  // Not the same as ORIGIN_NOT_ALLOWED (403, CSRF Origin header): this one means the *target* origin
-  // is not in the trusted-origin registry for dummy submit.
-  ORIGIN_NOT_TRUSTED: 422,
   EVENT_CONFLICT: 409, TERMINAL_CONFLICT: 409, INVALID_REQUEST: 400, HOST_NOT_ALLOWED: 403, ORIGIN_NOT_ALLOWED: 403,
   MACHINE_REQUEST_REQUIRED: 403, METHOD_NOT_ALLOWED: 405, MULTIPART_REQUIRED: 415, INVALID_MULTIPART: 400, BODY_TOO_LARGE: 413, INVALID_CALLBACK: 400, ARTIFACT_CONFLICT: 409, ARTIFACT_NOT_READY: 409,
   ARTIFACT_STORAGE_UNAVAILABLE: 503, ARTIFACT_INTEGRITY_FAILED: 503, INVALID_WORKBOOK: 422, HASH_MISMATCH: 422,
@@ -187,15 +179,9 @@ export const BUG_HUNT_REPORT_TEMPLATE = {
   zeroBugMessage: BUG_HUNT_ZERO_MESSAGE,
 } as const;
 
-// Origin trust (migration 022). Preflight shows registry state only; run authorization is re-read at dispatch.
-export const BUG_HUNT_ORIGIN_CHECK_STATUSES = ["verified_staging", "production", "unverified", "legacy_snapshot"] as const;
-export type BugHuntOriginCheckStatus = typeof BUG_HUNT_ORIGIN_CHECK_STATUSES[number];
-export const bugHuntOriginCheckRequest = z.strictObject({ startUrl: bugHuntPublicUrl });
-export type BugHuntOriginCheck = { origin: string | null; status: "verified_staging" | "unverified" };
-export type BugHuntAuthorization = {
-  mode: "readonly" | "staging_dummy_submit"; origin: string | null;
-  originCheck: { status: BugHuntOriginCheckStatus; source: "server_registry"; checkedAt: string };
-};
+// Policy v3: no origin registry or per-run opt-in. A run is "dummy_submit" for any non-production
+// environment and "readonly" for production or a legacy snapshot; the claim cannot raise that.
+export type BugHuntAuthorization = { mode: "dummy_submit" | "readonly"; origin: string | null };
 export const bugHuntDispatchCommand = z.strictObject({});
 export const bugHuntReportUploadFields = z.strictObject({ file: z.instanceof(File), sha256: z.string().regex(/^[a-f0-9]{64}$/) });
 export type BugHuntCallbackResponse = { runId: string; status: BugHuntStatus; replay: boolean; applied: boolean };
