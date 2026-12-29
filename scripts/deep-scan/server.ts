@@ -25,6 +25,7 @@ export function createWorkerServer(jobs: Pick<ScanJobs, "execute" | "peek">, sec
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Content-Type", "application/json");
     try {
+      if (req.method === "GET" && req.url === "/healthz") return void res.end(JSON.stringify({ ok: true }));
       if (req.method !== "POST" || req.url !== "/v1/deep-scan" ||
           !/^application\/json\s*(?:;.*)?$/i.test(String(req.headers["content-type"] ?? ""))) throw new Rejected(404);
       const ts = String(req.headers["x-qa-deepscan-timestamp"] ?? "");

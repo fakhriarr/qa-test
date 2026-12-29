@@ -17,7 +17,7 @@ Menelusuri situs dari satu URL awal dengan Chrome, termasuk halaman di balik log
    ```
 
 Variabel worker yang opsional: `QA_SCAN_PORT` (default 9443), `QA_SCAN_CHROME_PATH`, `QA_SCAN_TLS_KEY` + `QA_SCAN_TLS_CERT`.
-Worker hanya mendengarkan di loopback. Untuk dashboard yang berjalan di server lain, pasang tunnel HTTPS terautentikasi di depannya
+Worker hanya mendengarkan di loopback. `GET /healthz` menjawab `{"ok":true}` untuk tunnel/monitor. Untuk dashboard yang berjalan di server lain, pasang tunnel HTTPS terautentikasi di depannya
 (`QA_DEEP_SCAN_CF_CLIENT_ID`/`_SECRET` didukung). Tanpa flag, Bug Hunt memakai pemindaian lama. Jika worker mati, dashboard
 memakai pemindaian cepat dan menandai hasilnya parsial.
 

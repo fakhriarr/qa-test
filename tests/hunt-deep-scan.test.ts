@@ -359,6 +359,10 @@ describe("Deep Scan in real Chrome against a local HTTPS site", chrome, () => {
     };
     assert.equal((await send("{}", "wrong-secret")).status, 401);
     assert.equal((await send("{}")).status, 400);
+    // Liveness for tunnels and monitors, without exposing worker state.
+    const health = await fetch(url + "/healthz");
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), { ok: true });
     // Content-Type may carry parameters; another type is refused.
     const signed = (body: string, ts: string, type = "application/json") => fetch(url + "/v1/deep-scan", { method: "POST",
       headers: { "content-type": type, "x-qa-deepscan-timestamp": ts,
