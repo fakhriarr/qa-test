@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ScanCounts, ScanProgressPanel, type ScanDecision } from "@/components/hunt-scan-progress";
+import { isPartial, scanReasons, type ScanUpdate } from "@/contracts/hunt-scan";
 import { Checkbox } from "@/components/affect/checkbox";
 import { EmptyState } from "@/components/affect/empty-state";
 import { Spinner } from "@/components/affect/spinner";
@@ -106,12 +108,18 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const [linkedRunError, setLinkedRunError] = useState("");
   const [step, setStep] = useState(0);
   const [stepError, setStepError] = useState("");
-  const [brief, setBrief] = useState(emptyBrief);
+  const initialBrief = {
+    ...emptyBrief,
+    environmentId: environments.find(e => e.environmentId === "other")?.environmentId ?? environments[0]?.environmentId ?? "",
+  };
+  const [brief, setBrief] = useState(initialBrief);
   const [prohibitions, setProhibitions] = useState<string[]>([]);
   const [instructions, setInstructions] = useState<string[]>([]);
   const [pending, setPending] = useState(emptyPending);
   const [targets, setTargets] = useState<Target[]>([]);
-  const [scanInfo, setScanInfo] = useState<Pick<Scan, "partial" | "warnings"> | null>(null);
+  const [scanInfo, setScanInfo] = useState<(Pick<Scan, "partial" | "warnings"> & Pick<Partial<ScanUpdate>, "stats">) | null>(null);
+  const [progress, setProgress] = useState<ScanUpdate | null>(null);
+  const decision = useRef<((choice: ScanDecision) => void) | null>(null);
   const [issue, setIssue] = useState<{ operation: Operation; message: string } | null>(null);
   const [conflict, setConflict] = useState(false);
   const [retryStart, setRetryStart] = useState(false);
@@ -202,7 +210,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       setIssue({ operation: task, message: friendlyError(error) });
     } finally {
       request.current = null;
-      if (!signal.aborted) setOperation(null);
+      if (!context?.signal.aborted) setOperation(null);
     }
   }
 
@@ -236,6 +244,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function goTo(index: number, skipValidation = false) {
+    if (operation === "scan") return;
     if (!skipValidation) {
       for (let cursorIndex = 0; cursorIndex < index; cursorIndex++) {
         const problem = stepIssue(cursorIndex);
@@ -299,20 +308,78 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
 
   function scan() {
     const { targets: _selectedTargets, ...nextBrief } = scopeFrom(requestBrief, prohibitions, instructions, targets);
-    if (editorLocked || !validate("scan", { ...nextBrief, targets: [] })) return;
+    if (editorLocked) return;
+    if (!validate("scan", { ...nextBrief, targets: [] })) {
+      if (step === 0) setStepError(stepIssue(0) ?? "Periksa batasan draf.");
+      return;
+    }
     setScanInfo(null);
     setStepError("");
+    setStep(1);
+    focusHeading();
     void perform("scan", async signal => {
       const current = await saveDraft(nextBrief, signal);
-      const result = await client.scan(current.draftId, current.revision, signal);
       if (signal.aborted) return;
+      const job = { scanId: crypto.randomUUID(), revision: current.revision };
+      let done = false;
+      let stats: ScanUpdate["stats"] | undefined;
+      const deepScan = client.deepScan;
+      let result: Scan | undefined;
+      try {
+        let update = deepScan
+          ? await deepScan(current.draftId, { ...job, action: "begin" }, signal)
+          : await client.scan(current.draftId, current.revision, signal);
+        while ("status" in update) {
+          if (signal.aborted || update.status === "cancelled") return;
+          if (update.status === "finished") {
+            done = true;
+            stats = update.stats;
+            result = { scanId: update.scanId, revision: update.revision, targets: update.targets,
+              partial: isPartial(update.reasons), warnings: update.reasons.map(reason => scanReasons[reason]) };
+            break;
+          }
+          setProgress(update);
+          const choice = await waitForScan(update, signal);
+          if (!choice || signal.aborted || !deepScan) return;
+          // Keep the login form mounted while polling, or typed values would be lost.
+          if (choice.action !== "poll") setProgress({ ...update, status: "running", publicKey: undefined });
+          update = await deepScan(current.draftId, { ...job, ...choice }, signal);
+        }
+        if (!("status" in update)) {
+          done = true;
+          result = update;
+        }
+      } finally {
+        setProgress(null);
+        if (!done && deepScan) {
+          void deepScan(current.draftId, { ...job, action: "cancel" }, AbortSignal.timeout(5000)).catch(() => {});
+        }
+      }
+      if (signal.aborted || !result) return;
       const merged = mergeScanTargets(targets, result.targets);
       draft.current = { ...current, revision: result.revision };
       setTargets(merged.targets);
       setScanInfo({
+        stats,
         partial: result.partial || merged.omitted,
         warnings: merged.omitted ? [...result.warnings, "Sebagian kandidat tidak masuk dalam batas 100 target."] : result.warnings,
       });
+    });
+  }
+
+  function waitForScan(update: ScanUpdate, signal: AbortSignal) {
+    type Next = ScanDecision | { action: "poll" } | null;
+    return new Promise<Next>(resolve => {
+      function complete(choice: Next) {
+        clearTimeout(timer);
+        decision.current = null;
+        signal.removeEventListener("abort", abort);
+        resolve(choice);
+      }
+      const abort = () => complete(null);
+      const timer = setTimeout(() => complete({ action: "poll" }), update.status === "running" ? 700 : 20_000);
+      signal.addEventListener("abort", abort, { once: true });
+      decision.current = complete;
     });
   }
 
@@ -409,7 +476,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     if (request.current) return;
     clearLinkedRun();
     setStarted(null); setRun(null); draft.current = null; attempt.current = null;
-    setBrief(emptyBrief); setProhibitions([]); setInstructions([]); setPending(emptyPending); setTargets([]); setScanInfo(null);
+    setBrief(initialBrief); setProhibitions([]); setInstructions([]); setPending(emptyPending); setTargets([]); setScanInfo(null);
     setConflict(false); setRetryStart(false); setIssue(null); setStepError(""); setSavedNotice("");
     setStep(0); setView("wizard");
   }
@@ -631,6 +698,11 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                   </div>
                 </div>
 
+                <Button type="button" variant="primary" size="lg" onClick={scan}
+                  disabled={editorLocked || !brief.startUrl.trim()}>
+                  Scan target
+                </Button>
+
                 {targets.length > 0 && (
                   <p className="banner banner-info mb-0">
                     Saat ini ada <strong>{targets.length} target</strong> tersimpan untuk URL ini. Mengubah URL awal atau environment akan mereset daftar target.
@@ -652,6 +724,18 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                   {bookmarkHref && <ScanImportHint href={bookmarkHref} />}
                 </div>
 
+                {operation === "scan" && (
+                  <ScanProgressPanel
+                    update={progress}
+                    origin={new URL(brief.startUrl.trim()).origin}
+                    decide={choice => decision.current?.(choice)}
+                    cancel={() => {
+                      request.current?.abort();
+                      setScanInfo({ partial: true, warnings: [scanReasons.cancelled] });
+                    }}
+                  />
+                )}
+
                 {issue?.operation === "scan" && (
                   <div className="banner banner-error" role="alert">
                     <strong>Scan gagal</strong>
@@ -661,11 +745,12 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                   </div>
                 )}
 
-                <div className="banner banner-info"><LoginGatedNote /></div>
+                {!scanInfo?.stats && !operation && <div className="banner banner-info"><LoginGatedNote /></div>}
 
                 {scanInfo && (
                   <div className={`banner ${scanInfo.partial || scanInfo.warnings.length > 0 ? "banner-warn" : "banner-info"}`} role="status">
                     <strong>{scanInfo.partial ? "Hasil scan parsial" : scanInfo.warnings.length > 0 ? "Scan selesai dengan peringatan" : "Scan selesai"}</strong>
+                    {scanInfo.stats && <ScanCounts stats={scanInfo.stats} />}
                     {scanInfo.warnings.map((warning, index) => <p key={index} data-testid="scan-warning">{warning}</p>)}
                     {scanInfo.partial && <p>Tinjau kandidat dan tambahkan target yang terlewat secara manual.</p>}
                   </div>

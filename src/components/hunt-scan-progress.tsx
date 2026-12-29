@@ -1,0 +1,125 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Button } from "@/components/affect/button";
+import { Spinner } from "@/components/affect/spinner";
+import { TextField } from "@/components/affect/text-field";
+import type { ScanUpdate } from "@/contracts/hunt-scan";
+
+export function ScanCounts({ stats }: Pick<ScanUpdate, "stats">) {
+  return (
+    <p className="tabular-nums" data-testid="scan-counts">
+      URL ditemukan {stats.discovered} · dikunjungi {stats.visited} · dilewati {stats.skipped}
+    </p>
+  );
+}
+
+export type ScanDecision = { action: "finish" } | { action: "resume"; envelope: string };
+
+const reasonText: Partial<Record<NonNullable<ScanUpdate["reason"]>, string>> = {
+  invalid: "Login belum berhasil. Periksa username dan password, lalu coba lagi.",
+  expired: "Sesi login habis. Login ulang untuk melanjutkan scan yang sama.",
+};
+
+/** Encrypts the login for the worker. Only the worker holds the private key, and it opens one envelope. */
+async function seal(publicKey: string, clear: Uint8Array<ArrayBuffer>) {
+  const key = await crypto.subtle.importKey("spki", Uint8Array.from(atob(publicKey), char => char.charCodeAt(0)),
+    { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
+  return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.encrypt({ name: "RSA-OAEP" }, key, clear))));
+}
+
+function LoginForm({ publicKey, origin, reason, decide }: {
+  publicKey: string; origin: string; reason: ScanUpdate["reason"]; decide: (choice: ScanDecision) => void;
+}) {
+  // Uncontrolled on purpose: the values never enter the draft, a request body or a form submission.
+  const user = useRef<HTMLInputElement>(null);
+  const pass = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const notice = error || (reason && reasonText[reason]);
+
+  async function submit() {
+    if (!user.current || !pass.current || busy) return;
+    if (!user.current.reportValidity() || !pass.current.reportValidity()) return;
+    const clear = new TextEncoder().encode(JSON.stringify({ user: user.current.value, password: pass.current.value }));
+    if (clear.byteLength > 318) {
+      setError("Gabungan username dan password terlalu panjang.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const envelope = await seal(publicKey, clear);
+      if (user.current) user.current.value = "";
+      if (pass.current) pass.current.value = "";
+      decide({ action: "resume", envelope });
+    } catch {
+      setError("Enkripsi tidak tersedia di browser ini. Buka dashboard lewat HTTPS.");
+      setBusy(false);
+    } finally {
+      clear.fill(0);
+    }
+  }
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    void submit();
+  };
+
+  return (
+    <div className="mt-[12px]" role="group" aria-label="Login untuk Deep Scan">
+      {notice && <p className="banner banner-error" role="alert">{notice}</p>}
+      <p>
+        Sebagian halaman <strong className="mono">{origin}</strong> meminta login. Gunakan akun uji.
+        Isian dienkripsi, dipakai sekali untuk login, dan tidak disimpan. Sesinya ditutup saat scan selesai.
+      </p>
+      <div className="two-col-fields mt-[12px] max-md:grid-cols-1">
+        <TextField ref={user} label="Username atau email" autoComplete="off" autoCapitalize="none" spellCheck={false}
+          required maxLength={160} disabled={busy} onKeyDown={onKeyDown} />
+        <TextField ref={pass} label="Password" type="password" autoComplete="off"
+          required maxLength={192} disabled={busy} onKeyDown={onKeyDown} />
+      </div>
+      <div className="mt-[14px]">
+        <Button type="button" variant="primary" disabled={busy} onClick={() => void submit()}>Login dan lanjutkan scan</Button>
+      </div>
+    </div>
+  );
+}
+
+export function ScanProgressPanel({ update, origin, decide, cancel }: {
+  update: ScanUpdate | null;
+  origin: string;
+  decide: (choice: ScanDecision) => void;
+  cancel: () => void;
+}) {
+  const login = update?.status === "login" && update.publicKey;
+  const manual = update?.status === "manual";
+  return (
+    <section className={`banner ${login || manual ? "banner-warn" : "banner-info"}`} aria-label="Progres Deep Scan">
+      <div role="status">
+        <strong className="inline-flex items-center gap-[8px]">
+          {!login && !manual && <Spinner size={14} />}
+          {manual ? "Perlu login manual" : login ? "Perlu login" : "Memindai halaman…"}
+        </strong>
+        {update && <ScanCounts stats={update.stats} />}
+      </div>
+      {manual && (
+        <p>
+          {update.reason === "attempts"
+            ? "Login gagal 3 kali, jadi percobaan dihentikan agar akun tidak terkunci. "
+            : "Halaman ini memakai SSO, MFA, CAPTCHA, atau formulir yang tidak standar. "}
+          Pakai hasil yang sudah ada, lalu tambahkan target manual atau gunakan QA Scan Import dari browser yang sudah login.
+        </p>
+      )}
+      {login && <LoginForm key={login} publicKey={login} origin={origin} reason={update.reason} decide={decide} />}
+      <div className="flex flex-wrap gap-[8px] mt-[12px]">
+        {(login || manual) && (
+          <Button type="button" variant="secondary" onClick={() => decide({ action: "finish" })}>
+            {login ? "Lewati login, pakai hasil saat ini" : "Pakai hasil saat ini"}
+          </Button>
+        )}
+        <Button type="button" variant="secondary" onClick={cancel}>Batalkan scan</Button>
+      </div>
+    </section>
+  );
+}

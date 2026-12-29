@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   BUG_HUNT_FIXTURE, bugHuntListRunsQuery, bugHuntFixtureResult, bugHuntIdempotencyKey, bugHuntRevision, createBugHuntDraft, replaceBugHuntDraft,
 } from "../contracts/bug-hunt";
+import { scanCommand } from "../contracts/hunt-scan";
 import { createSession } from "./auth";
 import { boundedBytes, parse, rawJsonBody, trustedRequest } from "./boundary";
 import { BugHuntFixtureStore } from "./bug-hunt";
@@ -11,6 +12,7 @@ import { BugHuntPersistentStore, handleBugHuntMachine } from "./bug-hunt-persist
 import { bugHuntSha } from "./bug-hunt-xlsx";
 import { readConfig } from "./config";
 import { assert, Fault } from "./errors";
+import { deepScan } from "./hunt-scan";
 import { TESTING_XLSX_MAX_BYTES } from "./testing-xlsx";
 
 const base = "/api/v1/bug-hunts";
@@ -90,8 +92,13 @@ async function handleOwnedRequest(request: Request, url: URL, ownerId: string, s
     const draftId = parse(uuid, draft[1]);
     if (draft[2] === "scans") {
       assert(method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
-      const { revision } = await body(request, bugHuntRevision);
+      const input = await body(request, z.union([bugHuntRevision, scanCommand]));
+      const { revision } = input;
       requireSupportedRevision(store, revision);
+      if ("action" in input && process.env.QA_BUG_HUNT_DEEP_SCAN === "1" && store instanceof BugHuntPersistentStore) {
+        return reply(await deepScan(store, ownerId, draftId, input));
+      }
+      assert(!("action" in input) || input.action === "begin", 409, "SCAN_EXPIRED", "Scan sudah berakhir.");
       return reply(await store.scan(ownerId, draftId, revision));
     }
     if (draft[2] === "runs") {

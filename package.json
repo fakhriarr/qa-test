@@ -11,6 +11,8 @@
     "build": "next build --webpack",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
+    "test:deep-scan": "QA_TEST_CHROMIUM=1 tsx --test tests/hunt-deep-scan.test.ts",
+    "scan:worker": "tsx scripts/deep-scan/worker.ts",
     "check:source": "node scripts/check-source.mjs",
     "check:lock": "node scripts/check-lock.mjs"
   },
@@ -29,6 +31,7 @@
     "@types/node": "22.20.6",
     "@types/react": "19.3.1",
     "@types/react-dom": "19.3.0",
+    "playwright-core": "1.66.0",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.15",
     "typescript": "5.9.3"

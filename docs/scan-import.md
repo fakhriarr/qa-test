@@ -24,6 +24,8 @@ Server hanya memvalidasi dan menyimpan — tidak ada crawling dari container.
 `BugHuntPersistentStore.scan` membaca `qa_bug_hunt_scan_imports` **lebih dulu** (sebelum fast scan
 dan Deep Scan worker). Bila baris ada untuk `startUrl` draf dan `finalUrl` se-origin, inventaris
 dibangun dari import (`buildDeepScanInventory`) dengan warning provenance + tanggal impor.
+Saat Deep Scan aktif (`QA_BUG_HUNT_DEEP_SCAN=1`), worker tetap berjalan dan kandidat dari import
+ditambahkan ke hasilnya tanpa duplikat. Lihat [deep-scan.md](deep-scan.md).
 Import kedaluwarsa tidak di-TTL: klik bookmarklet lagi = refresh (upsert).
 
 ## Migrasi & environment

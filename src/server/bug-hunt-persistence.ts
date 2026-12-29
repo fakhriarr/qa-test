@@ -286,13 +286,25 @@ export class BugHuntPersistentStore {
     return { draftId: draft.draft_id, revision: draft.revision, brief: draft.brief, targets: draft.targets };
   }
 
+  async scanScope(draftId: string, revision: number) {
+    const row = scopeSchema.safeParse(await this.rpc<unknown>("qa_bug_hunt_scan_scope", { p_id: draftId, p_revision: revision }));
+    assert(row.success && new URL(row.data.startUrl).origin === row.data.origin,
+      422, "SCOPE_DENIED", "Cakupan scan tidak valid.");
+    return row.data;
+  }
+
+  /** Candidates the user captured with the bookmarklet, when they belong to this start address. */
+  async importedInventory(startUrl: string, revision: number): Promise<BugHuntScan | null> {
+    const start = new URL(startUrl);
+    const imported = await this.readScanImport(start.href).catch(() => null);
+    if (!imported) return null;
+    const final = new URL(imported.finalUrl);
+    if (final.origin !== start.origin || isLoginWall(start, final, imported.hasPasswordField === true)) return null;
+    return buildDeepScanInventory(imported, start, revision);
+  }
+
   async scan(_ownerId: string, draftId: string, revision: number): Promise<BugHuntScan> {
-    const resolveScope = async () => {
-      const row = scopeSchema.safeParse(await this.rpc<unknown>("qa_bug_hunt_scan_scope", { p_id: draftId, p_revision: revision }));
-      assert(row.success && new URL(row.data.startUrl).origin === row.data.origin,
-        422, "SCOPE_DENIED", "Cakupan scan tidak valid.");
-      return row.data;
-    };
+    const resolveScope = () => this.scanScope(draftId, revision);
     const scope = await resolveScope(), start = new URL(scope.startUrl);
     let result: BugHuntScan | null = null;
     // A bookmarklet import (real DOM pushed from the laptop browser) wins over server-side

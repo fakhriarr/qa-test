@@ -150,9 +150,10 @@ test("client membaca run tanpa memanggil origin-checks dan mempertahankan policy
 test("copy login-gated tampil di langkah awal; warning scan server tidak ditelan; tidak ada penyimpanan kredensial", () => {
   const markup = renderToStaticMarkup(createElement(BugHuntWorkspace, {
     client: bugHuntClient, environments: [{ environmentId: "staging", name: "Staging" }] }));
-  assert.ok(markup.includes("Halaman di balik login: tambahkan sebagai target manual atau gunakan QA Scan Import."));
-  assert.ok(markup.includes("Jangan masukkan username, password, token, atau cookie — Bug Analyst memakai login yang tersimpan di sisinya."));
-  assert.equal(LOGIN_GATED_COPY, "Halaman di balik login: tambahkan sebagai target manual atau gunakan QA Scan Import. Jangan masukkan username, password, token, atau cookie — Bug Analyst memakai login yang tersimpan di sisinya.");
+  assert.ok(markup.includes(LOGIN_GATED_COPY));
+  assert.match(markup, /Scan target/);
+  assert.match(LOGIN_GATED_COPY, /formulir login khusus Deep Scan/);
+  assert.match(LOGIN_GATED_COPY, /Jangan masukkan username, password, token, atau cookie ke draf/);
   const source = readFileSync(new URL("../src/components/bug-hunt-workspace.tsx", import.meta.url), "utf8");
   assert.match(source, /scanInfo\.warnings\.map/);
   assert.match(source, /data-testid="scan-warning"/);

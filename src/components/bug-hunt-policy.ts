@@ -23,8 +23,8 @@ export const focusDescription: Record<BugHuntFocus, string> = {
 };
 
 export const LOGIN_GATED_COPY =
-  "Halaman di balik login: tambahkan sebagai target manual atau gunakan QA Scan Import. " +
-  "Jangan masukkan username, password, token, atau cookie — Bug Analyst memakai login yang tersimpan di sisinya.";
+  "Jika diminta, gunakan formulir login khusus Deep Scan. Sesi scan berakhir saat pemindaian selesai. " +
+  "Jangan masukkan username, password, token, atau cookie ke draf atau target manual.";
 
 export { BUG_HUNT_CREDENTIALS_MESSAGE };
 

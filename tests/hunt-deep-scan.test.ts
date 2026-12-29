@@ -1,0 +1,303 @@
+import assert from "node:assert/strict";
+import { createHmac, createPublicKey, publicEncrypt, randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import { after, before, describe, test } from "node:test";
+import type { Browser } from "playwright-core";
+import { isPartial, scanCommand, type ScanRequest, type ScanUpdate, scanUpdate } from "../src/contracts/hunt-scan";
+import type { BugHuntScan, BugHuntTarget } from "../src/contracts/bug-hunt";
+import type { BugHuntPersistentStore } from "../src/server/bug-hunt-persistence";
+import { callDeepScanWorker, readDeepScanConfig } from "../src/server/discovery";
+import { deepScan, mergeImported } from "../src/server/hunt-scan";
+import type { Limits } from "../scripts/deep-scan/crawl";
+import { ScanJobs } from "../scripts/deep-scan/jobs";
+import { createWorkerServer, launchBrowser } from "../scripts/deep-scan/server";
+import { pageUrl, publicConnection, readable, Secrets, tokenLike } from "../scripts/deep-scan/transport";
+import { account, origin, password, startSite, wrong } from "./fixtures/deep-scan-site";
+
+const reads = (path: string) => readable(new URL(path, origin));
+const chrome = { skip: process.env.QA_TEST_CHROMIUM !== "1" && "Set QA_TEST_CHROMIUM=1 with Chrome and OpenSSL available", concurrency: true };
+
+test("scope: only same-origin, read-like page addresses become candidates", () => {
+  const skip = (raw: string) => { const result = pageUrl(raw, origin, origin); return "skip" in result ? result.skip : result.url.href; };
+  assert.equal(skip("/about#team"), origin + "/about");
+  assert.equal(skip("/produk/caf%C3%A9"), origin + "/produk/caf%C3%A9");
+  for (const raw of ["http://fixture.acme.org/", "https://127.0.0.1/", "//external.acme.org/", "https://user:pw@fixture.acme.org/", "javascript:alert(1)"]) assert.equal(skip(raw), "external");
+  for (const raw of ["/logout", "/sign-out", "/orders/delete/2", "/deleteOrder", "/user/hapus", "/a%2flogout", "/%256cogout"]) assert.equal(skip(raw), "unsafe");
+  assert.equal(skip("/list?page=2"), "query");
+  assert.equal(skip("/a.pdf"), "type");
+  for (const path of ["/api/x?action=delete", "/x?_method=delete", "/api/logout", "/x?do=reset+password"]) assert.equal(reads(path), false);
+  for (const path of ["/updates", "/payment-methods", "/api/orders?status=open"]) assert.equal(reads(path), true);
+});
+
+test("secrets: recognised in text without being stored, ordinary identifiers stay usable", () => {
+  const secrets = new Secrets();
+  secrets.add(password, true);
+  secrets.add("admin", false);
+  assert.ok(secrets.has("Halo " + password + "!") && secrets.has("Panel ADMIN") && !secrets.has("/admin", true));
+  assert.ok(!JSON.stringify(secrets).includes(password));
+  assert.ok(tokenLike("eyJhbGciOiJIUzI1") && tokenLike("aB3".repeat(12)) && tokenLike("0f".repeat(16)));
+  assert.ok(!tokenLike(randomUUID()) && !tokenLike("cara-mengatur-lingkungan-produksi-2026"));
+});
+
+test("contract: plain credentials and private hosts are rejected before any work starts", async () => {
+  assert.equal(scanCommand.safeParse({ action: "resume", revision: 1, scanId: randomUUID(), user: account, password }).success, false);
+  await assert.rejects(publicConnection("https://localhost", AbortSignal.timeout(3000)));
+  assert.ok(readDeepScanConfig({ QA_DEEP_SCAN_URL: "http://127.0.0.1:9443", QA_DEEP_SCAN_SECRET: "x" }));
+  assert.equal(readDeepScanConfig({ QA_DEEP_SCAN_URL: "http://worker.acme.org", QA_DEEP_SCAN_SECRET: "x" }), null);
+  assert.equal(isPartial(["unsafe", "query", "type", "imported"]), false);
+  assert.equal(isPartial(["unsafe", "pages"]), true);
+});
+
+const target = (url: string, extra: Partial<BugHuntTarget> = {}): BugHuntTarget =>
+  ({ id: randomUUID(), kind: "page", parentId: null, label: url, url, locator: null, source: "scan", selected: false, ...extra });
+
+test("import: bookmarklet candidates join the scan result once, under the right page", () => {
+  const page = target(origin + "/"), mine = target(origin + "/"), extra = target(origin + "/sso-only");
+  const update: ScanUpdate = { scanId: randomUUID(), revision: 1, status: "finished", stats: { discovered: 1, visited: 1, skipped: 0 }, reasons: [], targets: [page] };
+  const imported: BugHuntScan = { scanId: randomUUID(), revision: 1, partial: true, warnings: [],
+    targets: [mine, extra, target(origin + "/", { kind: "section", label: "Hero", parentId: mine.id })] };
+  const merged = scanUpdate.parse(mergeImported(update, imported));
+  assert.deepEqual(merged.targets.map(item => item.url), [page.url, extra.url, page.url]);
+  assert.equal(merged.targets[2].parentId, page.id);
+  assert.deepEqual(merged.reasons, ["imported"]);
+  assert.equal(mergeImported(merged, imported).targets.length, 3);
+});
+
+test("api: an unreachable worker falls back to the quick scan and says so", async () => {
+  const saved = { ...process.env };
+  Object.assign(process.env, { QA_DEEP_SCAN_URL: "http://127.0.0.1:9", QA_DEEP_SCAN_SECRET: "s".repeat(32) });
+  try {
+    const quick: BugHuntScan = { scanId: randomUUID(), revision: 1, partial: true, warnings: [], targets: [target(origin + "/")] };
+    const store = { scanScope: async () => ({ revision: 1, origin, startUrl: origin + "/" }), scan: async () => quick } as unknown as BugHuntPersistentStore;
+    const command = { action: "begin" as const, scanId: randomUUID(), revision: 1 };
+    const result = scanUpdate.parse(await deepScan(store, "owner", "draft", command));
+    assert.deepEqual([result.status, result.reasons, result.targets.length], ["finished", ["fallback"], 1]);
+    await assert.rejects(deepScan(store, "owner", "draft", { ...command, action: "poll" }), { code: "SCAN_UNAVAILABLE" });
+  } finally {
+    process.env = saved;
+  }
+});
+
+describe("Deep Scan in real Chrome against a local HTTPS site", chrome, () => {
+  let browser: Browser, site: Awaited<ReturnType<typeof startSite>>;
+  const open: ScanJobs[] = [];
+  before(async () => { [browser, site] = await Promise.all([launchBrowser(), startSite()]); });
+  after(async () => {
+    await Promise.all(open.map(jobs => jobs.shutdown()));
+    assert.equal(browser.contexts().length, 0, "every isolated context is closed");
+    assert.deepEqual(site.leaks, [], "nothing left Chrome outside the transport");
+    // Across all scans: the login endpoints are the only thing that was ever written to.
+    const writes = site.log.filter(line => !line.startsWith("GET "));
+    assert.ok(writes.length > 0 && writes.every(line => line === "POST /session" || line === "POST /api/login"), writes.join());
+    assert.ok(!site.log.some(line => /logout|delete|mutate|evil/i.test(line)));
+    assert.ok(!site.log.some(line => [password, wrong, account].some(value => decodeURIComponent(line).includes(value))));
+    await browser.close();
+    site.close();
+  });
+
+  function worker(limits?: Partial<Limits>, idle?: number) {
+    const jobs = new ScanJobs(browser, { connect: async () => ({ address: "127.0.0.1", port: site.port, ca: site.ca }), limits, idle });
+    open.push(jobs);
+    return jobs;
+  }
+
+  function scan(path: string, jobs = worker()) {
+    const scanId = randomUUID(), seen: ScanUpdate[] = [];
+    const run = async (command: ScanRequest["command"], scope = "a".repeat(64)) => {
+      const update = scanUpdate.parse(await jobs.execute({ scope, url: origin + path, command }));
+      seen.push(update);
+      return update;
+    };
+    const plain = (action: "begin" | "poll" | "cancel" | "finish") => run({ action, scanId, revision: 1 });
+    const settled = async () => {
+      for (let n = 0; n < 900; n++) {
+        const update = await plain("poll");
+        if (update.status !== "running") return update;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      throw new Error("Scan did not settle");
+    };
+    return {
+      seen, run, plain, settled, scanId,
+      begin: async () => { await plain("begin"); return settled(); },
+      login: async (update: ScanUpdate, pass = password) => {
+        const key = createPublicKey({ key: Buffer.from(update.publicKey!, "base64"), format: "der", type: "spki" });
+        const envelope = publicEncrypt({ key, oaepHash: "sha256" }, Buffer.from(JSON.stringify({ user: account, password: pass }))).toString("base64");
+        await run({ action: "resume", scanId, revision: 1, envelope });
+        await assert.rejects(run({ action: "resume", scanId, revision: 1, envelope }), "an envelope opens once");
+        return settled();
+      },
+    };
+  }
+  const pages = (update: ScanUpdate) => update.targets.filter(item => item.kind === "page" && !item.label.includes("belum dikunjungi")).map(item => new URL(item.url).pathname).sort();
+  const clean = (seen: ScanUpdate[]) => {
+    const text = JSON.stringify(seen);
+    for (const value of [password, JSON.stringify(password).slice(1, -1), encodeURIComponent(password), wrong, account, "csrf-1", "aB3aB3", ...site.secrets()]) {
+      assert.ok(!text.includes(value), "no credential, cookie or token in any response");
+    }
+  };
+
+  test("public pages first, wrong login, right login, then the private pages of the same scan", async () => {
+    const job = scan("/");
+    const wall = await job.begin();
+    assert.equal(wall.status, "login");
+    assert.equal(wall.reason, "required");
+    // Script-rendered links, a stylesheet-hidden link, a sitemap index and a page that only talks about SSO.
+    assert.equal(wall.stats.visited, 4);
+    assert.ok(!site.log.includes("GET /tersembunyi"));
+    assert.ok(!site.log.includes("GET /private/orders"));
+    await assert.rejects(job.run({ action: "poll", scanId: job.scanId, revision: 1 }, "b".repeat(64)), "another owner cannot see it");
+
+    const again = await job.login(wall, wrong);
+    assert.deepEqual([again.status, again.reason], ["login", "invalid"]);
+    assert.notEqual(again.publicKey, wall.publicKey);
+
+    const done = await job.login(again);
+    assert.equal(done.status, "finished");
+    assert.equal(done.scanId, wall.scanId);
+    assert.deepEqual(pages(done), ["/", "/about", "/docs", "/from-map", "/private", "/private/orders", "/private/orders/7"]);
+    assert.equal(done.stats.visited, 7);
+    assert.equal(done.stats.discovered, done.stats.visited + done.stats.skipped);
+    for (const reason of ["unsafe", "query", "type", "access"] as const) assert.ok(done.reasons.includes(reason), reason);
+    assert.ok(!done.reasons.includes("expired"), "a page closed to this account is not an expired session");
+    const inside = done.targets.find(item => item.kind === "page" && item.url === origin + "/private")!;
+    const children = done.targets.filter(item => item.parentId === inside.id);
+    assert.deepEqual(children.map(item => item.label), ["Dasbor", "Bagian 2", "Bagian 3", "Bagian 4", "Pesanan baru"]);
+    assert.equal(children.at(-1)!.locator, "#new-order");
+    assert.ok(done.targets.some(item => item.label === "Hubungi kami" && item.kind === "popup_trigger"));
+    assert.ok(done.targets.filter(item => item.selected).every(item => item.url === origin + "/"));
+    clean(job.seen);
+  });
+
+  test("a JavaScript login keeps its token in the isolated tab and reads data with GET only", async () => {
+    const job = scan("/spa");
+    const wall = await job.begin();
+    assert.equal(wall.status, "login");
+    const again = await job.login(wall, wrong);
+    assert.equal(again.reason, "invalid");
+    const done = await job.login(again);
+    assert.equal(done.status, "finished");
+    for (const path of ["/spa", "/spa/a", "/spa/b"]) assert.ok(pages(done).includes(path), path);
+    assert.ok(done.targets.some(item => item.label === "Data /spa/a"));
+    assert.ok(done.targets.some(item => item.label === "Bagian 2"), "a heading that shows the token gets a neutral name");
+    clean(job.seen);
+  });
+
+  test("an expired session pauses the scan, and a second login continues it", async () => {
+    const job = scan("/private/expire");
+    const wall = await job.begin();
+    const expired = await job.login(wall);
+    assert.deepEqual([expired.status, expired.reason], ["login", "expired"]);
+    const done = await job.login(expired);
+    assert.equal(done.status, "finished");
+    assert.ok(done.reasons.includes("expired"));
+    assert.ok(pages(done).includes("/private/after"));
+    clean(job.seen);
+  });
+
+  test("OTP, CAPTCHA, SSO and foreign form actions ask for a manual login and never offer a key", async () => {
+    await Promise.all(["/otp", "/captcha", "/sso", "/elsewhere"].map(async path => {
+      const job = scan(path);
+      const paused = await job.begin();
+      assert.deepEqual([paused.status, paused.publicKey], ["manual", undefined], path);
+      const done = await job.plain("finish");
+      assert.equal(done.status, "finished");
+      assert.ok(done.reasons.includes("manual"));
+    }));
+  });
+
+  test("a sign-up form is an ordinary page, not a login", async () => {
+    const done = await scan("/signup").begin();
+    assert.equal(done.status, "finished");
+  });
+
+  test("three failed logins stop further attempts", async () => {
+    const job = scan("/private");
+    let update = await job.begin();
+    for (let n = 0; n < 3; n++) update = await job.login(update, wrong);
+    assert.deepEqual([update.status, update.reason, update.publicKey], ["manual", "attempts", undefined]);
+    clean(job.seen);
+  });
+
+  test("partial results name the concrete limit", async () => {
+    const [many, deep, slow, denied, hang, skipped] = await Promise.all([
+      scan("/many/", worker({ pages: 3 })).begin(), scan("/deep/", worker({ depth: 2 })).begin(),
+      scan("/many/", worker({ duration: 1800 })).begin(), scan("/denied").begin(), scan("/hang").begin(),
+      (async () => { const job = scan("/private"); await job.begin(); return job.plain("finish"); })(),
+    ]);
+    assert.ok(many.reasons.includes("pages") && many.stats.visited === 3 && many.stats.skipped > 0);
+    assert.ok(many.targets.some(item => item.label.includes("belum dikunjungi") && !item.selected));
+    assert.ok(deep.reasons.includes("depth") && slow.reasons.includes("duration"));
+    // The start page is refused; the two sitemap pages are still read.
+    assert.deepEqual([denied.reasons, denied.stats], [["access"], { discovered: 3, visited: 2, skipped: 1 }]);
+    assert.ok(hang.reasons.includes("failed") && hang.stats.visited === 2);
+    assert.ok(skipped.reasons.includes("login"));
+    for (const update of [many, deep, slow, denied, hang, skipped]) assert.ok(isPartial(update.reasons));
+  });
+
+  test("cancelling, abandoning or waiting too long closes the session", async () => {
+    const cancelled = scan("/private");
+    await cancelled.begin();
+    assert.deepEqual([(await cancelled.plain("cancel")).status, (await cancelled.plain("poll").catch(error => error.status))], ["cancelled", 410]);
+    const abandoned = scan("/private", worker(undefined, 1500));
+    await abandoned.begin();
+    await new Promise(resolve => setTimeout(resolve, 3200));
+    await assert.rejects(abandoned.plain("poll").then(update => { if (update.reasons.includes("idle")) throw new Error("idle"); }));
+    const waited = scan("/private", worker({ loginWait: 300 }));
+    await waited.begin();
+    await new Promise(resolve => setTimeout(resolve, 600));
+    assert.ok((await waited.plain("poll")).reasons.includes("waited"));
+  });
+
+  test("signed HTTP worker: the dashboard code path, replay protection and the older request shape", async t => {
+    const secret = "k".repeat(40), saved = { ...process.env };
+    const output: string[] = [];
+    const write = process.stdout.write, writeError = process.stderr.write;
+    const server = createWorkerServer(worker(), secret);
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => { process.env = saved; server.closeAllConnections(); server.close(); });
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    Object.assign(process.env, { QA_DEEP_SCAN_URL: url, QA_DEEP_SCAN_SECRET: secret });
+    const store = { scanScope: async () => ({ revision: 1, origin, startUrl: origin + "/private" }), importedInventory: async () => null } as unknown as BugHuntPersistentStore;
+    const job = { scanId: randomUUID(), revision: 1 };
+    const until = async () => {
+      for (;;) {
+        const update = await deepScan(store, "owner", "draft", { ...job, action: "poll" });
+        if (update.status !== "running") return update;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    };
+    // Record and pass on: swallowing it would also hide the reports of parallel tests.
+    const tap = (original: typeof write) => function (this: unknown, ...args: Parameters<typeof write>) {
+      output.push(String(args[0]));
+      return original.apply(process.stdout, args);
+    } as typeof write;
+    process.stdout.write = tap(write.bind(process.stdout));
+    process.stderr.write = tap(writeError.bind(process.stderr));
+    let done: ScanUpdate;
+    try {
+      await deepScan(store, "owner", "draft", { ...job, action: "begin" });
+      const wall = await until();
+      const key = createPublicKey({ key: Buffer.from(wall.publicKey!, "base64"), format: "der", type: "spki" });
+      const envelope = publicEncrypt({ key, oaepHash: "sha256" }, Buffer.from(JSON.stringify({ user: account, password }))).toString("base64");
+      await deepScan(store, "owner", "draft", { ...job, action: "resume", envelope });
+      done = await until();
+    } finally {
+      process.stdout.write = write;
+      process.stderr.write = writeError;
+    }
+    assert.ok(pages(done).includes("/private/orders"));
+    assert.ok(![password, account].some(value => output.join("").includes(value)), "nothing is logged");
+    await assert.rejects(deepScan(store, "someone-else", "draft", { ...job, action: "poll" }), { code: "SCAN_EXPIRED" });
+
+    const send = (body: string, key = secret) => {
+      const ts = String(Math.floor(Date.now() / 1000));
+      return fetch(url + "/v1/deep-scan", { method: "POST", body, headers: { "content-type": "application/json", "x-qa-deepscan-timestamp": ts,
+        "x-qa-deepscan-signature": "sha256=" + createHmac("sha256", key).update(ts + "." + body).digest("hex") } });
+    };
+    assert.equal((await send("{}", "wrong-secret")).status, 401);
+    assert.equal((await send("{}")).status, 400);
+    const older = await callDeepScanWorker(origin + "/");
+    assert.ok(older?.links.includes(origin + "/docs"), JSON.stringify(older));
+  });
+});

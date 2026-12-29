@@ -49,6 +49,7 @@ ON CONFLICT (user_id) DO UPDATE SET active = EXCLUDED.active;
 | `QA_WEBHOOK_SECRET` | Ya (untuk dispatch/callback) | Signing secret non-kosong dari pengaturan OpenBot Routines (`QA Dashboard Webhook`) |
 | `QA_CALLBACK_SECRET` | Opsional | Secret khusus derivasi token callback; bila dikosongkan, sistem otomatis menurunkan subkey terpisah domain dari `QA_WEBHOOK_SECRET` memakai `HKDF-SHA256` sehingga `QA_WEBHOOK_SECRET` tidak pernah ikut terkirim keluar |
 | `QA_SCAN_IMPORT_TOKEN` | Untuk import bookmarklet | Token acak (mis. `openssl rand -hex 24`) sebagai header `x-qa-import-token` pada `POST /api/v1/scan-import`; kosong → endpoint impor `503`. Detail: [docs/scan-import.md](docs/scan-import.md) |
+| `QA_BUG_HUNT_DEEP_SCAN`, `QA_DEEP_SCAN_URL`, `QA_DEEP_SCAN_SECRET` | Untuk Deep Scan Bug Hunt | `1`, alamat worker (HTTPS, atau `http://127.0.0.1:<port>` di lokal), dan secret bersama minimal 32 karakter. Detail: [docs/deep-scan.md](docs/deep-scan.md) |
 
 Template `.env.example` sengaja kosong. Jangan menaruh secret di source code, log, atau chat.
 

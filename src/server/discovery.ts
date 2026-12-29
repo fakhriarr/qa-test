@@ -31,7 +31,7 @@ function unavailable() {
   return new Fault(422, "DISCOVERY_UNAVAILABLE", "Halaman HTML publik tidak dapat dibaca. Tambahkan URL manual.");
 }
 
-async function resolvePublicIPv4(hostname: string, signal: AbortSignal) {
+export async function resolvePublicIPv4(hostname: string, signal: AbortSignal) {
   const addresses = await new Promise<Awaited<ReturnType<typeof resolveAll>>>((resolve, reject) => {
     const abort = () => reject(unavailable());
     signal.addEventListener("abort", abort, { once: true });
@@ -335,7 +335,9 @@ export function readDeepScanConfig(env: Record<string, string | undefined> = pro
   if (!rawUrl || !secret) return null;
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "https:" || !parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    // A worker on this machine may be reached over plain HTTP: the traffic never leaves the loopback interface.
+    const local = parsed.protocol === "http:" && parsed.hostname === "127.0.0.1";
+    if ((parsed.protocol !== "https:" && !local) || !parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) {
       return null;
     }
     const base = parsed.origin + parsed.pathname.replace(/\/+$/, "");
@@ -347,14 +349,9 @@ export function readDeepScanConfig(env: Record<string, string | undefined> = pro
   }
 }
 
-export async function callDeepScanWorker(
-  targetUrl: string,
-  config: DeepScanConfig | null = readDeepScanConfig(),
-  fetchImpl: typeof fetch = fetch,
-): Promise<DeepScanResult | null> {
-  if (!config) return null;
+export function postDeepScan(config: DeepScanConfig, payload: unknown, fetchImpl: typeof fetch = fetch) {
   const endpoint = config.url.endsWith("/v1/deep-scan") ? config.url : `${config.url}/v1/deep-scan`;
-  const body = JSON.stringify({ url: targetUrl });
+  const body = JSON.stringify(payload);
   const ts = String(Math.floor(Date.now() / 1000));
   const sig = "sha256=" + createHmac("sha256", config.secret).update(`${ts}.${body}`, "utf8").digest("hex");
   const headers: Record<string, string> = {
@@ -366,15 +363,24 @@ export async function callDeepScanWorker(
     headers["CF-Access-Client-Id"] = config.cfClientId;
     headers["CF-Access-Client-Secret"] = config.cfClientSecret;
   }
+  return fetchImpl(endpoint, {
+    method: "POST",
+    headers,
+    body,
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(25_000),
+  });
+}
+
+export async function callDeepScanWorker(
+  targetUrl: string,
+  config: DeepScanConfig | null = readDeepScanConfig(),
+  fetchImpl: typeof fetch = fetch,
+): Promise<DeepScanResult | null> {
+  if (!config) return null;
   try {
-    const response = await fetchImpl(endpoint, {
-      method: "POST",
-      headers,
-      body,
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(25_000),
-    });
+    const response = await postDeepScan(config, { url: targetUrl }, fetchImpl);
     if (response.status !== 200) return null;
     const data = await response.json() as Partial<DeepScanResult>;
     if (!data || typeof data.finalUrl !== "string" || !Array.isArray(data.links)) return null;

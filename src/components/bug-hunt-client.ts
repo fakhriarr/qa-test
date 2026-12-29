@@ -1,3 +1,4 @@
+import type { ScanCommand, ScanUpdate } from "@/contracts/hunt-scan";
 import { API_ROOT } from "@/contracts";
 import type {
   BugHuntBrief, BugHuntDraft, BugHuntResult, BugHuntRun, BugHuntScan, BugHuntStart, BugHuntTarget,
@@ -38,6 +39,7 @@ export interface BugHuntClient {
   createDraft(body: Pick<Draft, "brief" | "targets">, signal: AbortSignal): Promise<Pick<Draft, "draftId" | "revision">>;
   getDraft(id: string, signal: AbortSignal): Promise<Draft>;
   saveDraft(id: string, body: Omit<Draft, "draftId">, signal: AbortSignal): Promise<Pick<Draft, "revision">>;
+  deepScan?(id: string, command: ScanCommand, signal: AbortSignal): Promise<ScanUpdate | Scan>;
   scan(id: string, revision: number, signal: AbortSignal): Promise<Scan>;
   startRun(id: string, revision: number, key: string, signal: AbortSignal): Promise<RunStart>;
   getRun(id: string, signal: AbortSignal): Promise<HuntRun>;
@@ -65,6 +67,12 @@ export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRu
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal,
+  }),
+  deepScan: (id, command, signal) => apiRequest(`${draftPath(id)}/scans`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(command),
     signal,
   }),
   scan: (id, revision, signal) => apiRequest(`${draftPath(id)}/scans`, {
