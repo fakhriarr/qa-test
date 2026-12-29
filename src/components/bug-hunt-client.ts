@@ -6,6 +6,7 @@ import type {
   BugHuntSnapshot,
 } from "@/contracts/bug-hunt";
 import { apiRequest, downloadDeliverable } from "@/components/api-client";
+import type { CredentialEnvelope } from "@/components/bug-hunt-credential";
 
 export type Brief = BugHuntBrief;
 export type Target = BugHuntTarget;
@@ -41,10 +42,10 @@ export interface BugHuntClient {
   saveDraft(id: string, body: Omit<Draft, "draftId">, signal: AbortSignal): Promise<Pick<Draft, "revision">>;
   deepScan?(id: string, command: ScanCommand, signal: AbortSignal): Promise<ScanUpdate | Scan>;
   scan(id: string, revision: number, signal: AbortSignal): Promise<Scan>;
-  startRun(id: string, revision: number, key: string, signal: AbortSignal): Promise<RunStart>;
+  startRun(id: string, revision: number, key: string, signal: AbortSignal, credential?: CredentialEnvelope): Promise<RunStart>;
   getRun(id: string, signal: AbortSignal): Promise<HuntRun>;
   listRuns?(cursor: RunCursor, signal: AbortSignal, limit?: number): Promise<RunList>;
-  dispatch?(id: string, action: DispatchAction, signal: AbortSignal): Promise<BugHuntDispatchResponse>;
+  dispatch?(id: string, action: DispatchAction, signal: AbortSignal, credential?: CredentialEnvelope): Promise<BugHuntDispatchResponse>;
   download(id: string, signal: AbortSignal): Promise<void>;
 }
 
@@ -81,10 +82,10 @@ export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRu
     body: JSON.stringify({ revision }),
     signal,
   }),
-  startRun: (id, revision, key, signal) => apiRequest(`${draftPath(id)}/runs`, {
+  startRun: (id, revision, key, signal, credential) => apiRequest(`${draftPath(id)}/runs`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": key },
-    body: JSON.stringify({ revision }),
+    body: JSON.stringify(credential ? { revision, credential } : { revision }),
     signal,
   }),
   async getRun(id, signal) {
@@ -95,8 +96,9 @@ export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRu
     const page = await apiRequest<BugHuntRunList>(`${root}/runs?${query}`, { signal });
     return { ...page, runs: page.runs.map(run => displayRun(run)) };
   },
-  dispatch: (id, action, signal) => apiRequest(`${runPath(id)}/${action}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal,
+  dispatch: (id, action, signal, credential) => apiRequest(`${runPath(id)}/${action}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(credential ? { credential } : {}), signal,
   }),
   download: (id, signal) => downloadDeliverable(`${API_ROOT}${runPath(id)}/report.xlsx`, "Bug Report.xlsx", signal),
 };

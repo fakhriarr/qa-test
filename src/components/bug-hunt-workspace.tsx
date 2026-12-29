@@ -21,6 +21,10 @@ import {
   plannedMode, prohibitionCredentialIssue, runMode,
 } from "@/components/bug-hunt-policy";
 import { LoginGatedNote, ModeBadge } from "@/components/bug-hunt-policy-ui";
+import {
+  CREDENTIAL_HANDOFF_TTL_MS, handoffActive,
+  type CredentialEnvelope, type CredentialHandoffConfig,
+} from "@/components/bug-hunt-credential";
 import BugHuntListInput from "@/components/bug-hunt-list-input";
 import BugHuntTargets, { kindLabel } from "@/components/bug-hunt-targets";
 import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-import";
@@ -66,13 +70,14 @@ function friendlyError(error: unknown) {
   return errorText(error);
 }
 
-export function ConnectedBugHuntWorkspace({ environments, fixture, initialRunId }: {
+export function ConnectedBugHuntWorkspace({ environments, fixture, initialRunId, credentialHandoff }: {
   environments: HuntEnvironment[];
   fixture: boolean;
   initialRunId?: string;
+  credentialHandoff?: CredentialHandoffConfig | null;
 }) {
   return <SessionGate>{context => <BugHuntWorkspace key={initialRunId} client={bugHuntClient} environments={environments}
-    context={context} fixture={fixture} initialRunId={initialRunId} />}</SessionGate>;
+    context={context} fixture={fixture} initialRunId={initialRunId} credentialHandoff={credentialHandoff ?? null} />}</SessionGate>;
 }
 
 function cleanLines(lines: string[]) {
@@ -96,12 +101,13 @@ function scopeFrom(brief: Brief, prohibitions: string[], instructions: string[],
   };
 }
 
-export default function BugHuntWorkspace({ client, environments, context, fixture = false, initialRunId }: {
+export default function BugHuntWorkspace({ client, environments, context, fixture = false, initialRunId, credentialHandoff = null }: {
   client: BugHuntClient;
   environments: HuntEnvironment[];
   context?: SessionContext;
   fixture?: boolean;
   initialRunId?: string;
+  credentialHandoff?: CredentialHandoffConfig | null;
 }) {
   const [view, setView] = useState<WorkspaceView>(initialRunId ? "history" : "wizard");
   const [openingLinkedRun, setOpeningLinkedRun] = useState(Boolean(initialRunId));
@@ -129,6 +135,9 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const [history, setHistory] = useState<HuntRun[]>([]);
   const [cursor, setCursor] = useState<RunCursor>(null);
   const [savedNotice, setSavedNotice] = useState("");
+  const [hasHandoff, setHasHandoff] = useState(false);
+  const [sendCredential, setSendCredential] = useState(false);
+  const [credentialStatus, setCredentialStatus] = useState("");
   const bookmarkHref = useBookmarkletHref();
 
   const request = useRef<AbortController | null>(null);
@@ -136,6 +145,10 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const attempt = useRef<StartAttempt | null>(null);
   const formPanelRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  // The envelope lives in memory only; it is never rendered, logged, or put into draft state.
+  const handoffRef = useRef<CredentialEnvelope | null>(null);
+  const handoffTimer = useRef<number | null>(null);
+  const credentialSent = useRef(false);
 
   // Form submission with test data needs no client-side opt-in; the payload never carries options.
   const requestBrief = briefForRequest(brief);
@@ -148,10 +161,21 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const selectedCount = selectedTargets.length;
   const editorLocked = Boolean(operation || conflict || retryStart);
   const hasHistory = Boolean(!fixture && client.listRuns);
+  const handoffOffer = !fixture && hasHandoff ? usableHandoff() : null;
   const sessionSignal = context?.signal;
   const onAuthFailure = context?.onAuthFailure;
 
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => () => {
+    request.current?.abort();
+    handoffRef.current = null;
+    if (handoffTimer.current !== null) window.clearTimeout(handoffTimer.current);
+  }, []);
+
+  // Drop the envelope when the brief no longer matches it (origin edit, environment switch, reload).
+  useEffect(() => {
+    if (!handoffRef.current) return;
+    if (!handoffActive(handoffRef.current, credentialHandoff, brief.startUrl, brief.environmentId)) clearHandoff();
+  }, [brief.startUrl, brief.environmentId, credentialHandoff]);
 
   useEffect(() => {
     if (!initialRunId) return;
@@ -288,7 +312,52 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     return updated;
   }
 
+  function clearHandoff() {
+    if (handoffTimer.current !== null) {
+      window.clearTimeout(handoffTimer.current);
+      handoffTimer.current = null;
+    }
+    handoffRef.current = null;
+    credentialSent.current = false;
+    setHasHandoff(false);
+    setSendCredential(false);
+  }
+
+  function usableHandoff() {
+    return handoffActive(handoffRef.current, credentialHandoff, brief.startUrl, brief.environmentId) ? handoffRef.current : null;
+  }
+
+  // Called after a scan login; only the sealed envelope crosses into workspace memory.
+  function receiveHandoff(envelope: CredentialEnvelope) {
+    if (fixture || !credentialHandoff?.enabled) return;
+    if (!handoffActive(envelope, credentialHandoff, brief.startUrl, brief.environmentId)) return;
+    handoffRef.current = envelope;
+    credentialSent.current = false;
+    setHasHandoff(true);
+    setSendCredential(false);
+    setCredentialStatus("");
+    if (handoffTimer.current !== null) window.clearTimeout(handoffTimer.current);
+    const remaining = Math.max(0, Date.parse(envelope.issuedAt) + CREDENTIAL_HANDOFF_TTL_MS - Date.now());
+    handoffTimer.current = window.setTimeout(() => {
+      handoffRef.current = null;
+      handoffTimer.current = null;
+      setHasHandoff(false);
+      setSendCredential(false);
+    }, remaining);
+  }
+
+  function requestCredential() {
+    return !fixture && sendCredential ? usableHandoff() ?? undefined : undefined;
+  }
+
+  function handoffAccepted() {
+    if (!credentialSent.current) return;
+    clearHandoff();
+    setCredentialStatus("Login terenkripsi terkirim ke Jess.");
+  }
+
   function changeScope(nextBrief: Brief) {
+    if (nextBrief.startUrl !== brief.startUrl || nextBrief.environmentId !== brief.environmentId) clearHandoff();
     setBrief(nextBrief);
     setTargets([]);
     setScanInfo(null);
@@ -386,6 +455,8 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   function start() {
     const snapshot = scopeFrom(requestBrief, prohibitions, instructions, targets);
     if (!retryStart && (editorLocked || !validate("start", snapshot))) return;
+    const credential = requestCredential();
+    if (credential) credentialSent.current = true;
     void perform("start", async signal => {
       let pending = attempt.current;
       if (!pending) {
@@ -396,7 +467,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       }
       let runId: string;
       try {
-        const startedRun = await client.startRun(pending.draftId, pending.revision, pending.key, signal);
+        const startedRun = await client.startRun(pending.draftId, pending.revision, pending.key, signal, credential);
         ({ runId } = startedRun);
       } catch (error) {
         if (signal.aborted) return;
@@ -413,6 +484,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       attempt.current = null;
       const loaded = await client.getRun(runId, signal);
       if (!signal.aborted) {
+        if (credential && loaded.deliveryStatus === "accepted") handoffAccepted();
         setRun(loaded);
         setHistory(previous => [loaded, ...previous.filter(item => item.runId !== loaded.runId)]);
       }
@@ -424,6 +496,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     void perform("status", async signal => {
       const loaded = await client.getRun(started.runId, signal);
       if (!signal.aborted) {
+        if (credentialSent.current && loaded.deliveryStatus === "accepted") handoffAccepted();
         setRun(loaded);
         setHistory(previous => previous.map(item => item.runId === loaded.runId ? loaded : item));
       }
@@ -443,6 +516,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
 
   function openRun(id: string) {
     clearLinkedRun();
+    setCredentialStatus("");
     void perform("status", async signal => {
       const loaded = await client.getRun(id, signal);
       if (!signal.aborted) {
@@ -465,16 +539,24 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   function dispatch() {
     const action = dispatchAction(run);
     if (!run || !action || !client.dispatch) return;
+    const credential = requestCredential();
+    if (credential) credentialSent.current = true;
     void perform("dispatch", async signal => {
-      await client.dispatch!(run.runId, action, signal);
+      const response = await client.dispatch!(run.runId, action, signal, credential);
+      if (credential && response.deliveryStatus === "accepted") handoffAccepted();
       const loaded = await client.getRun(run.runId, signal);
-      if (!signal.aborted) setRun(loaded);
+      if (!signal.aborted) {
+        if (credential && loaded.deliveryStatus === "accepted") handoffAccepted();
+        setRun(loaded);
+      }
     });
   }
 
   function newDraft() {
     if (request.current) return;
     clearLinkedRun();
+    clearHandoff();
+    setCredentialStatus("");
     setStarted(null); setRun(null); draft.current = null; attempt.current = null;
     setBrief(initialBrief); setProhibitions([]); setInstructions([]); setPending(emptyPending); setTargets([]); setScanInfo(null);
     setConflict(false); setRetryStart(false); setIssue(null); setStepError(""); setSavedNotice("");
@@ -492,6 +574,8 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   function reloadDraft() {
     const current = draft.current;
     if (!current) return;
+    clearHandoff();
+    setCredentialStatus("");
     void perform("reload", async signal => {
       const latest = await client.getDraft(current.draftId, signal);
       if (signal.aborted) return;
@@ -549,6 +633,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       ) : snapshot ? (
         <>
           {errorBanner}
+          {credentialStatus && <p className="banner banner-info" role="status" data-testid="credential-handoff-status">{credentialStatus}</p>}
           <BugHuntRun
             run={run}
             snapshot={snapshot}
@@ -729,6 +814,8 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                     update={progress}
                     origin={new URL(brief.startUrl.trim()).origin}
                     decide={choice => decision.current?.(choice)}
+                    handoff={credentialHandoff}
+                    onHandoff={receiveHandoff}
                     cancel={() => {
                       request.current?.abort();
                       setScanInfo({ partial: true, warnings: [scanReasons.cancelled] });
@@ -900,6 +987,18 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                     </dl>
                   </section>
                 </div>
+
+                {handoffOffer && (
+                  <section className="border border-border rounded-lg bg-surface-subtle px-[18px] py-[16px] mb-[16px]" aria-labelledby="review-hunt-handoff">
+                    <Checkbox
+                      id="hunt-send-credential"
+                      label={<strong id="review-hunt-handoff" className="font-medium">Kirim login ini ke Jess (sekali pakai, terenkripsi)</strong>}
+                      description="Envelope login dari scan ikut dikirim saat hunting dimulai. Hanya sekali pakai, berlaku 60 menit, dan dihapus dari tab ini setelah terkirim ke Jess."
+                      checked={sendCredential}
+                      onChange={event => setSendCredential(event.target.checked)}
+                    />
+                  </section>
+                )}
 
                 {issue?.operation === "start" && errorBanner}
                 <p className="m-0 text-[12px] text-muted" role="status">

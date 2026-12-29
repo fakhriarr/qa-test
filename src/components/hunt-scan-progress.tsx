@@ -5,6 +5,9 @@ import { Button } from "@/components/affect/button";
 import { Spinner } from "@/components/affect/spinner";
 import { TextField } from "@/components/affect/text-field";
 import type { ScanUpdate } from "@/contracts/hunt-scan";
+import {
+  canonicalHttpsOrigin, sealCredentialEnvelope, type CredentialEnvelope, type CredentialHandoffConfig,
+} from "@/components/bug-hunt-credential";
 
 export function ScanCounts({ stats }: Pick<ScanUpdate, "stats">) {
   return (
@@ -28,8 +31,9 @@ async function seal(publicKey: string, clear: Uint8Array<ArrayBuffer>) {
   return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.encrypt({ name: "RSA-OAEP" }, key, clear))));
 }
 
-function LoginForm({ publicKey, origin, reason, decide }: {
+function LoginForm({ publicKey, origin, reason, decide, handoff, onHandoff }: {
   publicKey: string; origin: string; reason: ScanUpdate["reason"]; decide: (choice: ScanDecision) => void;
+  handoff?: CredentialHandoffConfig | null; onHandoff?: (envelope: CredentialEnvelope) => void;
 }) {
   // Uncontrolled on purpose: the values never enter the draft, a request body or a form submission.
   const user = useRef<HTMLInputElement>(null);
@@ -41,16 +45,31 @@ function LoginForm({ publicKey, origin, reason, decide }: {
   async function submit() {
     if (!user.current || !pass.current || busy) return;
     if (!user.current.reportValidity() || !pass.current.reportValidity()) return;
-    const clear = new TextEncoder().encode(JSON.stringify({ user: user.current.value, password: pass.current.value }));
+    const username = user.current.value;
+    const password = pass.current.value;
+    const clear = new TextEncoder().encode(JSON.stringify({ user: username, password }));
     if (clear.byteLength > 318) {
       setError("Gabungan username dan password terlalu panjang.");
+      clear.fill(0);
       return;
     }
     setBusy(true);
+    // One extra seal for Jess from the same credentials. It is never sent to the scan endpoint.
+    const canonicalOrigin = canonicalHttpsOrigin(origin);
+    let handoffEnvelope: CredentialEnvelope | null = null;
     try {
+      if (handoff?.enabled && canonicalOrigin && onHandoff) {
+        try {
+          handoffEnvelope = await sealCredentialEnvelope(handoff.publicKey, handoff.keyId,
+            { origin: canonicalOrigin, username, password });
+        } catch {
+          handoffEnvelope = null;
+        }
+      }
       const envelope = await seal(publicKey, clear);
       if (user.current) user.current.value = "";
       if (pass.current) pass.current.value = "";
+      if (handoffEnvelope) onHandoff?.(handoffEnvelope);
       decide({ action: "resume", envelope });
     } catch {
       setError("Enkripsi tidak tersedia di browser ini. Buka dashboard lewat HTTPS.");
@@ -86,11 +105,13 @@ function LoginForm({ publicKey, origin, reason, decide }: {
   );
 }
 
-export function ScanProgressPanel({ update, origin, decide, cancel }: {
+export function ScanProgressPanel({ update, origin, decide, cancel, handoff, onHandoff }: {
   update: ScanUpdate | null;
   origin: string;
   decide: (choice: ScanDecision) => void;
   cancel: () => void;
+  handoff?: CredentialHandoffConfig | null;
+  onHandoff?: (envelope: CredentialEnvelope) => void;
 }) {
   const login = update?.status === "login" && update.publicKey;
   const manual = update?.status === "manual";
@@ -111,7 +132,8 @@ export function ScanProgressPanel({ update, origin, decide, cancel }: {
           Pakai hasil yang sudah ada, lalu tambahkan target manual atau gunakan QA Scan Import dari browser yang sudah login.
         </p>
       )}
-      {login && <LoginForm key={login} publicKey={login} origin={origin} reason={update.reason} decide={decide} />}
+      {login && <LoginForm key={login} publicKey={login} origin={origin} reason={update.reason} decide={decide}
+        handoff={handoff} onHandoff={onHandoff} />}
       <div className="flex flex-wrap gap-[8px] mt-[12px]">
         {(login || manual) && (
           <Button type="button" variant="secondary" onClick={() => decide({ action: "finish" })}>
