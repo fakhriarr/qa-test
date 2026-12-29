@@ -4,6 +4,11 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { Job } from "@/contracts";
 import type { Deliverable } from "@/contracts/requests";
+import { Card } from "@/components/affect/card";
+import { Badge } from "@/components/affect/badge";
+import { TextField } from "@/components/affect/text-field";
+import { Button } from "@/components/affect/button";
+import { ButtonLink } from "@/components/affect/button-link";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import {
   IconBolt,
@@ -224,7 +229,7 @@ export default function LocalWorkbookGeneratorPanel({
   const canGenerate = Boolean(productType && !generating && !uploadingReq);
 
   return (
-    <section id="local-generator" className="panel mt-[18px] border-brand-border" aria-labelledby="local-generator-title">
+    <Card id="local-generator" as="section" className="panel mt-[18px]" aria-labelledby="local-generator-title">
       <div className="panel-head">
         <div>
           <p className="eyebrow">GENERATOR WORKBOOK LOKAL</p>
@@ -237,12 +242,9 @@ export default function LocalWorkbookGeneratorPanel({
           </p>
         </div>
         <div className="flex flex-wrap gap-[6px]">
-          <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-info-soft text-info-text border-info-border">
-            <IconShield size={13} />
-            <span>Rule-based lokal · AI: none</span>
-          </span>
-          <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-done-soft text-done-text border-done-border">PDF &amp; DOCX lokal</span>
-          <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-warn-soft text-warn-text border-warn-border">Draf perlu tinjauan manual</span>
+          <Badge tone="info" size="md" icon={<IconShield size={13} />}>Rule-based lokal · AI: none</Badge>
+          <Badge tone="success" size="md">PDF &amp; DOCX lokal</Badge>
+          <Badge tone="warning" size="md">Draf perlu tinjauan manual</Badge>
         </div>
       </div>
 
@@ -255,15 +257,8 @@ export default function LocalWorkbookGeneratorPanel({
           Jenis produk <span className="required">*</span> (wajib dipilih eksplisit, tidak ditebak otomatis)
         </legend>
         <div className="grid grid-cols-2 gap-[10px] max-md:grid-cols-1" role="radiogroup" aria-label="Pilih jenis produk template Excel">
-          <label
-            className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${
-              productType === "dashboard"
-                ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]"
-                : "border-border-strong bg-surface"
-            }`}
-          >
+          <label className="radio-card">
             <input
-              className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
               type="radio"
               name="generatorProductType"
               value="dashboard"
@@ -275,19 +270,12 @@ export default function LocalWorkbookGeneratorPanel({
               disabled={generating}
             />
             <span className="flex flex-col gap-[3px] min-w-0">
-              <strong className="text-[0.85rem] text-ink">Dashboard (Back Office)</strong>
-              <small className="text-[0.75rem] text-muted leading-[1.4]">Menghasilkan 1 sheet <span className="mono">Dashboard</span> dengan header 15 kolom baris 12</small>
+              <strong className="text-[13px] text-ink">Dashboard (Back Office)</strong>
+              <small className="text-[12px] text-muted leading-[1.4]">Menghasilkan 1 sheet <span className="mono">Dashboard</span> dengan header 15 kolom baris 12</small>
             </span>
           </label>
-          <label
-            className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${
-              productType === "landing_page"
-                ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]"
-                : "border-border-strong bg-surface"
-            }`}
-          >
+          <label className="radio-card">
             <input
-              className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
               type="radio"
               name="generatorProductType"
               value="landing_page"
@@ -299,8 +287,8 @@ export default function LocalWorkbookGeneratorPanel({
               disabled={generating}
             />
             <span className="flex flex-col gap-[3px] min-w-0">
-              <strong className="text-[0.85rem] text-ink">Landing Page (Single Page Website)</strong>
-              <small className="text-[0.75rem] text-muted leading-[1.4]">Menghasilkan 2 sheet: <span className="mono">Staging</span> dan <span className="mono">Production</span></small>
+              <strong className="text-[13px] text-ink">Landing Page (Single Page Website)</strong>
+              <small className="text-[12px] text-muted leading-[1.4]">Menghasilkan 2 sheet: <span className="mono">Staging</span> dan <span className="mono">Production</span></small>
             </span>
           </label>
         </div>
@@ -308,9 +296,8 @@ export default function LocalWorkbookGeneratorPanel({
 
       <div className="field">
         <label className="field-label" htmlFor="gen-project-name">Nama proyek / produk di metadata workbook (opsional)</label>
-        <input
+        <TextField
           id="gen-project-name"
-          className="input"
           type="text"
           maxLength={PROJECT_NAME_MAX_LENGTH}
           value={projectName}
@@ -323,13 +310,13 @@ export default function LocalWorkbookGeneratorPanel({
         />
       </div>
 
-      <fieldset className="field border border-border rounded-[12px] p-[16px] bg-surface-subtle [&_.field-label]:px-[4px]">
+      <fieldset className="field border border-border rounded-lg p-[16px] bg-surface-subtle [&_.field-label]:px-[4px]">
         <legend className="field-label">Dokumen Requirement Privat Opsional (PDF / DOCX lokal · maks. {formatBytes(REQUIREMENT_MAX_BYTES)})</legend>
         <div className="flex flex-col gap-[6px] mb-[12px]">
           <div className="flex flex-wrap gap-[6px]">
-            <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-done-soft text-done-text border-done-border">PDF (teks lokal) &amp; DOCX (word/document.xml)</span>
-            <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-warn-soft text-warn-text border-warn-border">PDF scan tanpa teks ditolak (tanpa OCR)</span>
-            <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-info-soft text-info-text border-info-border">Penyimpanan privat per pemilik</span>
+            <Badge tone="success" size="md">PDF (teks lokal) &amp; DOCX (word/document.xml)</Badge>
+            <Badge tone="warning" size="md">PDF scan tanpa teks ditolak (tanpa OCR)</Badge>
+            <Badge tone="info" size="md">Penyimpanan privat per pemilik</Badge>
           </div>
           <p className="help">
             Diunggah ke bucket privat milikmu via <span className="mono">POST /api/v1/requirements</span> dan tidak pernah dikirim ke AI eksternal atau webhook. PDF diproses lokal khusus teks (maks. 40 halaman, 60.000 karakter, 10 detik); PDF scan/gambar tanpa teks atau terenkripsi ditolak (<span className="mono">422 REQUIREMENT_UNREADABLE</span>). Upload bersifat non-idempoten dan belum memiliki API daftar/baca/hapus.
@@ -358,46 +345,46 @@ export default function LocalWorkbookGeneratorPanel({
 
         {pickedFile && (
           <div className="flex items-center justify-between gap-[10px] flex-wrap mt-[10px]">
-            <span className="inline-flex items-center gap-[7px] px-[10px] py-[5px] rounded-sm border border-brand-border bg-brand-soft text-brand text-[0.78rem] font-semibold">
+            <span className="inline-flex items-center gap-[7px] px-[10px] py-[5px] rounded-sm border border-info-border bg-info-soft text-info-text text-[12px] font-medium">
               <IconDocument size={14} />
               <span className="mono">{pickedFile.name}</span>
               <span>({formatBytes(pickedFile.size)})</span>
             </span>
             <div className="flex items-center gap-[8px] flex-wrap">
-              <button
+              <Button
                 type="button"
-                className="button button-primary button-sm max-[460px]:w-full"
+                className="max-[460px]:w-full"
                 disabled={uploadingReq || generating}
                 onClick={() => void handleUploadRequirement()}
               >
                 {uploadingReq ? "Mengunggah…" : "Unggah requirement privat"}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="link-button"
+                variant="ghost" size="sm"
                 disabled={uploadingReq}
                 onClick={() => handleSelectRequirementFile(null)}
               >
                 Batal
-              </button>
+              </Button>
             </div>
           </div>
         )}
 
         {fileWarning && (
-          <p className="banner banner-info mt-[12px] mb-0 text-[0.78rem]" role="note">{fileWarning}</p>
+          <p className="banner banner-info mt-[12px] mb-0 text-[12px]" role="note">{fileWarning}</p>
         )}
         {fileError && (
-          <p className="banner banner-error mt-[12px] mb-0 text-[0.78rem]" role="alert">{fileError}</p>
+          <p className="banner banner-error mt-[12px] mb-0 text-[12px]" role="alert">{fileError}</p>
         )}
 
         {uploadedReq && (
-          <div className="mt-[12px] px-[14px] py-[12px] border border-done-border rounded-md bg-[#f5fcfb]" role="status">
+          <div className="mt-[12px] px-[14px] py-[12px] border border-done-border rounded-md bg-done-soft" role="status">
             <div className="flex items-center justify-between gap-[10px] flex-wrap mt-[10px]">
               <div>
                 <div className="flex items-center gap-[7px] flex-wrap">
                   <strong>Requirement terunggah (privat)</strong>
-                  <span className="artifact-badge artifact-badge-version mono">{uploadedReq.processingStatus}</span>
+                  <Badge tone="info" className="!font-mono">{uploadedReq.processingStatus}</Badge>
                 </div>
                 <p className="help">
                   <span className="mono">{uploadedReq.fileName}</span> · {formatBytes(uploadedReq.sizeBytes)} · ID{" "}
@@ -405,9 +392,9 @@ export default function LocalWorkbookGeneratorPanel({
                   <span className="mono">{uploadedReq.sha256.slice(0, 12)}…</span>
                 </p>
               </div>
-              <button type="button" className="link-button" disabled={generating} onClick={clearAttachedRequirement}>
+              <Button type="button" variant="ghost" size="sm" disabled={generating} onClick={clearAttachedRequirement}>
                 Lepas requirement
-              </button>
+              </Button>
             </div>
             {uploadedIsPdf && (
               <p className="help">
@@ -421,9 +408,9 @@ export default function LocalWorkbookGeneratorPanel({
           <div className="field mt-[14px]">
             <label className="field-label" htmlFor="gen-req-id">Atau tempel requirementFileId (UUID, opsional)</label>
             <div className="inline-row">
-              <input
+              <TextField
                 id="gen-req-id"
-                className="input mono"
+                inputClassName="!font-mono"
                 type="text"
                 value={manualReqId}
                 onChange={event => {
@@ -434,9 +421,9 @@ export default function LocalWorkbookGeneratorPanel({
                 disabled={generating}
               />
               {manualReqId && (
-                <button type="button" className="button button-quiet button-sm" disabled={generating} onClick={clearAttachedRequirement}>
+                <Button type="button" variant="secondary" disabled={generating} onClick={clearAttachedRequirement}>
                   Bersihkan
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -447,77 +434,77 @@ export default function LocalWorkbookGeneratorPanel({
         <div className="banner banner-error" role="alert">
           <p>{generateError}</p>
           {retryReady && (
-            <button
+            <Button
               type="button"
-              className="button button-quiet button-sm"
+              variant="secondary"
               disabled={generating || !productType}
               onClick={() => void handleGenerate()}
             >
               {generating ? "Mengulang…" : "Coba ulang dengan Idempotency-Key sama"}
-            </button>
+            </Button>
           )}
         </div>
       )}
 
       {result && (
-        <div className="px-[16px] py-[14px] border border-brand-border rounded-[12px] bg-brand-soft mb-[16px]" role="status">
+        <div className="px-[16px] py-[14px] border border-border rounded-lg bg-surface-subtle mb-[16px]" role="status">
           <div className="flex items-start justify-between gap-[12px] flex-wrap">
             <div>
               <div className="flex items-center gap-[7px] flex-wrap">
                 <strong>Workbook Test Case XLSX tersimpan ({result.mode === "new_version" ? "Versi baru Draft" : "Deliverable awal Draft"})</strong>
                 {result.versionNumber !== null && (
-                  <span className="artifact-badge artifact-badge-version mono">v{result.versionNumber}</span>
+                  <Badge tone="info" className="!font-mono">v{result.versionNumber}</Badge>
                 )}
                 {result.replay && (
-                  <span className="artifact-badge artifact-badge-archived">Replay idempoten</span>
+                  <Badge tone="neutral">Replay idempoten</Badge>
                 )}
               </div>
-              <p className="mt-[4px] mb-0 text-muted text-[0.77rem]">
+              <p className="mt-[4px] mb-0 text-muted text-[12px]">
                 {result.fileName ?? "Workbook XLSX"}
                 {result.sizeBytes !== null && <> · {formatBytes(result.sizeBytes)}</>}
                 {result.sha256 && <> · SHA-256 <span className="mono">{result.sha256.slice(0, 12)}…</span></>}
               </p>
               {result.generation && (
                 <div className="flex items-center gap-[6px] flex-wrap mt-[8px]">
-                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-pending-border bg-pending-soft text-pending-text">Mesin: {result.generation.engine}</span>
-                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-pending-border bg-pending-soft text-pending-text">AI: {result.generation.aiProvider}</span>
-                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">{result.generation.caseCount} case draf</span>
+                  <Badge tone="neutral" size="md">Mesin: {result.generation.engine}</Badge>
+                  <Badge tone="neutral" size="md">AI: {result.generation.aiProvider}</Badge>
+                  <Badge tone="success" size="md">{result.generation.caseCount} case draf</Badge>
                   {result.generation.excludedByProhibitions > 0 && (
-                    <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-warn-border bg-warn-soft text-warn-text">{result.generation.excludedByProhibitions} disaring larangan</span>
+                    <Badge tone="warning" size="md">{result.generation.excludedByProhibitions} disaring larangan</Badge>
                   )}
                   {result.generation.requirement.used && (
-                    <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">
+                    <Badge tone="success" size="md">
                       {result.generation.requirement.format.toUpperCase()}: {result.generation.requirement.statements} pernyataan
-                    </span>
+                    </Badge>
                   )}
                 </div>
               )}
               {result.generation && result.generation.notes.length > 0 && (
-                <ul className="mt-[10px] mb-0 pl-[18px] list-disc text-[0.77rem] text-ink-secondary flex flex-col gap-[3px]">
+                <ul className="mt-[10px] mb-0 pl-[18px] list-disc text-[12px] text-ink-secondary flex flex-col gap-[3px]">
                   {result.generation.notes.map((line, index) => <li key={index}>{line}</li>)}
                 </ul>
               )}
             </div>
             <div className="flex items-center gap-[8px] flex-wrap">
               {result.downloadUrl && (
-                <button
+                <Button
                   type="button"
-                  className="button button-download button-sm max-[460px]:w-full"
+                  variant="secondary" className="max-[460px]:w-full" icon={<IconDownload size={14} />}
                   disabled={downloading}
                   onClick={() => void handleDownloadGenerated()}
                 >
-                  <IconDownload size={14} />
-                  <span>{downloading ? "Mengunduh…" : "Unduh XLSX"}</span>
-                </button>
+
+                  {downloading ? "Mengunduh…" : "Unduh XLSX"}
+                </Button>
               )}
               {result.versionId && (
-                <Link
-                  className="button button-quiet button-sm max-[460px]:w-full"
+                <ButtonLink
+                  variant="secondary" className="max-[460px]:w-full" icon={<IconBolt size={14} />}
                   href={`/testing?source=job_version&jobId=${encodeURIComponent(job.jobId)}&deliverableId=${encodeURIComponent(deliverable.deliverableId)}&versionId=${encodeURIComponent(result.versionId)}`}
                 >
-                  <IconBolt size={14} />
-                  <span>Pratinjau &amp; Uji di Automation</span>
-                </Link>
+
+                  Pratinjau &amp; Uji di Automation
+                </ButtonLink>
               )}
             </div>
           </div>
@@ -531,16 +518,16 @@ export default function LocalWorkbookGeneratorPanel({
             ? "Deliverable Test Case sudah memiliki versi sebelumnya; generator akan menyimpan versi Draft baru secara idempoten tanpa mengubah versi lama."
             : "Deliverable Test Case belum terisi; generator menyusun deliverable awal lewat jalur lokal langsung tanpa dispatch webhook dan tetap idempoten per Idempotency-Key."}
         </p>
-        <button
+        <Button
           type="button"
-          className="button button-primary max-[460px]:w-full"
+          size="lg" className="max-[460px]:w-full" icon={<IconSparkles size={15} />}
           disabled={!canGenerate}
           onClick={() => void handleGenerate()}
         >
-          <IconSparkles size={15} />
-          <span>{generating ? "Menyusun workbook XLSX…" : "Generate Workbook XLSX (Lokal)"}</span>
-        </button>
+
+          {generating ? "Menyusun workbook XLSX…" : "Generate Workbook XLSX (Lokal)"}
+        </Button>
       </div>
-    </section>
+    </Card>
   );
 }

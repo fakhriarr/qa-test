@@ -1,6 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { IconUpload } from "@/components/icons";
+import { SegmentedControl } from "@/components/affect/segmented-control";
+import { Checkbox } from "@/components/affect/checkbox";
+import { Select } from "@/components/affect/select";
+import { Button } from "@/components/affect/button";
+import { TextField } from "@/components/affect/text-field";
+import { Card } from "@/components/affect/card";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import DashboardShell from "@/components/dashboard-shell";
 import type { SessionContext } from "@/components/session-gate";
@@ -41,8 +48,8 @@ function isAllowedUrl(value: string) {
 }
 
 const staleReviewCodes = ["REVIEW_EXPIRED", "INVALID_REVIEW_TOKEN", "REVIEW_SOURCE_CHANGED"];
-const messageClass = "rounded-md border border-border bg-surface-subtle p-3 text-sm text-ink-secondary";
-const errorClass = "text-sm text-danger-text [overflow-wrap:anywhere]";
+const messageClass = "rounded-md border border-border bg-surface-subtle p-3 text-[13px] text-ink-secondary";
+const errorClass = "text-[13px] text-danger-text [overflow-wrap:anywhere]";
 
 export default function TestCaseReview({ context }: { context: SessionContext }) {
   const { user, onLogout, onAuthFailure, signal } = context;
@@ -173,106 +180,118 @@ export default function TestCaseReview({ context }: { context: SessionContext })
       </section>
 
       <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <form className="panel min-w-0 self-start p-4 sm:p-6" onSubmit={review} aria-labelledby="review-source-heading">
-          <h2 id="review-source-heading" className="mb-4 text-base font-semibold">Sumber dan halaman target</h2>
-          <fieldset className="field">
-            <legend className="field-label">Sumber workbook</legend>
-            <div className="flex flex-wrap gap-x-4">
-              {(["upload", "dashboard"] as const).map(kind => (
-                <label key={kind} className="inline-flex min-h-[44px] items-center gap-2 text-sm">
-                  <input type="radio" name="review-source" checked={sourceKind === kind} onChange={() => {
-                    clearReview();
-                    setFile(null);
-                    setVersionId("");
-                    setCatalogError("");
-                    setSourceKind(kind);
-                  }} />
-                  {kind === "upload" ? "Unggah XLSX" : "Versi dashboard"}
-                </label>
-              ))}
-            </div>
-          </fieldset>
+        <form className="min-w-0 self-start" onSubmit={review} aria-labelledby="review-source-heading"><Card className="panel p-4 sm:p-6">
+          <h2 id="review-source-heading" className="mb-4 text-[14px] font-medium">Sumber dan halaman target</h2>
+          <div className="field">
+            <span id="review-source-label" className="field-label">Sumber workbook</span>
+            <SegmentedControl<"upload" | "dashboard">
+              aria-labelledby="review-source-label"
+              fullWidth
+              options={[
+                { value: "upload", label: "Unggah XLSX" },
+                { value: "dashboard", label: "Versi dashboard" },
+              ]}
+              value={sourceKind}
+              onChange={kind => {
+                clearReview();
+                setFile(null);
+                setVersionId("");
+                setCatalogError("");
+                setSourceKind(kind);
+              }}
+            />
+          </div>
 
           {sourceKind === "upload" ? (
             <div className="field">
               <label className="field-label" htmlFor="review-file">Workbook XLSX</label>
-              <input id="review-file" className="input" type="file" accept=".xlsx" required
-                aria-describedby="review-file-help" onChange={event => {
-                  clearReview();
-                  const selected = event.currentTarget.files?.[0] ?? null;
-                  if (selected && (!isXlsxFileName(selected.name) || !selected.size || selected.size > TESTING_XLSX_MAX_BYTES)) {
-                    event.currentTarget.value = "";
-                    setFile(null);
-                    setError("Pilih file XLSX yang tidak kosong dengan ukuran maksimal 3 MiB.");
-                    return;
-                  }
-                  setFile(selected);
-                }} />
-              <p id="review-file-help" className="mt-2 text-sm text-muted">Maksimal 3 MiB.</p>
+              <label className="upload-dropzone" htmlFor="review-file">
+                <IconUpload size={18} />
+                <span>
+                  <strong>{file?.name ?? "Pilih file .xlsx"}</strong>
+                  <span id="review-file-help">Maksimal 3 MiB.</span>
+                </span>
+                <input
+                  id="review-file"
+                  className="visually-hidden"
+                  type="file"
+                  accept=".xlsx"
+                  required
+                  aria-describedby="review-file-help"
+                  onChange={event => {
+                    clearReview();
+                    const selected = event.currentTarget.files?.[0] ?? null;
+                    if (selected && (!isXlsxFileName(selected.name) || !selected.size || selected.size > TESTING_XLSX_MAX_BYTES)) {
+                      event.currentTarget.value = "";
+                      setFile(null);
+                      setError("Pilih file XLSX yang tidak kosong dengan ukuran maksimal 3 MiB.");
+                      return;
+                    }
+                    setFile(selected);
+                  }}
+                />
+              </label>
             </div>
           ) : (
             <div className="field">
               <label className="field-label" htmlFor="review-version">Versi workbook dashboard</label>
-              <select className="input" id="review-version" required disabled={!catalog?.length} value={versionId}
-                onChange={event => {
+              <Select
+                id="review-version"
+                required
+                placeholder="Pilih versi XLSX"
+                disabled={!catalog?.length}
+                value={versionId}
+                onChange={value => {
                   clearReview();
-                  setVersionId(event.target.value);
-                }}>
-                <option value="">Pilih versi XLSX</option>
-                {catalog?.map(item => (
-                  <option key={item.versionId} value={item.versionId}>
-                    {item.fileName} · v{item.versionNumber} · {item.documentStatus === "draft" ? "Draft" : "Final"} · {formatDateTime(item.readyAt)} · {item.targetUrl}
-                  </option>
-                ))}
-              </select>
+                  setVersionId(value);
+                }}
+                options={(catalog ?? []).map(item => ({ value: item.versionId, label: `${item.fileName} · v${item.versionNumber} · ${item.documentStatus === "draft" ? "Draft" : "Final"} · ${formatDateTime(item.readyAt)} · ${item.targetUrl}` }))}
+              />
               {catalogError ? (
                 <div className="mt-2">
                   <p role="alert" className={errorClass}>{catalogError}</p>
-                  <button type="button" className="button button-quiet mt-2" onClick={() => {
+                  <Button type="button" variant="secondary" size="lg" className="mt-2" onClick={() => {
                     setCatalogError("");
                     setCatalogAttempt(value => value + 1);
-                  }}>Muat ulang versi</button>
+                  }}>Muat ulang versi</Button>
                 </div>
-              ) : !catalog ? <p role="status" className="mt-2 text-sm">Memuat versi dashboard…</p>
-                : !catalog.length && <p role="status" className="mt-2 text-sm">Belum ada versi XLSX. Gunakan opsi unggah.</p>}
+              ) : !catalog ? <p role="status" className="mt-2 text-[13px]">Memuat versi dashboard…</p>
+                : !catalog.length && <p role="status" className="mt-2 text-[13px]">Belum ada versi XLSX. Gunakan opsi unggah.</p>}
             </div>
           )}
 
           <div className="field">
             <label className="field-label" htmlFor="review-url">URL halaman target</label>
-            <input className="input" id="review-url" type="url" value={target} required maxLength={512}
+            <TextField id="review-url" type="url" value={target} required maxLength={512}
               autoComplete="off" aria-describedby="review-url-help" onChange={event => {
                 clearReview();
                 setTarget(event.target.value);
                 setAuthorized(false);
               }} />
-            <p id="review-url-help" className="mt-2 text-sm text-muted">Gunakan halaman HTTPS publik tanpa login, query, atau fragmen.</p>
+            <p id="review-url-help" className="mt-2 text-[13px] text-muted">Gunakan halaman HTTPS publik tanpa login, query, atau fragmen.</p>
           </div>
 
-          <label className="mb-4 flex min-h-[44px] items-center gap-3 text-sm">
-            <input type="checkbox" required checked={authorized} onChange={event => {
+          <Checkbox className="mb-4" label="Saya berizin membaca halaman ini." required checked={authorized} onChange={event => {
               clearReview();
               setAuthorized(event.target.checked);
             }} />
-            Saya berizin membaca halaman ini.
-          </label>
-          <button className="button button-primary w-full sm:w-auto" type="submit" disabled={!source || !target.trim() || !authorized || busy !== null}>
+          <Button size="lg" className="w-full sm:w-auto" type="submit" disabled={!source || !target.trim() || !authorized || busy !== null}>
             {busy === "review" ? "Menganalisis…" : "Jalankan review"}
-          </button>
+          </Button>
           {busy !== "export" && error && !result && <p role="alert" className={`mt-3 ${errorClass}`}>{error}</p>}
-        </form>
+        </Card></form>
 
-        <section className="panel min-w-0 self-start p-4 sm:p-6" aria-labelledby="review-results-heading" aria-busy={busy === "review"}>
+        <Card as="section" className="panel min-w-0 self-start p-4 sm:p-6" aria-labelledby="review-results-heading" aria-busy={busy === "review"}>
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <h2 id="review-results-heading" className="text-base font-semibold">Hasil review</h2>
+            <h2 id="review-results-heading" className="text-[14px] font-medium">Hasil review</h2>
             <StatusChip tone="info">Aturan lokal</StatusChip>
           </div>
-          <p className="mb-4 text-sm text-muted">Analisis membandingkan tautan dan input yang terbaca dari HTML dengan test case di workbook. Manual QA belum dijalankan.</p>
+          <p className="mb-4 text-[13px] text-muted">Analisis membandingkan tautan dan input yang terbaca dari HTML dengan test case di workbook. Manual QA belum dijalankan.</p>
           {busy === "review" && <p role="status" className={messageClass}>Membaca workbook dan halaman target…</p>}
           {!result && !busy && <p className={messageClass}>Lengkapi sumber workbook dan URL untuk melihat usulan.</p>}
           {result && (
             <div className="space-y-4 [overflow-wrap:anywhere]">
-              <p role="status" className="text-sm text-ink-secondary">
+              <p role="status" className="text-[13px] text-ink-secondary">
                 {result.fileName} · {result.caseCount} test case · {result.proposals.length} usulan
               </p>
               {result.status === "page_unreadable" ? (
@@ -281,7 +300,7 @@ export default function TestCaseReview({ context }: { context: SessionContext })
                 <p className={messageClass}>Tidak ada usulan dari fitur yang dikenali. Batas analisis tercantum di bawah.</p>
               )}
               <div className={messageClass}>
-                <h3 className="font-semibold">Batas analisis</h3>
+                <h3 className="font-medium">Batas analisis</h3>
                 <ul className="mt-2 list-disc space-y-1 pl-5">
                   {result.limitations.map((item, index) => <li key={index}>{item}</li>)}
                 </ul>
@@ -292,16 +311,13 @@ export default function TestCaseReview({ context }: { context: SessionContext })
                   <legend className="field-label">Pilih usulan untuk draft</legend>
                   {result.proposals.map(proposal => (
                     <article key={proposal.id} className="rounded-md border border-border p-3 sm:p-4">
-                      <label className="flex min-h-[44px] items-center gap-3 text-sm font-semibold">
-                        <input type="checkbox" className="shrink-0" checked={approvedIds.includes(proposal.id)}
+                      <Checkbox className="mb-[10px]" label={<strong className="font-medium">{proposal.title}</strong>} checked={approvedIds.includes(proposal.id)}
                           onChange={event => {
                             const checked = event.target.checked;
                             setDownloaded(false);
                             setApprovedIds(ids => checked ? [...ids, proposal.id] : ids.filter(id => id !== proposal.id));
                           }} />
-                        {proposal.title}
-                      </label>
-                      <dl className="space-y-2 text-sm">
+                      <dl className="space-y-2 text-[13px]">
                         {[
                           ["Bukti", proposal.evidence],
                           ["Alasan", proposal.reason],
@@ -309,7 +325,7 @@ export default function TestCaseReview({ context }: { context: SessionContext })
                           ["Expected result", proposal.expected],
                         ].map(([label, value]) => (
                           <div key={label}>
-                            <dt className="font-semibold">{label}</dt>
+                            <dt className="font-medium">{label}</dt>
                             <dd className="whitespace-pre-wrap text-ink-secondary">{value}</dd>
                           </div>
                         ))}
@@ -322,21 +338,21 @@ export default function TestCaseReview({ context }: { context: SessionContext })
               {result.reviewToken && (
                 <div className="space-y-3 border-t border-border pt-4">
                   {expired ? <p role="alert" className={messageClass}>Draft dari review ini tidak bisa diunduh. Jalankan review lagi dan pilih ulang usulannya.</p>
-                    : <p className="text-sm text-muted">Unduhan tersedia hingga {formatDateTime(result.expiresAt)}.</p>}
+                    : <p className="text-[13px] text-muted">Unduhan tersedia hingga {formatDateTime(result.expiresAt)}.</p>}
                   <div className="flex flex-wrap items-center gap-3">
-                    <button className="button button-download w-full sm:w-auto" type="button"
+                    <Button variant="secondary" size="lg" className="w-full sm:w-auto" type="button"
                       disabled={expired || !approvedIds.length || busy !== null} onClick={exportDraft}>
                       {busy === "export" ? "Menyiapkan draft…" : "Unduh draft XLSX"}
-                    </button>
-                    <span aria-live="polite" className="text-sm text-muted">{approvedIds.length} dipilih</span>
+                    </Button>
+                    <span aria-live="polite" className="text-[13px] text-muted">{approvedIds.length} dipilih</span>
                   </div>
-                  {downloaded && <p role="status" className="text-sm text-done-text">Unduhan draft dimulai.</p>}
+                  {downloaded && <p role="status" className="text-[13px] text-done-text">Unduhan draft dimulai.</p>}
                 </div>
               )}
               {error && <p role="alert" className={errorClass}>{error}</p>}
             </div>
           )}
-        </section>
+        </Card>
       </div>
     </DashboardShell>
   );

@@ -1,8 +1,12 @@
 "use client";
 
+import { ThemeSelect } from "@/components/theme-select";
 import { createContext, useContext, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import type { SessionResponse, SessionUser } from "@/contracts";
+import { Card } from "@/components/affect/card";
+import { ButtonLink } from "@/components/affect/button-link";
+import { Button } from "@/components/affect/button";
 import { apiRequest, authStateFor, errorText } from "@/components/api-client";
 import { BrandMark } from "@/components/icons";
 
@@ -110,22 +114,28 @@ export function DashboardSessionProvider({ children }: { children: ReactNode }) 
           : "Menunggu respons layanan autentikasi.";
 
   return (
-    <main className="bg-white min-h-screen px-[16px] py-[24px] flex flex-col justify-center">
-      <section
-        className={`panel w-full max-w-[460px] mx-auto p-[clamp(24px,4vw,36px)] ${view === "loading" ? "border-0 shadow-none text-center" : ""}`}
+    <main className="auth-view bg-canvas min-h-screen px-[16px] py-[24px] flex flex-col justify-center">
+      <div className="blue-texture" aria-hidden="true" />
+      <Card
+        as="section"
+        className={`panel w-full max-w-[460px] mx-auto p-[clamp(24px,4vw,36px)] ${view === "loading" ? "text-center" : ""}`}
+        style={view === "loading" ? { boxShadow: "none" } : undefined}
         aria-labelledby="auth-title"
       >
-        <div className="inline-flex items-center gap-[10px] mb-[8px] text-[1.05rem] text-ink">
-          <BrandMark size={36} />
+        <div className="flex items-center justify-between gap-2 mb-[8px]">
+          <div className="inline-flex items-center gap-[10px] text-[15px] text-ink">
+            <BrandMark size={36} />
+          </div>
+          <ThemeSelect />
         </div>
-        <h1 className="font-semibold" id="auth-title">{title}</h1>
-        <p className="mt-[12px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">{description}</p>
+        <h1 className="font-medium" id="auth-title">{title}</h1>
+        <p className="mt-[12px] mb-[20px] text-muted text-[13px] leading-[1.55]">{description}</p>
         {notice && <p className="banner banner-error" role="alert">{notice}</p>}
         <div className="actions">
-          {view === "login" && <a className="button button-primary" href="/login">Ke halaman masuk</a>}
-          {view !== "loading" && <button type="button" className="button button-quiet" onClick={() => void loadSession()}>Periksa sesi lagi</button>}
+          {view === "login" && <ButtonLink size="lg" reload href="/login">Ke halaman masuk</ButtonLink>}
+          {view !== "loading" && <Button type="button" variant="secondary" size="lg" onClick={() => void loadSession()}>Periksa sesi lagi</Button>}
         </div>
-      </section>
+      </Card>
     </main>
   );
 }

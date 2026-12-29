@@ -10,6 +10,13 @@ import {
   deliverableCatalog,
   type Deliverable, type DeliverableVersion, type DocumentStatus, type RevisionRequestDispatchResult, type Submission,
 } from "@/contracts/requests";
+import { EmptyState } from "@/components/affect/empty-state";
+import { Spinner } from "@/components/affect/spinner";
+import { Card } from "@/components/affect/card";
+import { ButtonLink } from "@/components/affect/button-link";
+import { Button } from "@/components/affect/button";
+import { Badge } from "@/components/affect/badge";
+import { TextArea } from "@/components/affect/text-area";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import DashboardShell from "@/components/dashboard-shell";
 import { IconBolt, IconDownload, IconPlus, IconRefresh } from "@/components/icons";
@@ -275,7 +282,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
   if (state === "loading") {
     return (
       <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout}>
-        <div className="empty-box" role="status"><span className="font-medium text-black">Memuat detail permintaan…</span></div>
+        <EmptyState bare style={{ padding: "64px 24px" }} role="status" icon={<Spinner size={18} />} title="Memuat detail permintaan…" />
       </DashboardShell>
     );
   }
@@ -283,12 +290,12 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
   if (state === "missing") {
     return (
       <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="missing-title">
+        <Card as="section" className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="missing-title">
           <p className="eyebrow">GENERATE TEST CASE</p>
           <h1 id="missing-title">Permintaan tidak ditemukan</h1>
-          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">Permintaan ini tidak tersedia untuk akunmu, atau tautannya salah. Hasil hanya bisa dibuka oleh pemilik akun.</p>
-          <div className="actions"><Link className="button button-primary" href="/">Kembali ke ringkasan</Link></div>
-        </section>
+          <p className="mt-[10px] mb-[20px] text-muted text-[13px] leading-[1.55]">Permintaan ini tidak tersedia untuk akunmu, atau tautannya salah. Hasil hanya bisa dibuka oleh pemilik akun.</p>
+          <div className="actions"><ButtonLink size="lg" href="/">Kembali ke ringkasan</ButtonLink></div>
+        </Card>
       </DashboardShell>
     );
   }
@@ -296,15 +303,15 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
   if (state === "error" || !job) {
     return (
       <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="error-title">
+        <Card as="section" className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="error-title">
           <p className="eyebrow">GENERATE TEST CASE</p>
           <h1 id="error-title">Permintaan belum dapat dimuat</h1>
-          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">{error}</p>
+          <p className="mt-[10px] mb-[20px] text-muted text-[13px] leading-[1.55]">{error}</p>
           <div className="actions">
-            <button type="button" className="button button-primary" onClick={() => void load()}>Coba lagi</button>
-            <Link className="button button-quiet" href="/">Kembali ke ringkasan</Link>
+            <Button type="button" size="lg" onClick={() => void load()}>Coba lagi</Button>
+            <ButtonLink variant="secondary" size="lg" href="/">Kembali ke ringkasan</ButtonLink>
           </div>
-        </section>
+        </Card>
       </DashboardShell>
     );
   }
@@ -331,37 +338,37 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
       <section className="page-header" aria-labelledby="detail-title">
         <div className="page-header-copy">
           <p className="eyebrow">GENERATE TEST CASE · #{shortId(job.jobId)}</p>
-          <h1 id="detail-title" className="font-mono text-[clamp(1.15rem,2vw,1.48rem)] break-words">{job.targetUrl}</h1>
+          <h1 id="detail-title" className="font-mono text-[18px] break-words">{job.targetUrl}</h1>
           <p className="page-subtitle">Dibuat {formatDateTime(job.createdAt)} · diperbarui {formatDateTime(job.updatedAt)}</p>
         </div>
         <div className="page-header-actions">
-          <Link className="button button-quiet" href="/permintaan/riwayat">Kembali ke daftar Test Case</Link>
-          <Link className="button button-primary" href="/permintaan/baru">
-            <IconPlus size={15} />
-            <span>Generate Test Case</span>
-          </Link>
+          <ButtonLink variant="secondary" size="lg" href="/permintaan/riwayat">Kembali ke daftar Test Case</ButtonLink>
+          <ButtonLink size="lg" icon={<IconPlus size={15} />} href="/permintaan/baru">
+
+            Generate Test Case
+          </ButtonLink>
         </div>
       </section>
 
       {notice && <div className={`banner banner-${notice.kind === "error" ? "error" : "info"}`} role={notice.kind === "error" ? "alert" : "status"}>{notice.text}</div>}
-      {stale && <div className="banner banner-warn" role="status">Data mungkin sudah berubah. <button type="button" className="link-button" onClick={() => void load()}>Muat ulang</button></div>}
+      {stale && <div className="banner banner-warn" role="status">Data mungkin sudah berubah. <Button type="button" variant="ghost" size="sm" onClick={() => void load()}>Muat ulang</Button></div>}
 
-      <section className="panel flex items-center justify-between gap-[18px] flex-wrap px-[20px] py-[16px] mb-[18px]" aria-label="Status permintaan">
+      <Card as="section" className="panel flex items-center justify-between gap-[18px] flex-wrap px-[20px] py-[16px] mb-[18px]" aria-label="Status permintaan">
         <div className="flex items-center gap-[10px]">
-          <span className="text-[0.78rem] font-semibold text-muted">Pengiriman</span>
+          <span className="text-[12px] font-medium text-muted">Pengiriman</span>
           <StatusChip tone={stale ? "problem" : deliveryTone[job.deliveryStatus]}>
             {stale ? "Belum terverifikasi" : deliveryLabel[job.deliveryStatus]}
           </StatusChip>
         </div>
         <div className="flex items-center gap-[10px]">
-          <span className="text-[0.78rem] font-semibold text-muted">Eksekusi</span>
+          <span className="text-[12px] font-medium text-muted">Eksekusi</span>
           <StatusChip tone={stale ? "problem" : executionTone[job.executionStatus]}>
             {stale ? "Belum terverifikasi" : executionLabel[job.executionStatus]}
           </StatusChip>
         </div>
         {total > 0 && (
           <div className="flex items-center gap-[10px]">
-            <span className="text-[0.78rem] font-semibold text-muted">Progres deliverable</span>
+            <span className="text-[12px] font-medium text-muted">Progres deliverable</span>
             <div className="flex items-center gap-[10px]">
               <div className="w-[120px] h-[7px] rounded-full bg-border overflow-hidden" role="img" aria-label={`${ready} dari ${total} hasil siap diunduh`}>
                 <span className="block h-full bg-brand rounded-full transition-[width] duration-[240ms] ease-in-out" style={{ width: `${total === 0 ? 0 : Math.round((ready / total) * 100)}%` }} />
@@ -370,7 +377,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
             </div>
           </div>
         )}
-      </section>
+      </Card>
 
       {job.lastError && (
         <div className="banner banner-error" role="alert">
@@ -380,7 +387,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
       )}
 
       <div className="grid grid-cols-[minmax(0,1.55fr)_minmax(300px,1fr)] items-start gap-[18px] max-[1180px]:grid-cols-1">
-        <section className="panel" aria-labelledby="results-title">
+        <Card as="section" className="panel" aria-labelledby="results-title">
           <div className="panel-head">
             <div>
               <h2 id="results-title">Dokumen Hasil (Deliverable)</h2>
@@ -416,18 +423,18 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                           <strong>{deliverableCatalog[item.kind].label}</strong>
                           <StatusChip tone={itemTone[item.status]}>{itemLabel[item.status]}</StatusChip>
                           {item.status === "ready" && activeVersionNumber !== null && (
-                            <span className="artifact-badge artifact-badge-version mono">v{activeVersionNumber} aktif</span>
+                            <Badge tone="info" className="!font-mono">v{activeVersionNumber} aktif</Badge>
                           )}
                           {item.status === "ready" && docStatus && (
-                            <span
-                              className={`artifact-badge artifact-badge-${docStatus}`}
+                            <Badge
+                              tone={docStatus === "final" ? "success" : "warning"}
                               title="Status dokumen ini terpisah dari status eksekusi job"
                             >
                               {documentStatusLabel[docStatus]}
-                            </span>
+                            </Badge>
                           )}
                         </div>
-                        <p className="mt-[5px] mb-0 text-muted text-[0.78rem]">
+                        <p className="mt-[5px] mb-0 text-muted text-[12px]">
                           {item.status === "ready" ? (
                             <>
                               {item.fileName} · {formatBytes(item.sizeBytes)} · {formatDateTime(item.readyAt)}
@@ -440,45 +447,45 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                               : "Menunggu agent QA mengirim file ini."}
                         </p>
                         {item.status === "ready" && activeVersion?.revisionNote && (
-                          <p className="mt-[6px] mb-0 text-ink-secondary text-[0.8rem]">{activeVersion.revisionNote}</p>
+                          <p className="mt-[6px] mb-0 text-ink-secondary text-[12px]">{activeVersion.revisionNote}</p>
                         )}
                       </div>
 
                       {item.status === "ready" && item.downloadUrl ? (
                         <div className="flex items-center gap-[8px] flex-wrap">
-                          <button
-                            className="button button-download button-sm max-[460px]:w-full"
+                          <Button
+                            variant="secondary" className="max-[460px]:w-full" icon={<IconDownload size={14} />}
                             type="button"
                             disabled={downloading !== null}
                             onClick={() => void downloadItem(item)}
                           >
-                            <IconDownload size={14} />
-                            <span>
+
+
                               {downloading === item.deliverableId
                                 ? "Mengunduh…"
                                 : activeVersionNumber !== null
                                   ? `Unduh v${activeVersionNumber}`
                                   : "Unduh"}
-                            </span>
-                          </button>
+
+                          </Button>
                           {item.kind === "test_case" && activeVersion && (
-                            <Link
-                              className="button button-quiet button-sm max-[460px]:w-full"
+                            <ButtonLink
+                              variant="secondary" className="max-[460px]:w-full" icon={<IconBolt size={14} />}
                               href={`/testing?source=job_version&jobId=${encodeURIComponent(job.jobId)}&deliverableId=${encodeURIComponent(item.deliverableId)}&versionId=${encodeURIComponent(activeVersion.versionId)}`}
                             >
-                              <IconBolt size={14} />
-                              <span>Jalankan di Automation</span>
-                            </Link>
+
+                              Jalankan di Automation
+                            </ButtonLink>
                           )}
-                          <button
-                            className="button button-quiet button-sm max-[460px]:w-full"
+                          <Button
+                            variant="secondary" className="max-[460px]:w-full"
                             type="button"
                             aria-expanded={revisionFormOpen && !pendingRevision}
                             disabled={submittingRevision !== null || Boolean(pendingRevision) || stale}
                             onClick={() => toggleRevisionForm(item.deliverableId)}
                           >
                             {pendingRevision ? `Menunggu v${pendingRevision.expectedNextVersion}…` : "Minta Revisi"}
-                          </button>
+                          </Button>
                         </div>
                       ) : (
                         <span className="text-muted" aria-hidden="true">—</span>
@@ -494,7 +501,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
 
                     {revisionFormOpen && !pendingRevision && (
                       <form
-                        className="px-[16px] py-[14px] border border-brand-border rounded-[12px] bg-brand-soft"
+                        className="px-[16px] py-[14px] border border-border rounded-lg bg-surface-subtle"
                         aria-label={`Form Minta Revisi ${deliverableCatalog[item.kind].label}`}
                         onSubmit={event => {
                           event.preventDefault();
@@ -503,17 +510,16 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                       >
                         <div className="flex flex-col gap-[6px]">
                           <div className="flex items-baseline justify-between gap-[10px] flex-wrap">
-                            <label className="text-[0.8rem] font-semibold text-ink" htmlFor={`revision-instruction-${item.deliverableId}`}>
+                            <label className="text-[12px] font-medium text-ink" htmlFor={`revision-instruction-${item.deliverableId}`}>
                               Instruksi revisi untuk Agent QA
                             </label>
-                            <span className="text-[0.74rem] text-muted tabular-nums">
+                            <span className="text-[11px] text-muted tabular-nums">
                               {trimmedRevisionLength} / {REVISION_MAX_LENGTH}
                             </span>
                           </div>
-                          <textarea
+                          <TextArea
                             id={`revision-instruction-${item.deliverableId}`}
-                            className="input textarea bg-surface"
-                            rows={3}
+                            minRows={3}
                             minLength={REVISION_MIN_LENGTH}
                             maxLength={REVISION_MAX_LENGTH}
                             value={revisionDraft}
@@ -544,21 +550,21 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                         )}
 
                         <div className="flex items-center gap-[8px] flex-wrap mt-[12px]">
-                          <button
+                          <Button
                             type="submit"
-                            className="button button-primary button-sm max-[460px]:w-full"
+                            className="max-[460px]:w-full"
                             disabled={isSubmittingThis || trimmedRevisionLength < REVISION_MIN_LENGTH || stale}
                           >
                             {isSubmittingThis ? "Mengirim revisi…" : "Kirim Permintaan Revisi"}
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
-                            className="button button-quiet button-sm max-[460px]:w-full"
+                            variant="secondary" className="max-[460px]:w-full"
                             disabled={isSubmittingThis}
                             onClick={() => closeRevisionForm(item.deliverableId)}
                           >
                             Batal
-                          </button>
+                          </Button>
                         </div>
                       </form>
                     )}
@@ -566,16 +572,16 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                     {versions.length > 0 && (
                       <div className="border-t border-dashed border-border pt-[10px]">
                         <div>
-                          <button
+                          <Button
                             type="button"
-                            className="link-button"
+                            variant="ghost" size="sm"
                             aria-expanded={historyOpen}
                             aria-controls={`versions-${item.deliverableId}`}
                             onClick={() => setExpandedHistory(current => ({ ...current, [item.deliverableId]: !historyOpen }))}
                           >
                             {historyOpen ? "Sembunyikan riwayat versi" : "Lihat riwayat versi"} ({versions.length}
                             {olderVersions.length > 0 ? ` · ${olderVersions.length} versi lama` : ""})
-                          </button>
+                          </Button>
                         </div>
 
                         {historyOpen && (
@@ -586,44 +592,44 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                               return (
                                 <li
                                   className={`flex items-center justify-between gap-[12px] flex-wrap px-[13px] py-[11px] border rounded-md ${
-                                    version.isActive ? "border-brand-border bg-brand-soft" : "border-border bg-surface-subtle"
+                                    version.isActive ? "border-brand bg-brand-soft" : "border-border bg-surface-subtle"
                                   }`}
                                   key={version.versionId}
                                   data-active={version.isActive ? "true" : undefined}
                                 >
                                   <div className="min-w-0 flex-[1_1_220px]">
                                     <div className="flex items-center gap-[7px] flex-wrap">
-                                      <span className="mono font-semibold text-ink">v{version.versionNumber}</span>
-                                      <span className={`artifact-badge ${version.isActive ? "artifact-badge-version" : "artifact-badge-archived"}`}>
+                                      <span className="mono font-medium text-ink">v{version.versionNumber}</span>
+                                      <Badge tone={version.isActive ? "info" : "neutral"}>
                                         {version.isActive ? "Aktif" : "Versi lama"}
-                                      </span>
-                                      <span className={`artifact-badge artifact-badge-${version.documentStatus}`}>
+                                      </Badge>
+                                      <Badge tone={version.documentStatus === "final" ? "success" : "warning"}>
                                         {documentStatusLabel[version.documentStatus]}
-                                      </span>
+                                      </Badge>
                                     </div>
-                                    <p className="mt-[4px] mb-0 text-[0.76rem] text-muted">
+                                    <p className="mt-[4px] mb-0 text-[12px] text-muted">
                                       {version.fileName} · {formatBytes(version.sizeBytes)} · {formatDateTime(version.readyAt)}
                                       {checksum && <> · <span className="mono">SHA-256 {checksum}</span></>}
                                     </p>
-                                    {version.revisionNote && <p className="mt-[4px] mb-0 text-[0.76rem] text-muted">{version.revisionNote}</p>}
+                                    {version.revisionNote && <p className="mt-[4px] mb-0 text-[12px] text-muted">{version.revisionNote}</p>}
                                   </div>
                                   <div className="flex items-center gap-[8px] flex-wrap">
                                     {item.kind === "test_case" && (
-                                      <Link
-                                        className="button button-quiet button-sm max-[460px]:w-full"
+                                      <ButtonLink
+                                        variant="secondary" className="max-[460px]:w-full"
                                         href={`/testing?source=job_version&jobId=${encodeURIComponent(job.jobId)}&deliverableId=${encodeURIComponent(item.deliverableId)}&versionId=${encodeURIComponent(version.versionId)}`}
                                       >
                                         Uji v{version.versionNumber}
-                                      </Link>
+                                      </ButtonLink>
                                     )}
-                                    <button
-                                      className="button button-download button-sm max-[460px]:w-full"
+                                    <Button
+                                      variant="secondary" className="max-[460px]:w-full"
                                       type="button"
                                       disabled={downloading !== null}
                                       onClick={() => void downloadVersion(item, version)}
                                     >
                                       {downloading === versionKey ? "Mengunduh…" : `Unduh v${version.versionNumber}`}
-                                    </button>
+                                    </Button>
                                   </div>
                                 </li>
                               );
@@ -646,7 +652,7 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                 <ul className="list-none mt-[8px] mb-0 p-0 flex flex-col gap-[12px]">
                   {job.result.checks.map(check => (
                     <li className="flex items-start gap-[10px]" key={check.criterionIndex}>
-                      <span className={`flex-none rounded-full px-[9px] py-[3px] text-[0.7rem] font-semibold ${outcomeToneClass[check.outcome]}`}>{outcomeLabel[check.outcome]}</span>
+                      <span className={`flex-none rounded-sm px-[9px] py-[3px] text-[11px] font-medium ${outcomeToneClass[check.outcome]}`}>{outcomeLabel[check.outcome]}</span>
                       <div>
                         <strong>{job.acceptanceCriteria[check.criterionIndex] ?? `Kriteria ${check.criterionIndex + 1}`}</strong>
                         <p className="preserve-lines">{check.note || "Tanpa catatan."}</p>
@@ -662,10 +668,10 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
                     {job.result.findings.map((finding, index) => (
                       <li className="border-l-[3px] border-progress-solid pl-[12px]" key={index}>
                         <strong>{finding.title}</strong>
-                        <dl className="mt-[8px] mb-0 grid grid-cols-[74px_minmax(0,1fr)] gap-x-[10px] gap-y-[4px] text-[0.8rem]">
-                          <dt className="text-muted font-semibold">Langkah</dt><dd className="m-0 preserve-lines">{finding.steps}</dd>
-                          <dt className="text-muted font-semibold">Harapan</dt><dd className="m-0 preserve-lines">{finding.expected}</dd>
-                          <dt className="text-muted font-semibold">Aktual</dt><dd className="m-0 preserve-lines">{finding.actual}</dd>
+                        <dl className="mt-[8px] mb-0 grid grid-cols-[74px_minmax(0,1fr)] gap-x-[10px] gap-y-[4px] text-[12px]">
+                          <dt className="text-muted font-medium">Langkah</dt><dd className="m-0 preserve-lines">{finding.steps}</dd>
+                          <dt className="text-muted font-medium">Harapan</dt><dd className="m-0 preserve-lines">{finding.expected}</dd>
+                          <dt className="text-muted font-medium">Aktual</dt><dd className="m-0 preserve-lines">{finding.actual}</dd>
                         </dl>
                       </li>
                     ))}
@@ -676,43 +682,43 @@ export default function JobDetail({ jobId, context }: { jobId: string; context: 
           )}
 
           {legacy && !job.result && <p className="empty-inline">Belum ada hasil untuk permintaan ini. Status eksekusi tidak berarti hasil QA sudah diterima.</p>}
-        </section>
+        </Card>
 
-        <aside className="panel" aria-labelledby="request-title">
+        <aside className="min-w-0" aria-labelledby="request-title"><Card className="panel">
           <h2 id="request-title">Ringkasan permintaan</h2>
           {request ? (
             <dl className="m-0 grid gap-[10px]">
-              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">URL target</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0 mono">{request.targetUrl}</dd></div>
-              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Environment</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0">{environmentLabel[request.environment]}</dd></div>
-              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Kebutuhan akses</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0">
-                <span className="tag">{request.accessRequiresLogin ? "Perlu login" : "Tanpa login"}</span>
-                {request.accessNotes && <p className="preserve-lines text-muted mt-[5px] mb-0 text-[0.8rem]">{request.accessNotes}</p>}
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[12px] font-medium">URL target</dt><dd className="m-0 text-[13px] text-ink min-w-0 mono">{request.targetUrl}</dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[12px] font-medium">Environment</dt><dd className="m-0 text-[13px] text-ink min-w-0">{environmentLabel[request.environment]}</dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[12px] font-medium">Kebutuhan akses</dt><dd className="m-0 text-[13px] text-ink min-w-0">
+                <Badge size="md">{request.accessRequiresLogin ? "Perlu login" : "Tanpa login"}</Badge>
+                {request.accessNotes && <p className="preserve-lines text-muted mt-[5px] mb-0 text-[12px]">{request.accessNotes}</p>}
               </dd></div>
-              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Cakupan</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0"><ol className="m-0 pl-[18px] list-decimal flex flex-col gap-[4px] text-[0.83rem]">{request.scopeUrls.map(url => <li key={url} className="mono">{url}</li>)}</ol></dd></div>
-              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Deliverable</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0"><span className="tag-list">{request.deliverables.map(kind => <span className="tag" key={kind}>{deliverableCatalog[kind].label}</span>)}</span></dd></div>
-              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Kriteria penerimaan</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0"><ol className="m-0 pl-[18px] list-decimal flex flex-col gap-[4px] text-[0.83rem]">{request.acceptanceCriteria.map((item, index) => <li key={index}>{item}</li>)}</ol></dd></div>
-              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Fokus</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{request.suggestions || "Tidak ada"}</dd></div>
-              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Larangan</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{request.prohibitions || "Tidak ada"}</dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[12px] font-medium">Cakupan</dt><dd className="m-0 text-[13px] text-ink min-w-0"><ol className="m-0 pl-[18px] list-decimal flex flex-col gap-[4px] text-[13px]">{request.scopeUrls.map(url => <li key={url} className="mono">{url}</li>)}</ol></dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[12px] font-medium">Deliverable</dt><dd className="m-0 text-[13px] text-ink min-w-0"><span className="tag-list">{request.deliverables.map(kind => <Badge size="md" key={kind}>{deliverableCatalog[kind].label}</Badge>)}</span></dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[12px] font-medium">Kriteria penerimaan</dt><dd className="m-0 text-[13px] text-ink min-w-0"><ol className="m-0 pl-[18px] list-decimal flex flex-col gap-[4px] text-[13px]">{request.acceptanceCriteria.map((item, index) => <li key={index}>{item}</li>)}</ol></dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[12px] font-medium">Fokus</dt><dd className="m-0 text-[13px] text-ink min-w-0 preserve-lines">{request.suggestions || "Tidak ada"}</dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[12px] font-medium">Larangan</dt><dd className="m-0 text-[13px] text-ink min-w-0 preserve-lines">{request.prohibitions || "Tidak ada"}</dd></div>
             </dl>
           ) : (
             <dl className="m-0 grid gap-[10px]">
-              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Cakupan</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{job.scope}</dd></div>
-              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[0.76rem] font-semibold">Kriteria penerimaan</dt><dd className="m-0 text-[0.84rem] text-ink min-w-0"><ol className="m-0 pl-[18px] list-decimal flex flex-col gap-[4px] text-[0.83rem]">{job.acceptanceCriteria.map((item, index) => <li key={index}>{item}</li>)}</ol></dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[12px] font-medium">Cakupan</dt><dd className="m-0 text-[13px] text-ink min-w-0 preserve-lines">{job.scope}</dd></div>
+              <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]"><dt className="text-muted text-[12px] font-medium">Kriteria penerimaan</dt><dd className="m-0 text-[13px] text-ink min-w-0"><ol className="m-0 pl-[18px] list-decimal flex flex-col gap-[4px] text-[13px]">{job.acceptanceCriteria.map((item, index) => <li key={index}>{item}</li>)}</ol></dd></div>
             </dl>
           )}
 
           <div className="actions">
-            {canDispatchFallback && <button type="button" className="button button-primary button-sm" onClick={() => void act("dispatch")} disabled={busy !== null || stale}>{busy === "dispatch" ? "Mengirim…" : "Kirim ke Agent QA"}</button>}
-            {canRetry && <button type="button" className="button button-primary button-sm" onClick={() => void act("retry")} disabled={busy !== null || stale}>{busy === "retry" ? "Mencoba ulang…" : "Kirim ulang"}</button>}
-            {canReconcileNow && <button type="button" className="button button-quiet button-sm" onClick={() => void act("reconcile")} disabled={busy !== null || stale}>{busy === "reconcile" ? "Memeriksa…" : "Rekonsiliasi status"}</button>}
-            <button type="button" className="button button-quiet button-sm" onClick={() => void load()} disabled={busy !== null}>
-              <IconRefresh size={14} />
-              <span>Muat ulang</span>
-            </button>
+            {canDispatchFallback && <Button type="button" onClick={() => void act("dispatch")} disabled={busy !== null || stale}>{busy === "dispatch" ? "Mengirim…" : "Kirim ke Agent QA"}</Button>}
+            {canRetry && <Button type="button" onClick={() => void act("retry")} disabled={busy !== null || stale}>{busy === "retry" ? "Mencoba ulang…" : "Kirim ulang"}</Button>}
+            {canReconcileNow && <Button type="button" variant="secondary" onClick={() => void act("reconcile")} disabled={busy !== null || stale}>{busy === "reconcile" ? "Memeriksa…" : "Rekonsiliasi status"}</Button>}
+            <Button type="button" variant="secondary" icon={<IconRefresh size={14} />} onClick={() => void load()} disabled={busy !== null}>
+
+              Muat ulang
+            </Button>
           </div>
           {leaseActive && <p className="help">Pengiriman sedang berjalan sampai {formatDateTime(job.leaseExpiresAt)}. Tunggu sebelum mencoba lagi.</p>}
           <p className="foot-note">File hanya bisa diunduh oleh pemilik akun. Tautan unduhan langsung akan gagal untuk akun lain.</p>
-        </aside>
+        </Card></aside>
       </div>
 
       {!legacy && <TestRunsPanel jobId={job.jobId} items={items} context={context} />}

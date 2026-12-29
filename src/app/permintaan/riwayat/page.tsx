@@ -3,11 +3,19 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { JobListResponse } from "@/contracts";
+import { TextField } from "@/components/affect/text-field";
+import { Card } from "@/components/affect/card";
+import { Pagination } from "@/components/affect/pagination";
+import { Select } from "@/components/affect/select";
 import { apiRequest, errorText } from "@/components/api-client";
 import { jobToRow, type UnifiedRow } from "@/components/dashboard-activity";
+import { Button } from "@/components/affect/button";
+import { ButtonLink } from "@/components/affect/button-link";
+import { EmptyState } from "@/components/affect/empty-state";
+import ActivitySkeleton from "@/components/activity-skeleton";
 import DashboardActivityTable from "@/components/dashboard-activity-table";
 import DashboardShell from "@/components/dashboard-shell";
-import { IconFilter, IconPlus, IconRefresh, IconSearch } from "@/components/icons";
+import { IconPlus, IconRefresh, IconSearch } from "@/components/icons";
 import SessionGate, { type SessionContext } from "@/components/session-gate";
 
 type HistoryState =
@@ -78,120 +86,101 @@ function TestCaseHistory({ context }: { context: SessionContext }) {
           <h1 id="test-case-history-title">Riwayat Test Case</h1>
         </div>
         <div className="page-header-actions">
-          <Link className="button button-primary" href="/permintaan/baru">
-            <IconPlus size={15} />
-            <span>Generate Test Case</span>
-          </Link>
+          <ButtonLink size="lg" icon={<IconPlus size={15} />} href="/permintaan/baru">
+
+            Generate Test Case
+          </ButtonLink>
         </div>
       </section>
 
-      <section className="bg-surface border border-border rounded-lg shadow-xs overflow-hidden" aria-label="Daftar Test Case">
+      <Card as="section" style={{ gap: 0, padding: 0, overflow: "hidden" }} aria-label="Daftar Test Case">
         <div className="flex items-center justify-between gap-[12px] flex-wrap px-[12px] py-[12px] max-md:p-[8px] border-b border-border">
-          <div className="relative flex-[1_1_260px] min-w-0 max-md:basis-full">
-            <IconSearch size={16} className="absolute left-[12px] top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
-            <label className="visually-hidden" htmlFor="test-case-history-search">Cari Test Case</label>
-            <input
-              id="test-case-history-search"
-              className="input !pl-[36px]"
-              type="search"
-              placeholder="Cari URL target atau status…"
-              value={query}
-              onChange={event => {
-                setQuery(event.target.value);
-                setPage(1);
-              }}
-            />
-          </div>
+          <TextField
+            id="test-case-history-search"
+            className="flex-[1_1_260px] min-w-0 max-md:basis-full"
+            type="search"
+            aria-label="Cari Test Case"
+            prefix={<IconSearch size={16} />}
+            clearable
+            placeholder="Cari URL target atau status…"
+            value={query}
+            onChange={event => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
+          />
           <div className="flex items-center gap-[8px] flex-wrap max-md:w-full">
-            <div className="relative inline-flex items-center">
-              <IconFilter size={15} className="absolute left-[10px] text-muted pointer-events-none" />
-              <label className="visually-hidden" htmlFor="test-case-history-status">Filter status</label>
-              <select
+            <div className="inline-flex items-center gap-[6px]">
+              <label className="text-[12px] text-muted" htmlFor="test-case-history-status">Status</label>
+              <Select
                 id="test-case-history-status"
-                className="input select !min-h-[36px] !py-[6px] !pl-[30px] !w-auto text-[0.8rem]"
+                className="w-auto min-w-[150px]"
                 value={statusFilter}
-                onChange={event => {
-                  setStatusFilter(event.target.value as StatusFilter);
+                onChange={value => {
+                  setStatusFilter(value as StatusFilter);
                   setPage(1);
                 }}
-              >
-                {statusFilters.map(({ key, label }) => (
-                  <option key={key} value={key}>
-                    {label}{state.status === "ready" ? ` (${statusCounts[key]})` : ""}
-                  </option>
-                ))}
-              </select>
+                options={statusFilters.map(({ key, label }) => ({ value: key, label: `${label}${state.status === "ready" ? ` (${statusCounts[key]})` : ""}` }))}
+              />
             </div>
             <div className="inline-flex items-center gap-[6px]">
-              <label className="text-[0.8rem] text-muted" htmlFor="test-case-history-page-size">Tampil</label>
-              <select
+              <label className="text-[12px] text-muted" htmlFor="test-case-history-page-size">Tampil</label>
+              <Select
                 id="test-case-history-page-size"
-                className="input select !min-h-[36px] !py-[6px] !w-auto min-w-[72px] text-[0.8rem]"
-                value={pageSize}
-                onChange={event => {
-                  setPageSize(Number(event.target.value));
+                className="w-auto min-w-[72px]"
+                value={String(pageSize)}
+                onChange={value => {
+                  setPageSize(Number(value));
                   setPage(1);
                 }}
-              >
-                <option value={10}>10</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={0}>Semua</option>
-              </select>
+                options={[{ value: "10", label: "10" }, { value: "25", label: "25" }, { value: "50", label: "50" }, { value: "0", label: "Semua" }]}
+              />
             </div>
-            <button type="button" className="button button-quiet button-sm" aria-label="Muat ulang riwayat" onClick={reload} disabled={state.status === "loading"}>
-              <IconRefresh size={15} />
-            </button>
+            <Button
+              variant="secondary"
+              size="lg"
+              aria-label="Muat ulang riwayat"
+              icon={<IconRefresh size={16} />}
+              loading={state.status === "loading"}
+              onClick={reload}
+            />
           </div>
         </div>
 
-        {state.status === "loading" && <div className="empty-box" role="status">Memuat riwayat Test Case…</div>}
+        {state.status === "loading" && <ActivitySkeleton label="Memuat riwayat Test Case" />}
         {state.status === "error" && (
-          <div className="empty-box">
-            <p role="alert">{state.message}</p>
-            <button className="button button-quiet" type="button" onClick={reload}>
-              Coba lagi
-            </button>
-          </div>
+          <EmptyState bare style={{ padding: "48px 24px" }} role="alert" title="Riwayat belum dapat dimuat" text={state.message}
+            action={<Button variant="secondary" size="lg" onClick={reload}>Coba lagi</Button>} />
         )}
-        {state.status === "ready" && rows.length === 0 && <div className="empty-box">Belum ada Test Case yang dibuat.</div>}
+        {state.status === "ready" && rows.length === 0 && (
+          <EmptyState bare style={{ padding: "48px 24px" }} title="Belum ada Test Case yang dibuat."
+            action={<ButtonLink size="lg" href="/permintaan/baru">Generate Test Case</ButtonLink>} />
+        )}
         {state.status === "ready" && rows.length > 0 && (
           <>
             {visible.length > 0 ? (
               <DashboardActivityTable rows={visible} caption="Daftar Test Case milik akun aktif" />
             ) : (
-              <div className="empty-box">
-                <strong>Tidak ada Test Case yang cocok</strong>
-                <button type="button" className="button button-quiet" onClick={() => {
+              <EmptyState bare style={{ padding: "48px 24px" }} icon={<IconSearch size={18} />} title="Tidak ada Test Case yang cocok"
+                action={<Button variant="secondary" size="lg" onClick={() => {
                   setQuery("");
                   setStatusFilter("all");
                   setPage(1);
-                }}>
-                  Bersihkan filter
-                </button>
-              </div>
+                }}>Bersihkan filter</Button>} />
             )}
-            <div className="flex items-center justify-between gap-[12px] flex-wrap px-[20px] py-[13px] border-t border-border bg-surface-subtle">
-              <p className="m-0 text-muted text-[0.78rem] tabular-nums" role="status" aria-atomic="true">
-                {visible.length > 0
-                  ? `Menampilkan ${offset + 1}–${offset + visible.length} dari ${filtered.length} Test Case.`
-                  : "Menampilkan 0 Test Case."}
-              </p>
-              {pageCount > 1 && (
-                <nav className="flex items-center gap-[8px] flex-wrap" aria-label="Halaman riwayat Test Case">
-                  <button type="button" className="button button-quiet button-sm" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>
-                    Sebelumnya
-                  </button>
-                  <span className="text-muted text-[0.78rem] tabular-nums">{currentPage} / {pageCount}</span>
-                  <button type="button" className="button button-quiet button-sm" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}>
-                    Berikutnya
-                  </button>
-                </nav>
-              )}
-            </div>
+            {filtered.length > 0 && (
+              <Pagination
+                className="px-[16px] py-[10px] border-t border-border bg-surface-subtle"
+                aria-label="Halaman riwayat Test Case"
+                page={currentPage}
+                onPageChange={setPage}
+                total={filtered.length}
+                pageSize={pageSize || filtered.length}
+              />
+            )}
           </>
         )}
-      </section>
+      </Card>
     </DashboardShell>
   );
 }

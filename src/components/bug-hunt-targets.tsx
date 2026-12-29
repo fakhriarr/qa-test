@@ -1,6 +1,11 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { Checkbox } from "@/components/affect/checkbox";
+import { Badge } from "@/components/affect/badge";
+import { Button } from "@/components/affect/button";
+import { Select } from "@/components/affect/select";
+import { TextField } from "@/components/affect/text-field";
 import type { Target, TargetKind } from "@/components/bug-hunt-client";
 import { httpsUrl, MAX_TARGETS } from "@/components/bug-hunt-scope";
 import { IconPlus } from "@/components/icons";
@@ -69,47 +74,46 @@ export default function BugHuntTargets({ targets, startUrl, onChange }: {
   function targetRow(target: Target, isChild = false) {
     return (
       <div className={`flex items-start justify-between gap-[10px] ${isChild ? "py-[8px]" : "py-[10px]"}`}>
-        <label className="flex min-w-0 flex-1 items-start gap-[10px] cursor-pointer">
-          <input
-            type="checkbox"
-            className="mt-[3px] h-[16px] w-[16px] shrink-0 accent-brand"
-            checked={target.selected}
-            onChange={event => toggle(target, event.target.checked)}
-          />
-          <span className="min-w-0 flex-1">
+        <Checkbox
+          className="flex-1"
+          checked={target.selected}
+          onChange={event => toggle(target, event.target.checked)}
+          label={
             <span className="flex flex-wrap items-center gap-[6px]">
-              <strong className="text-[0.86rem] font-semibold text-ink [overflow-wrap:anywhere]">{target.label}</strong>
-              <span className="tag">{kindLabel[target.kind]}</span>
-              <span className="text-[0.74rem] text-muted">{target.source === "scan" ? "Scan" : "Manual"}</span>
+              <strong className="font-medium">{target.label}</strong>
+              <Badge size="md">{kindLabel[target.kind]}</Badge>
+              <span className="text-[11px] text-muted">{target.source === "scan" ? "Scan" : "Manual"}</span>
             </span>
-            <span className="mono mt-[2px] block text-[0.78rem] text-muted [overflow-wrap:anywhere]">{target.url}</span>
-            {target.locator && (
-              <span className="mt-[2px] block text-[0.75rem] text-muted [overflow-wrap:anywhere]">Letak: {target.locator}</span>
-            )}
-          </span>
-        </label>
-        <button
+          }
+          description={
+            <>
+              <span className="mono block">{target.url}</span>
+              {target.locator && <span className="mt-[2px] block">Letak: {target.locator}</span>}
+            </>
+          }
+        />
+        <Button
           type="button"
-          className="button button-quiet button-sm shrink-0"
+          variant="secondary" className="shrink-0"
           aria-label={`Hapus ${target.label}`}
           onClick={() => remove(target)}
         >
           Hapus
-        </button>
+        </Button>
       </div>
     );
   }
 
   return (
     <div className="space-y-[18px]">
-      <div className="field mb-0">
+      <div className="field">
         <div className="field-label-row">
           <span className="field-label">Daftar target ({selectedCount} dipilih dari {targets.length})</span>
-          <span className="text-[0.75rem] text-muted tabular-nums">Maks. {MAX_TARGETS} target</span>
+          <span className="text-[12px] text-muted tabular-nums">Maks. {MAX_TARGETS} target</span>
         </div>
 
         {pages.length > 0 ? (
-          <ul className="m-0 list-none divide-y divide-border rounded-[12px] border border-border bg-surface p-0">
+          <ul className="m-0 list-none divide-y divide-border rounded-lg border border-border bg-surface p-0">
             {pages.map(page => {
               const children = targets.filter(item => item.parentId === page.id);
               return (
@@ -127,27 +131,27 @@ export default function BugHuntTargets({ targets, startUrl, onChange }: {
             })}
           </ul>
         ) : (
-          <p className="empty-inline-box text-[0.83rem] text-muted mb-4">
+          <p className="empty-inline-box text-[13px] text-muted">
             Belum ada target. Klik <strong>Scan target</strong> di atas untuk memindai halaman awal, atau tambahkan target secara manual di bawah.
           </p>
         )}
       </div>
 
-      <div className="rounded-[12px] border border-border bg-surface-subtle p-[16px]">
+      <div className="rounded-lg border border-border bg-surface-subtle p-[16px]">
         <div className="flex flex-wrap items-center justify-between gap-[10px]">
           <div>
-            <strong className="block text-[0.86rem] text-ink">Tambah target manual</strong>
-            <span className="block text-[0.76rem] text-muted">Tambahkan halaman, anchor, section, atau pemicu popup yang tidak tertangkap scan.</span>
+            <strong className="block text-[13px] text-ink">Tambah target manual</strong>
+            <span className="block text-[12px] text-muted">Tambahkan halaman, anchor, section, atau pemicu popup yang tidak tertangkap scan.</span>
           </div>
-          <button
+          <Button
             type="button"
-            className="button button-quiet button-sm"
+            variant="secondary" icon={<IconPlus size={14} />}
             aria-expanded={showManualForm}
             onClick={() => setShowManualForm(current => !current)}
           >
-            <IconPlus size={14} />
-            <span>{showManualForm ? "Tutup form" : "Tambah manual"}</span>
-          </button>
+
+            {showManualForm ? "Tutup form" : "Tambah manual"}
+          </Button>
         </div>
 
         {showManualForm && (
@@ -155,20 +159,17 @@ export default function BugHuntTargets({ targets, startUrl, onChange }: {
             <div className="two-col-fields">
               <div className="field">
                 <label className="field-label" htmlFor="manual-target-kind">Jenis target</label>
-                <select
+                <Select
                   id="manual-target-kind"
-                  className="input select"
                   value={kind}
-                  onChange={event => setKind(event.target.value as TargetKind)}
-                >
-                  {Object.entries(kindLabel).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-                </select>
+                  onChange={value => setKind(value as TargetKind)}
+                  options={Object.entries(kindLabel).map(([value, name]) => ({ value: value, label: name }))}
+                />
               </div>
               <div className="field">
                 <label className="field-label" htmlFor="manual-target-label">Nama target <span className="required">*</span></label>
-                <input
+                <TextField
                   id="manual-target-label"
-                  className="input"
                   value={label}
                   maxLength={200}
                   required
@@ -181,16 +182,14 @@ export default function BugHuntTargets({ targets, startUrl, onChange }: {
             {kind !== "page" && (
               <div className="field">
                 <label className="field-label" htmlFor="manual-target-parent">Halaman induk <span className="required">*</span></label>
-                <select
+                <Select
                   id="manual-target-parent"
-                  className="input select"
-                  value={parentId}
                   required
-                  onChange={event => setParentId(event.target.value)}
-                >
-                  <option value="">Pilih halaman induk</option>
-                  {pages.map(page => <option key={page.id} value={page.id}>{page.label}</option>)}
-                </select>
+                  placeholder="Pilih halaman induk"
+                  value={parentId}
+                  onChange={value => setParentId(value)}
+                  options={pages.map(page => ({ value: page.id, label: page.label }))}
+                />
                 {pages.length === 0 && <p className="help">Tambahkan target jenis Halaman terlebih dahulu.</p>}
               </div>
             )}
@@ -199,9 +198,9 @@ export default function BugHuntTargets({ targets, startUrl, onChange }: {
               <label className="field-label" htmlFor="manual-target-url">
                 {kind === "page" ? <>URL target <span className="required">*</span></> : "URL target (opsional, mengikuti halaman induk)"}
               </label>
-              <input
+              <TextField
                 id="manual-target-url"
-                className="input mono"
+                inputClassName="!font-mono"
                 type="url"
                 inputMode="url"
                 maxLength={2048}
@@ -215,9 +214,8 @@ export default function BugHuntTargets({ targets, startUrl, onChange }: {
             {kind !== "page" && (
               <div className="field">
                 <label className="field-label" htmlFor="manual-target-locator">Petunjuk letak target (opsional)</label>
-                <input
+                <TextField
                   id="manual-target-locator"
-                  className="input"
                   maxLength={500}
                   value={locator}
                   placeholder="Contoh: Di pojok kanan atas header"
@@ -229,9 +227,9 @@ export default function BugHuntTargets({ targets, startUrl, onChange }: {
             {manualError && <p className="banner banner-error mb-[14px]" role="alert">{manualError}</p>}
 
             <div className="flex flex-wrap items-center gap-[10px]">
-              <button type="submit" className="button button-primary button-sm" disabled={targets.length >= MAX_TARGETS}>
+              <Button type="submit" disabled={targets.length >= MAX_TARGETS}>
                 Tambahkan target
-              </button>
+              </Button>
             </div>
           </form>
         )}

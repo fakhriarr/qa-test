@@ -1,10 +1,10 @@
-import Link from "next/link";
+import { ButtonLink } from "@/components/affect/button-link";
 import type { UnifiedRow } from "@/components/dashboard-activity";
 import { IconBolt, IconDocument, IconSearch } from "@/components/icons";
 import { formatDateTime, StatusChip } from "@/components/ui";
 
 const flowIcons = {
-  generate: { Icon: IconDocument, color: "bg-brand-soft text-brand" },
+  generate: { Icon: IconDocument, color: "bg-info-soft text-info-text" },
   automation: { Icon: IconBolt, color: "bg-done-soft text-done-text" },
   bug_hunt: { Icon: IconSearch, color: "bg-warn-soft text-warn-text" },
 };
@@ -35,30 +35,28 @@ export default function DashboardActivityTable({ rows, caption, showFlow = false
                 <td data-label="Target / Dokumen">
                   <div className="flex items-center gap-[12px] min-w-0">
                     <span
-                      className={`w-[34px] h-[34px] rounded-[9px] grid place-items-center flex-none ${color}`}
+                      className={`w-[34px] h-[34px] rounded-md grid place-items-center flex-none ${color}`}
                       aria-hidden="true"
                     >
                       <Icon size={16} />
                     </span>
                     <div className="flex flex-col gap-[2px] min-w-0">
-                      <span className="font-semibold text-ink break-words mono">{row.title}</span>
-                      <span className="text-[0.77rem] text-muted">{row.subtitle}</span>
+                      <span className="font-medium text-ink break-words mono">{row.title}</span>
+                      <span className="text-[12px] text-muted">{row.subtitle}</span>
                     </div>
                   </div>
                 </td>
                 {showFlow && (
                   <td data-label="Alur" className="text-ink-secondary whitespace-nowrap font-medium">{row.flowLabel}</td>
                 )}
-                <td data-label="Diperbarui" className="text-muted text-[0.8rem] whitespace-nowrap tabular-nums">
+                <td data-label="Diperbarui" className="text-muted text-[12px] whitespace-nowrap tabular-nums">
                   {formatDateTime(row.updatedAt)}
                 </td>
                 <td data-label="Status">
                   <StatusChip tone={row.tone}>{row.statusLabel}</StatusChip>
                 </td>
                 <td data-label="Tindakan" className="cell-action text-right whitespace-nowrap">
-                  <Link className="button button-quiet button-sm" href={row.href}>
-                    {row.actionLabel}
-                  </Link>
+                  <ButtonLink variant="secondary" href={row.href}>{row.actionLabel}</ButtonLink>
                 </td>
               </tr>
             );

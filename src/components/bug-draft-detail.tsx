@@ -3,6 +3,12 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import type { BugReportDraft } from "@/contracts/testing";
+import { EmptyState } from "@/components/affect/empty-state";
+import { Spinner } from "@/components/affect/spinner";
+import { Card } from "@/components/affect/card";
+import { ButtonLink } from "@/components/affect/button-link";
+import { Button } from "@/components/affect/button";
+import { Badge } from "@/components/affect/badge";
 import { apiRequest, errorText, HttpError } from "@/components/api-client";
 import DashboardShell from "@/components/dashboard-shell";
 import type { SessionContext } from "@/components/session-gate";
@@ -43,7 +49,7 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
   if (state === "loading") {
     return (
       <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
-        <div className="empty-box" role="status"><strong>Memuat draf Bug Report…</strong></div>
+        <EmptyState bare style={{ padding: "64px 24px" }} role="status" icon={<Spinner size={18} />} title="Memuat draf Bug Report…" />
       </DashboardShell>
     );
   }
@@ -51,12 +57,12 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
   if (state === "missing") {
     return (
       <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="missing-bug-title">
+        <Card as="section" className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="missing-bug-title">
           <p className="eyebrow">DRAF BUG REPORT</p>
           <h1 id="missing-bug-title">Draf tidak ditemukan</h1>
-          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">Draf Bug Report ini tidak tersedia untuk akunmu, atau tautannya salah.</p>
-          <div className="actions"><Link className="button button-primary" href="/testing">Kembali ke Automation Testing</Link></div>
-        </section>
+          <p className="mt-[10px] mb-[20px] text-muted text-[13px] leading-[1.55]">Draf Bug Report ini tidak tersedia untuk akunmu, atau tautannya salah.</p>
+          <div className="actions"><ButtonLink size="lg" href="/testing">Kembali ke Automation Testing</ButtonLink></div>
+        </Card>
       </DashboardShell>
     );
   }
@@ -64,15 +70,15 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
   if (state === "error" || !draft) {
     return (
       <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="error-bug-title">
+        <Card as="section" className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="error-bug-title">
           <p className="eyebrow">DRAF BUG REPORT</p>
           <h1 id="error-bug-title">Draf belum dapat dimuat</h1>
-          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">{error}</p>
+          <p className="mt-[10px] mb-[20px] text-muted text-[13px] leading-[1.55]">{error}</p>
           <div className="actions">
-            <button type="button" className="button button-primary" onClick={() => void load()}>Coba lagi</button>
-            <Link className="button button-quiet" href="/testing">Kembali ke Automation Testing</Link>
+            <Button type="button" size="lg" onClick={() => void load()}>Coba lagi</Button>
+            <ButtonLink variant="secondary" size="lg" href="/testing">Kembali ke Automation Testing</ButtonLink>
           </div>
-        </section>
+        </Card>
       </DashboardShell>
     );
   }
@@ -94,26 +100,26 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
           </p>
         </div>
         <div className="page-header-actions">
-          <Link className="button button-quiet" href="/testing">Kembali ke Automation Testing</Link>
+          <ButtonLink variant="secondary" size="lg" href="/testing">Kembali ke Automation Testing</ButtonLink>
         </div>
       </section>
 
-      <section className="panel flex items-center justify-between gap-[18px] flex-wrap px-[20px] py-[16px] mb-[18px]" aria-label="Status draf bug">
+      <Card as="section" className="panel flex items-center justify-between gap-[18px] flex-wrap px-[20px] py-[16px] mb-[18px]" aria-label="Status draf bug">
         <div className="flex items-center gap-[10px]">
-          <span className="text-[0.78rem] font-semibold text-muted">Status draf</span>
-          <span className="artifact-badge artifact-badge-draft">Draft</span>
+          <span className="text-[12px] font-medium text-muted">Status draf</span>
+          <Badge tone="warning">Draft</Badge>
         </div>
         <div className="flex items-center gap-[10px]">
-          <span className="text-[0.78rem] font-semibold text-muted">Lingkungan</span>
-          <span className={`artifact-badge ${isFixtureDraft ? "artifact-badge-draft" : "artifact-badge-version"}`}>
+          <span className="text-[12px] font-medium text-muted">Lingkungan</span>
+          <Badge tone={isFixtureDraft ? "warning" : "info"}>
             {isFixtureDraft ? "Fixture sintetis" : "Staging terdaftar"}
-          </span>
+          </Badge>
         </div>
         <div className="flex items-center gap-[10px]">
-          <span className="text-[0.78rem] font-semibold text-muted">Kemunculan</span>
+          <span className="text-[12px] font-medium text-muted">Kemunculan</span>
           <strong className="mono">{draft.occurrenceCount}× sesi</strong>
         </div>
-      </section>
+      </Card>
 
       {isFixtureDraft ? (
         <div className="banner banner-warn" role="note">
@@ -131,37 +137,37 @@ export default function BugDraftDetail({ bugDraftId, context }: { bugDraftId: st
         </div>
       )}
 
-      <section className="panel" aria-labelledby="bug-details-title">
+      <Card as="section" className="panel" aria-labelledby="bug-details-title">
         <h2 id="bug-details-title">Detail kegagalan &amp; bukti</h2>
         <dl className="m-0 mt-[14px] grid gap-[10px]">
           <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]">
-            <dt className="text-muted text-[0.76rem] font-semibold">Expected</dt>
-            <dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{draft.expected || "—"}</dd>
+            <dt className="text-muted text-[12px] font-medium">Expected</dt>
+            <dd className="m-0 text-[13px] text-ink min-w-0 preserve-lines">{draft.expected || "—"}</dd>
           </div>
           <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]">
-            <dt className="text-muted text-[0.76rem] font-semibold">Actual</dt>
-            <dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{draft.actual || "—"}</dd>
+            <dt className="text-muted text-[12px] font-medium">Actual</dt>
+            <dd className="m-0 text-[13px] text-ink min-w-0 preserve-lines">{draft.actual || "—"}</dd>
           </div>
           <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]">
-            <dt className="text-muted text-[0.76rem] font-semibold">Bukti</dt>
-            <dd className="m-0 text-[0.84rem] text-ink min-w-0 preserve-lines">{draft.evidenceSummary || "—"}</dd>
+            <dt className="text-muted text-[12px] font-medium">Bukti</dt>
+            <dd className="m-0 text-[13px] text-ink min-w-0 preserve-lines">{draft.evidenceSummary || "—"}</dd>
           </div>
           <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-[12px] items-start max-md:grid-cols-1 max-md:gap-[3px]">
-            <dt className="text-muted text-[0.76rem] font-semibold">Sesi tertaut</dt>
-            <dd className="m-0 text-[0.84rem] text-ink min-w-0">
+            <dt className="text-muted text-[12px] font-medium">Sesi tertaut</dt>
+            <dd className="m-0 text-[13px] text-ink min-w-0">
               <ul className="list-none m-0 p-0 flex flex-wrap gap-[10px]">
                 {linkedRuns.map(runId => (
                   <li key={runId}>
-                    <Link className="link-button mono" href={`/testing/${runId}`}>
+                    <ButtonLink variant="ghost" size="sm" className="mono" href={`/testing/${runId}`}>
                       Sesi #{shortId(runId)}
-                    </Link>
+                    </ButtonLink>
                   </li>
                 ))}
               </ul>
             </dd>
           </div>
         </dl>
-      </section>
+      </Card>
     </DashboardShell>
   );
 }

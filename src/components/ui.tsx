@@ -1,12 +1,20 @@
 import { useId, type ReactNode } from "react";
+import { Badge, type BadgeTone } from "@/components/affect/badge";
+import { Card } from "@/components/affect/card";
+import { Skeleton } from "@/components/affect/skeleton";
 import { buildRealSparklinePoints } from "@/components/dashboard-metrics";
 import { IconAlert, IconCheck, IconClock, IconSparkles } from "@/components/icons";
 
 export type Tone = "neutral" | "info" | "active" | "done" | "problem";
 export type KpiVariant = "progress" | "pending" | "finished" | "blocked";
 
+const badgeTones: Record<Tone, BadgeTone> = {
+  neutral: "neutral", info: "info", active: "info", done: "success", problem: "danger",
+};
+
+/** affectUI Badge for this app's status tones; the dot pulses while work is running. */
 export function StatusChip({ tone, children }: { tone: Tone; children: ReactNode }) {
-  return <span className={`chip chip-${tone}`}>{children}</span>;
+  return <Badge tone={badgeTones[tone]} size="md" dot live={tone === "active"}>{children}</Badge>;
 }
 
 export function KpiCard({
@@ -28,11 +36,12 @@ export function KpiCard({
 }) {
   const gradientId = useId();
   const spark = buildRealSparklinePoints(loading ? [] : (timestamps ?? []), 84, 32);
-  const strokeColor =
-    variant === "progress" ? "#EA580C"
-      : variant === "pending" ? "#7C3AED"
-        : variant === "finished" ? "#0D9488"
-          : "#DC2626";
+  const strokeColor = {
+    progress: "var(--color-progress-solid)",
+    pending: "var(--color-pending-solid)",
+    finished: "var(--color-done-solid)",
+    blocked: "var(--color-danger-solid)",
+  }[variant];
 
   const icon =
     variant === "progress" ? <IconClock size={13} />
@@ -43,8 +52,8 @@ export function KpiCard({
   const shareColor = variant === "blocked" ? "text-danger-text" : "text-done-text";
 
   return (
-    <article className="bg-surface border border-border rounded-lg px-[20px] py-[18px] flex flex-col gap-[14px] shadow-xs transition-[border-color,box-shadow] duration-150 hover:border-border-strong hover:shadow-sm">
-      <div className="flex items-center gap-[9px]">
+    <Card as="article" className="metric-card">
+      <div className="flex items-center gap-[9px] max-md:gap-1.5">
         <span
           className="w-[24px] h-[24px] rounded-full border border-current/50 bg-current/10 grid place-items-center flex-none"
           style={{ color: strokeColor }}
@@ -52,18 +61,18 @@ export function KpiCard({
         >
           {icon}
         </span>
-        <span className="text-[0.84rem] font-medium text-muted">{label}</span>
+        <span className="text-[13px] font-medium text-muted max-md:text-[12px] max-md:leading-4">{label}</span>
       </div>
       <div className="flex items-end justify-between gap-[12px]">
         <div className="flex flex-col gap-[5px] min-w-0">
-          <strong className="text-[1.75rem] font-semibold tracking-[-0.03em] leading-[1.1] text-ink tabular-nums">{loading ? "—" : value}</strong>
-          <div className="flex items-baseline gap-[6px] flex-wrap text-[0.76rem]">
-            <span className={`font-semibold tabular-nums ${shareColor}`}>{loading ? "Memuat…" : sublabel}</span>
+          <strong className="text-[32px] font-medium tracking-[-0.045em] leading-[1.1] text-ink tabular-nums">{loading ? <Skeleton width={44} height={24} line /> : value}</strong>
+          <div className="flex items-baseline gap-[6px] flex-wrap text-[12px]">
+            <span className={`font-medium tabular-nums ${shareColor}`}>{loading ? "Memuat…" : sublabel}</span>
             {!loading && detail && <span className="text-muted">{detail}</span>}
           </div>
         </div>
         <svg
-          className="flex-none block"
+          className="flex-none block max-w-[38%] max-[600px]:hidden"
           width="84"
           height="32"
           viewBox="0 0 84 32"
@@ -92,7 +101,7 @@ export function KpiCard({
           />
         </svg>
       </div>
-    </article>
+    </Card>
   );
 }
 

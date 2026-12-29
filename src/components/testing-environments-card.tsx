@@ -14,6 +14,9 @@ import {
   parseUpdateEnvironmentForm,
   type EnvironmentFormValues,
 } from "@/components/testing-environment-form";
+import { Button } from "@/components/affect/button";
+import { Select } from "@/components/affect/select";
+import { TextField } from "@/components/affect/text-field";
 import { StatusChip, formatDateTime } from "@/components/ui";
 
 export default function TestingEnvironmentsCard({
@@ -128,9 +131,9 @@ export default function TestingEnvironmentsCard({
     <div className="flex flex-col gap-[10px] mb-[18px]">
       <div className="flex items-baseline justify-between gap-[12px] flex-wrap">
         <label className="field-label m-0" htmlFor="testing-env">Environment uji terdaftar</label>
-        <button
+        <Button
           type="button"
-          className="link-button"
+          variant="ghost" size="sm"
           aria-expanded={showAddForm}
           disabled={disabled || creating}
           onClick={() => {
@@ -139,39 +142,34 @@ export default function TestingEnvironmentsCard({
           }}
         >
           {showAddForm ? "Tutup form environment" : "+ Tambah environment"}
-        </button>
+        </Button>
       </div>
 
       <div className="flex items-center gap-[9px] flex-wrap">
-        <select
+        <Select
           id="testing-env"
-          className="input select flex-[1_1_240px] min-w-0"
-          value={selected?.environmentId ?? ""}
-          onChange={event => handleSelect(event.target.value)}
+          className="flex-[1_1_240px] min-w-0"
           disabled={disabled || creating || selecting}
-        >
-          {environments.map(env => (
-            <option key={env.environmentId} value={env.environmentId}>
-              {env.label}{env.isRealTarget && env.baseUrl ? ` — ${env.baseUrl}` : " (Fixture sintetis)"}
-            </option>
-          ))}
-        </select>
+          value={selected?.environmentId ?? ""}
+          onChange={value => handleSelect(value)}
+          options={environments.map(env => ({ value: env.environmentId, label: `${env.label}${env.isRealTarget && env.baseUrl ? ` — ${env.baseUrl}` : " (Fixture sintetis)"}` }))}
+        />
 
         {isReal && selected && (
-          <button
+          <Button
             type="button"
-            className="button button-quiet max-[460px]:w-full"
+            variant="secondary" size="lg" className="max-[460px]:w-full"
             disabled={disabled || checking || creating || updating || deleting}
             onClick={() => void onCheckConnection(selected.environmentId)}
           >
             {checking ? "Memeriksa…" : "Cek koneksi"}
-          </button>
+          </Button>
         )}
       </div>
 
       {selected && view && (
         <div
-          className="px-[16px] py-[14px] border border-border rounded-[12px] bg-surface-subtle data-[status=ready]:border-done-border data-[status=ready]:bg-[#f5fcfb] data-[status=unregistered_target]:border-warn-border data-[status=unregistered_target]:bg-warn-soft data-[status=connection_blocked]:border-danger-border data-[status=connection_blocked]:bg-danger-soft"
+          className="px-[16px] py-[14px] border border-border rounded-lg bg-surface-subtle data-[status=ready]:border-done-border data-[status=ready]:bg-done-soft data-[status=unregistered_target]:border-warn-border data-[status=unregistered_target]:bg-warn-soft data-[status=connection_blocked]:border-danger-border data-[status=connection_blocked]:bg-danger-soft"
           role="status"
           data-status={selected.isBuiltIn ? "synthetic" : selectedStatus}
         >
@@ -185,7 +183,7 @@ export default function TestingEnvironmentsCard({
               )}
             </div>
             {view.checkedAt && !selected.isBuiltIn && (
-              <span className="text-muted text-[0.74rem]">Dicek {formatDateTime(view.checkedAt)}</span>
+              <span className="text-muted text-[11px]">Dicek {formatDateTime(view.checkedAt)}</span>
             )}
           </div>
 
@@ -194,26 +192,26 @@ export default function TestingEnvironmentsCard({
               <dl className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-y-[8px] gap-x-[14px] mt-[10px] mb-0 pt-[10px] border-t border-dashed border-border-strong">
                 {view.rows.map(row => (
                   <div key={row.label} className="last:col-span-full">
-                    <dt className="mb-[2px] text-muted text-[0.7rem] font-semibold uppercase tracking-[0.05em]">{row.label}</dt>
-                    <dd className={row.label === "Status" ? "m-0 text-ink text-[0.8rem]" : "mono m-0 text-ink text-[0.8rem]"}>{row.value}</dd>
+                    <dt className="mb-[2px] text-muted text-[11px] font-medium uppercase tracking-[0.05em]">{row.label}</dt>
+                    <dd className={row.label === "Status" ? "m-0 text-ink text-[12px]" : "mono m-0 text-ink text-[12px]"}>{row.value}</dd>
                   </div>
                 ))}
               </dl>
               {view.markerExpected && (
-                <p className="mt-[8px] mb-0 text-[0.8rem]">
+                <p className="mt-[8px] mb-0 text-[12px]">
                   Teks harapan: <span className="mono">{view.markerExpected}</span>
                   {view.markerMatched === true && " · ditemukan"}
                   {view.markerMatched === false && " · belum ditemukan"}
                 </p>
               )}
               {view.guidance && (
-                <p className="mt-[9px] mb-0 px-[11px] py-[9px] border border-warn-border rounded-sm bg-warn-soft text-warn-text text-[0.78rem]" role="note">{view.guidance}</p>
+                <p className="mt-[9px] mb-0 px-[11px] py-[9px] border border-warn-border rounded-sm bg-warn-soft text-warn-text text-[12px]" role="note">{view.guidance}</p>
               )}
 
               <div className="flex items-center gap-[8px] flex-wrap mt-[10px]">
-                <button
+                <Button
                   type="button"
-                  className="button button-quiet"
+                  variant="secondary" size="lg"
                   aria-expanded={isEditing}
                   disabled={disabled || updating || deleting}
                   onClick={() => {
@@ -229,10 +227,10 @@ export default function TestingEnvironmentsCard({
                   }}
                 >
                   {isEditing ? "Tutup form ubah" : "Ubah target"}
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="button button-quiet button-danger"
+                  variant="destructive" size="lg"
                   aria-expanded={isConfirmingDelete}
                   disabled={disabled || updating || deleting}
                   onClick={() => {
@@ -241,38 +239,38 @@ export default function TestingEnvironmentsCard({
                   }}
                 >
                   {isConfirmingDelete ? "Batal hapus" : "Hapus environment"}
-                </button>
+                </Button>
               </div>
 
               {isConfirmingDelete && (
                 <div className="mt-[10px] px-[14px] py-[12px] border border-danger-border rounded-md bg-danger-soft flex flex-col gap-[8px]" role="alert">
-                  <p className="m-0 text-[0.8rem] text-danger-text">
+                  <p className="m-0 text-[12px] text-danger-text">
                     Hapus environment <strong>{selected.name}</strong>? Environment hilang dari daftar dan tidak bisa dipakai pada sesi berikutnya.
                   </p>
                   <div className="flex items-center gap-[8px] flex-wrap">
-                    <button
+                    <Button
                       type="button"
-                      className="button button-danger"
+                      variant="destructive" size="lg"
                       disabled={deleting || disabled}
                       onClick={() => void handleDelete()}
                     >
                       {deleting ? "Menghapus…" : "Ya, hapus environment"}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      className="button button-quiet"
+                      variant="secondary" size="lg"
                       disabled={deleting}
                       onClick={() => setConfirmDeleteId(null)}
                     >
                       Batal
-                    </button>
+                    </Button>
                   </div>
                   {deleteError && <p className="error-text" role="alert">{deleteError}</p>}
                 </div>
               )}
 
               {isEditing && (
-                <div className="mt-[10px] p-[16px] border border-border-strong rounded-[12px] bg-surface flex flex-col gap-[10px]" role="region" aria-label="Ubah target environment">
+                <div className="mt-[10px] p-[16px] border border-border-strong rounded-lg bg-surface flex flex-col gap-[10px]" role="region" aria-label="Ubah target environment">
                   <strong>Ubah target environment</strong>
                   <p className="help">
                     Perubahan disimpan di akunmu dan langsung dipakai pada Cek koneksi serta sesi Testing berikutnya. Tidak perlu mengubah konfigurasi deployment.
@@ -281,9 +279,8 @@ export default function TestingEnvironmentsCard({
                   <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[12px]">
                     <div className="field m-0">
                       <label className="field-label" htmlFor="edit-env-name">Nama environment</label>
-                      <input
+                      <TextField
                         id="edit-env-name"
-                        className="input"
                         type="text"
                         maxLength={80}
                         value={editValues.name}
@@ -294,9 +291,9 @@ export default function TestingEnvironmentsCard({
 
                     <div className="field m-0">
                       <label className="field-label" htmlFor="edit-env-url">URL dasar HTTPS</label>
-                      <input
+                      <TextField
                         id="edit-env-url"
-                        className="input mono"
+                        inputClassName="!font-mono"
                         type="url"
                         inputMode="url"
                         maxLength={2048}
@@ -308,9 +305,9 @@ export default function TestingEnvironmentsCard({
 
                     <div className="field m-0">
                       <label className="field-label" htmlFor="edit-env-path">Path halaman awal</label>
-                      <input
+                      <TextField
                         id="edit-env-path"
-                        className="input mono"
+                        inputClassName="!font-mono"
                         type="text"
                         maxLength={200}
                         value={editValues.entryPath}
@@ -322,9 +319,8 @@ export default function TestingEnvironmentsCard({
 
                     <div className="field m-0">
                       <label className="field-label" htmlFor="edit-env-marker">Judul atau teks yang diharapkan (opsional)</label>
-                      <input
+                      <TextField
                         id="edit-env-marker"
-                        className="input"
                         type="text"
                         maxLength={200}
                         value={editValues.entryMarker}
@@ -340,17 +336,17 @@ export default function TestingEnvironmentsCard({
                   )}
 
                   <div className="flex items-center gap-[8px] flex-wrap">
-                    <button
+                    <Button
                       type="button"
-                      className="button button-primary"
+                      size="lg"
                       disabled={updating || disabled}
                       onClick={() => void handleEditSubmit()}
                     >
                       {updating ? "Menyimpan…" : "Simpan perubahan"}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      className="button button-quiet"
+                      variant="secondary" size="lg"
                       disabled={updating}
                       onClick={() => {
                         setEditingId(null);
@@ -358,7 +354,7 @@ export default function TestingEnvironmentsCard({
                       }}
                     >
                       Batal
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}
@@ -374,7 +370,7 @@ export default function TestingEnvironmentsCard({
       {checkError && <p className="banner banner-error" role="alert">{checkError}</p>}
 
       {showAddForm && (
-        <div className="p-[16px] border border-border-strong rounded-[12px] bg-surface flex flex-col gap-[10px]" role="region" aria-label="Tambah environment uji HTTPS">
+        <div className="p-[16px] border border-border-strong rounded-lg bg-surface flex flex-col gap-[10px]" role="region" aria-label="Tambah environment uji HTTPS">
           <strong>Tambah environment uji terdaftar</strong>
           <p className="help">
             Environment disimpan milik akunmu: nama, URL dasar HTTPS publik pada port standar (tanpa query, fragmen, atau kredensial), path halaman awal, dan teks harapan opsional. Browser tidak pernah memanggil URL target; server yang membuka satu halaman awal saat Cek koneksi.
@@ -383,9 +379,8 @@ export default function TestingEnvironmentsCard({
           <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[12px]">
             <div className="field m-0">
               <label className="field-label" htmlFor="new-env-name">Nama environment</label>
-              <input
+              <TextField
                 id="new-env-name"
-                className="input"
                 type="text"
                 maxLength={80}
                 value={addValues.name}
@@ -397,9 +392,9 @@ export default function TestingEnvironmentsCard({
 
             <div className="field m-0">
               <label className="field-label" htmlFor="new-env-url">URL dasar HTTPS</label>
-              <input
+              <TextField
                 id="new-env-url"
-                className="input mono"
+                inputClassName="!font-mono"
                 type="url"
                 inputMode="url"
                 maxLength={2048}
@@ -412,9 +407,9 @@ export default function TestingEnvironmentsCard({
 
             <div className="field m-0">
               <label className="field-label" htmlFor="new-env-path">Path halaman awal</label>
-              <input
+              <TextField
                 id="new-env-path"
-                className="input mono"
+                inputClassName="!font-mono"
                 type="text"
                 maxLength={200}
                 value={addValues.entryPath}
@@ -427,9 +422,8 @@ export default function TestingEnvironmentsCard({
 
             <div className="field m-0">
               <label className="field-label" htmlFor="new-env-marker">Judul atau teks yang diharapkan (opsional)</label>
-              <input
+              <TextField
                 id="new-env-marker"
-                className="input"
                 type="text"
                 maxLength={200}
                 value={addValues.entryMarker}
@@ -446,17 +440,17 @@ export default function TestingEnvironmentsCard({
           )}
 
           <div className="flex items-center gap-[8px] flex-wrap">
-            <button
+            <Button
               type="button"
-              className="button button-primary"
+              size="lg"
               disabled={creating || disabled}
               onClick={() => void handleAddSubmit()}
             >
               {creating ? "Menyimpan…" : "Simpan environment"}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="button button-quiet"
+              variant="secondary" size="lg"
               disabled={creating}
               onClick={() => {
                 setShowAddForm(false);
@@ -464,7 +458,7 @@ export default function TestingEnvironmentsCard({
               }}
             >
               Batal
-            </button>
+            </Button>
           </div>
         </div>
       )}

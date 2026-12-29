@@ -241,8 +241,12 @@ test("UI selaras dengan kontrak uploaded_xlsx, bebas copy basi, serta menjaga ak
   assert.doesNotMatch(detailSrc, /belum diterapkan|migrasi 015/iu);
   assert.match(detailSrc, /exportedXlsx\.version\.jobId\s*&&/u);
   assert.match(detailSrc, /run\.sourceKind === "uploaded_xlsx"/u);
-  assert.match(detailSrc, /aria-pressed=/u);
-  assert.match(pageSrc, /aria-pressed=/u);
+  // Filters expose their state through the shared SegmentedControl (a labelled radiogroup)
+  const segmentedSrc = readFileSync("src/components/affect/segmented-control.tsx", "utf8");
+  assert.match(segmentedSrc, /"radiogroup"/u);
+  assert.match(segmentedSrc, /aria-checked=/u);
+  assert.match(detailSrc, /<SegmentedControl[^>]*aria-label="Filter status case"/u);
+  assert.match(pageSrc, /<SegmentedControl[^>]*aria-label="Filter alur"/u);
   assert.match(cssSrc, /\.upload-dropzone:focus-within/u);
   assert.match(cssSrc, /@media \(prefers-reduced-motion: reduce\)/u);
   assert.match(cssSrc, /@media \(max-width: 1024px\)/u);

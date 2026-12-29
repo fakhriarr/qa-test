@@ -4,6 +4,13 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TestRunCaseStatus, TestRunStatus } from "@/contracts/test-runs";
 import type { StagingReadonlyPlan, StructuredFixturePlan, TestingRun } from "@/contracts/testing";
+import { SegmentedControl } from "@/components/affect/segmented-control";
+import { EmptyState } from "@/components/affect/empty-state";
+import { Spinner } from "@/components/affect/spinner";
+import { Card } from "@/components/affect/card";
+import { ButtonLink } from "@/components/affect/button-link";
+import { Button } from "@/components/affect/button";
+import { Badge } from "@/components/affect/badge";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import DashboardShell from "@/components/dashboard-shell";
 import { IconDownload, IconRefresh, IconSpreadsheet } from "@/components/icons";
@@ -328,7 +335,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
   if (state === "loading") {
     return (
       <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
-        <div className="empty-box" role="status"><strong>Memuat progres sesi Automation Testing…</strong></div>
+        <EmptyState bare style={{ padding: "64px 24px" }} role="status" icon={<Spinner size={18} />} title="Memuat progres sesi Automation Testing…" />
       </DashboardShell>
     );
   }
@@ -336,12 +343,12 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
   if (state === "missing") {
     return (
       <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="missing-run-title">
+        <Card as="section" className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="missing-run-title">
           <p className="eyebrow">AUTOMATION TESTING</p>
           <h1 id="missing-run-title">Sesi tidak ditemukan</h1>
-          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">Sesi ini tidak tersedia untuk akunmu, atau tautannya salah.</p>
-          <div className="actions"><Link className="button button-primary" href="/testing">Kembali ke Automation Testing</Link></div>
-        </section>
+          <p className="mt-[10px] mb-[20px] text-muted text-[13px] leading-[1.55]">Sesi ini tidak tersedia untuk akunmu, atau tautannya salah.</p>
+          <div className="actions"><ButtonLink size="lg" href="/testing">Kembali ke Automation Testing</ButtonLink></div>
+        </Card>
       </DashboardShell>
     );
   }
@@ -349,15 +356,15 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
   if (state === "error" || !run) {
     return (
       <DashboardShell active="automation" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="error-run-title">
+        <Card as="section" className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="error-run-title">
           <p className="eyebrow">AUTOMATION TESTING</p>
           <h1 id="error-run-title">Sesi belum dapat dimuat</h1>
-          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">{error}</p>
+          <p className="mt-[10px] mb-[20px] text-muted text-[13px] leading-[1.55]">{error}</p>
           <div className="actions">
-            <button type="button" className="button button-primary" onClick={() => void load()}>Coba lagi</button>
-            <Link className="button button-quiet" href="/testing">Kembali ke Automation Testing</Link>
+            <Button type="button" size="lg" onClick={() => void load()}>Coba lagi</Button>
+            <ButtonLink variant="secondary" size="lg" href="/testing">Kembali ke Automation Testing</ButtonLink>
           </div>
-        </section>
+        </Card>
       </DashboardShell>
     );
   }
@@ -394,7 +401,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
       <section className="page-header" aria-labelledby="run-title">
         <div className="page-header-copy">
           <p className="eyebrow">SESI AUTOMATION · #{shortId(run.runId)}</p>
-          <h1 id="run-title" className="font-mono text-[clamp(1.15rem,2vw,1.48rem)] break-words">{run.fileName}</h1>
+          <h1 id="run-title" className="font-mono text-[18px] break-words">{run.fileName}</h1>
           <p className="page-subtitle">
             {run.sourceKind === "uploaded_xlsx"
               ? "Sumber: unggahan workbook privat (.xlsx)"
@@ -406,63 +413,63 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
             {" · "}Mulai {formatDateTime(run.startedAt ?? run.createdAt)}
             {run.finishedAt && <> · Selesai {formatDateTime(run.finishedAt)}</>}
           </p>
-          {run.note && <p className="mt-[6px] mb-0 text-ink-secondary text-[0.8rem]">Catatan: {run.note}</p>}
+          {run.note && <p className="mt-[6px] mb-0 text-ink-secondary text-[12px]">Catatan: {run.note}</p>}
         </div>
         <div className="page-header-actions">
-          <Link className="button button-quiet" href="/testing">Kembali ke Automation Testing</Link>
+          <ButtonLink variant="secondary" size="lg" href="/testing">Kembali ke Automation Testing</ButtonLink>
         </div>
       </section>
 
       {stale && (
         <div className="banner banner-warn" role="status">
-          Data mungkin sudah berubah. <button type="button" className="link-button" onClick={() => void load()}>Muat ulang</button>
+          Data mungkin sudah berubah. <Button type="button" variant="ghost" size="sm" onClick={() => void load()}>Muat ulang</Button>
         </div>
       )}
 
-      <section className="panel flex items-center justify-between gap-[18px] flex-wrap px-[20px] py-[16px] mb-[18px]" aria-label="Status sesi testing">
+      <Card as="section" className="panel flex items-center justify-between gap-[18px] flex-wrap px-[20px] py-[16px] mb-[18px]" aria-label="Status sesi testing">
         <div className="flex items-center gap-[10px] flex-wrap">
-          <span className="text-[0.78rem] font-semibold text-muted">Status sesi</span>
+          <span className="text-[12px] font-medium text-muted">Status sesi</span>
           <StatusChip tone={runStatusTone[effectiveStatus]}>{runStatusLabel[effectiveStatus]}</StatusChip>
           {isPollingActive && (
-            <span className="text-[0.74rem] text-muted" role="status">Memantau otomatis…</span>
+            <span className="text-[11px] text-muted" role="status">Memantau otomatis…</span>
           )}
         </div>
         {isAutomationRun && run.deliveryStatus && run.deliveryStatus !== "not_applicable" && (
           <div className="flex items-center gap-[10px] flex-wrap">
-            <span className="text-[0.78rem] font-semibold text-muted">Pengiriman agent</span>
+            <span className="text-[12px] font-medium text-muted">Pengiriman agent</span>
             <StatusChip tone={deliveryStatusTone[run.deliveryStatus]}>
               {deliveryStatusLabel[run.deliveryStatus]}
             </StatusChip>
             {canRetryDispatch && (
-              <button
+              <Button
                 type="button"
-                className="button button-primary button-sm"
+                icon={<IconRefresh size={14} />}
                 disabled={retryingDispatch}
                 onClick={() => void handleRetryDispatch()}
               >
-                <IconRefresh size={14} />
-                <span>{retryingDispatch ? "Mengirim ulang…" : "Retry Dispatch"}</span>
-              </button>
+
+                {retryingDispatch ? "Mengirim ulang…" : "Retry Dispatch"}
+              </Button>
             )}
           </div>
         )}
         <div className="flex items-center gap-[10px]">
-          <span className="text-[0.78rem] font-semibold text-muted">Environment</span>
-          <span className={`artifact-badge ${isFixtureRun ? "artifact-badge-draft" : "artifact-badge-version"}`}>
+          <span className="text-[12px] font-medium text-muted">Environment</span>
+          <Badge tone={isFixtureRun ? "warning" : "info"}>
             {envLabel}
-          </span>
+          </Badge>
         </div>
         <div className="flex items-center gap-[10px]">
-          <span className="text-[0.78rem] font-semibold text-muted">{isAutomationRun ? "Mode eksekusi" : "Ekspor hasil"}</span>
-          <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border border-done-border bg-done-soft text-done-text">
+          <span className="text-[12px] font-medium text-muted">{isAutomationRun ? "Mode eksekusi" : "Ekspor hasil"}</span>
+          <Badge tone="success" size="md">
             {isAutomationRun
               ? "Playwright via OpenBot"
               : isXlsxRun
                 ? "Workbook XLSX versi baru (Draft)"
                 : "CSV hasil terpisah"}
-          </span>
+          </Badge>
         </div>
-      </section>
+      </Card>
 
       {retryDispatchMessage && (
         <p className="banner banner-info mb-[14px]" role="status">{retryDispatchMessage}</p>
@@ -505,7 +512,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
       )}
 
       {isAutomationRun && (
-        <section id="automation-artifacts" className="panel mb-[18px] border-brand-border" aria-labelledby="automation-artifacts-title">
+        <Card id="automation-artifacts" as="section" className="panel mb-[18px]" aria-labelledby="automation-artifacts-title">
           <div className="panel-head">
             <div>
               <div className="flex items-center gap-[7px] flex-wrap">
@@ -517,34 +524,34 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
               </p>
             </div>
             <div className="flex items-center gap-[8px] flex-wrap">
-              <button
+              <Button
                 type="button"
-                className="button button-download button-sm max-[460px]:w-full"
+                variant="secondary" className="max-[460px]:w-full" icon={<IconDownload size={14} />}
                 disabled={downloading !== null}
                 onClick={() => void handleDownloadAutomationArtifact("automation_workbook")}
               >
-                <IconDownload size={14} />
-                <span>{downloading === "automation_workbook" ? "Mengunduh…" : "Unduh Hasil (.xlsx)"}</span>
-              </button>
-              <button
+
+                {downloading === "automation_workbook" ? "Mengunduh…" : "Unduh Hasil (.xlsx)"}
+              </Button>
+              <Button
                 type="button"
-                className="button button-download button-sm max-[460px]:w-full"
+                variant="secondary" className="max-[460px]:w-full" icon={<IconDownload size={14} />}
                 disabled={downloading !== null}
                 onClick={() => void handleDownloadAutomationArtifact("automation_bundle")}
               >
-                <IconDownload size={14} />
-                <span>{downloading === "automation_bundle" ? "Mengunduh…" : "Unduh Skrip Playwright (.zip/.spec.ts)"}</span>
-              </button>
+
+                {downloading === "automation_bundle" ? "Mengunduh…" : "Unduh Skrip Playwright (.zip/.spec.ts)"}
+              </Button>
               {run.sourceKind === "job_version" && (
-                <button
+                <Button
                   type="button"
-                  className="button button-quiet button-sm max-[460px]:w-full"
+                  variant="secondary" className="max-[460px]:w-full" icon={<IconSpreadsheet size={14} />}
                   disabled={promotingWorkbook || downloading !== null}
                   onClick={() => void handlePromoteWorkbook()}
                 >
-                  <IconSpreadsheet size={14} />
-                  <span>{promotingWorkbook ? "Menyimpan ke deliverable…" : "Simpan ke Versi Deliverable"}</span>
-                </button>
+
+                  {promotingWorkbook ? "Menyimpan ke deliverable…" : "Simpan ke Versi Deliverable"}
+                </Button>
               )}
             </div>
           </div>
@@ -562,7 +569,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
           )}
 
           {promotedWorkbook && (
-            <div className="mt-[10px] px-[16px] py-[14px] border border-done-border rounded-[12px] bg-done-soft text-done-text" role="status">
+            <div className="mt-[10px] px-[16px] py-[14px] border border-done-border rounded-lg bg-done-soft text-done-text" role="status">
               <div className="flex items-center justify-between gap-[12px] flex-wrap">
                 <div>
                   <strong>
@@ -570,30 +577,30 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                       ? "Workbook hasil sudah tersimpan sebagai versi deliverable (replay)."
                       : "Workbook hasil berhasil disimpan ke versi deliverable baru."}
                   </strong>
-                  <p className="mt-[4px] mb-0 text-[0.78rem]">
+                  <p className="mt-[4px] mb-0 text-[12px]">
                     ID Versi: <span className="mono">{promotedWorkbook.versionId}</span>
                   </p>
                 </div>
                 {run.jobId && (
-                  <Link className="button button-quiet button-sm" href={`/job/${run.jobId}`}>
+                  <ButtonLink variant="secondary" href={`/job/${run.jobId}`}>
                     Lihat di riwayat job
-                  </Link>
+                  </ButtonLink>
                 )}
               </div>
             </div>
           )}
-        </section>
+        </Card>
       )}
 
       {run.summary && (
         <section className="mb-[18px] bg-surface px-[16px] py-[14px]" aria-labelledby="run-summary-title">
           <h2 id="run-summary-title">Ringkasan eksekusi</h2>
-          <p className="preserve-lines mt-[6px] mb-0 text-[0.84rem] leading-[1.55] text-muted" role="status">{run.summary}</p>
+          <p className="preserve-lines mt-[6px] mb-0 text-[13px] leading-[1.55] text-muted" role="status">{run.summary}</p>
         </section>
       )}
 
       {!isAutomationRun && isXlsxRun && (
-        <section id="xlsx-export" className="panel mb-[18px] border-brand-border" aria-labelledby="xlsx-export-title">
+        <Card id="xlsx-export" as="section" className="panel mb-[18px]" aria-labelledby="xlsx-export-title">
           <div className="panel-head">
             <div>
               <div className="flex items-center gap-[7px] flex-wrap">
@@ -608,24 +615,24 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
               </p>
             </div>
             <div className="flex items-center gap-[8px] flex-wrap">
-              <button
+              <Button
                 type="button"
-                className="button button-primary button-sm max-[460px]:w-full"
+                className="max-[460px]:w-full" icon={<IconSpreadsheet size={14} />}
                 disabled={!canTriggerXlsxExport}
                 onClick={() => void handleExportXlsx()}
               >
-                <IconSpreadsheet size={14} />
-                <span>{exportingXlsx ? "Menyimpan versi XLSX…" : exportedXlsx ? "Periksa / muat ulang versi XLSX" : "Simpan versi hasil XLSX"}</span>
-              </button>
-              <button
+
+                {exportingXlsx ? "Menyimpan versi XLSX…" : exportedXlsx ? "Periksa / muat ulang versi XLSX" : "Simpan versi hasil XLSX"}
+              </Button>
+              <Button
                 type="button"
-                className="button button-download button-sm max-[460px]:w-full"
+                variant="secondary" className="max-[460px]:w-full" icon={<IconDownload size={14} />}
                 disabled={downloading !== null || run.status !== "completed"}
                 onClick={() => void handleDownloadXlsx("xlsx_run")}
               >
-                <IconDownload size={14} />
-                <span>{downloading === "xlsx_run" ? "Mengunduh…" : "Unduh XLSX hasil"}</span>
-              </button>
+
+                {downloading === "xlsx_run" ? "Mengunduh…" : "Unduh XLSX hasil"}
+              </Button>
             </div>
           </div>
 
@@ -640,64 +647,64 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
           )}
 
           {exportedXlsx && (
-            <div className="mt-[12px] px-[16px] py-[14px] border border-brand-border rounded-[12px] bg-brand-soft" role="status">
+            <div className="mt-[12px] px-[16px] py-[14px] border border-border rounded-lg bg-surface-subtle" role="status">
               <div className="flex items-start justify-between gap-[12px] flex-wrap">
                 <div>
                   <div className="flex items-center gap-[7px] flex-wrap">
                     <strong>Versi hasil XLSX siap diunduh</strong>
-                    <span className="artifact-badge artifact-badge-version mono">v{exportedXlsx.version.versionNumber}</span>
-                    <span className={`artifact-badge artifact-badge-${exportedXlsx.version.documentStatus}`}>
+                    <Badge tone="info" className="!font-mono">v{exportedXlsx.version.versionNumber}</Badge>
+                    <Badge tone={exportedXlsx.version.documentStatus === "final" ? "success" : "warning"}>
                       {exportedXlsx.version.documentStatus === "final" ? "Final" : "Draft"}
-                    </span>
+                    </Badge>
                     {exportedXlsx.replay && (
-                      <span className="artifact-badge artifact-badge-archived">Versi sudah ada (replay)</span>
+                      <Badge tone="neutral">Versi sudah ada (replay)</Badge>
                     )}
                   </div>
-                  <p className="mt-[4px] mb-0 text-muted text-[0.77rem]">
+                  <p className="mt-[4px] mb-0 text-muted text-[12px]">
                     {exportedXlsx.version.fileName} · {formatBytes(exportedXlsx.version.sizeBytes)} · SHA-256{" "}
                     <span className="mono">{exportedXlsx.version.sha256.slice(0, 12)}…</span>
                   </p>
                 </div>
                 <div className="flex items-center gap-[8px] flex-wrap">
-                  <button
+                  <Button
                     type="button"
-                    className="button button-download button-sm max-[460px]:w-full"
+                    variant="secondary" className="max-[460px]:w-full" icon={<IconDownload size={14} />}
                     disabled={downloading !== null}
                     onClick={() => void handleDownloadXlsx("xlsx_run")}
                   >
-                    <IconDownload size={14} />
-                    <span>
+
+
                       {downloading === "xlsx_run"
                         ? "Mengunduh…"
                         : exportedXlsx.version.jobId
                           ? "Unduh via sesi"
                           : `Unduh workbook hasil v${exportedXlsx.version.versionNumber} (.xlsx)`}
-                    </span>
-                  </button>
+
+                  </Button>
                   {exportedXlsx.version.jobId && (
                     <>
-                      <button
+                      <Button
                         type="button"
-                        className="button button-download button-sm max-[460px]:w-full"
+                        variant="secondary" className="max-[460px]:w-full" icon={<IconDownload size={14} />}
                         disabled={downloading !== null}
                         onClick={() => void handleDownloadXlsx("xlsx_version")}
                       >
-                        <IconDownload size={14} />
-                        <span>{downloading === "xlsx_version" ? "Mengunduh…" : `Unduh versi v${exportedXlsx.version.versionNumber}`}</span>
-                      </button>
-                      <Link className="button button-quiet button-sm max-[460px]:w-full" href={`/job/${exportedXlsx.version.jobId}`}>
+
+                        {downloading === "xlsx_version" ? "Mengunduh…" : `Unduh versi v${exportedXlsx.version.versionNumber}`}
+                      </Button>
+                      <ButtonLink variant="secondary" className="max-[460px]:w-full" href={`/job/${exportedXlsx.version.jobId}`}>
                         Lihat di riwayat job
-                      </Link>
+                      </ButtonLink>
                     </>
                   )}
                 </div>
               </div>
             </div>
           )}
-        </section>
+        </Card>
       )}
 
-      <section className="panel" aria-labelledby="run-results-title">
+      <Card as="section" className="panel" aria-labelledby="run-results-title">
         <div className="panel-head">
           <div>
             <h2 id="run-results-title">Hasil per test case</h2>
@@ -707,52 +714,47 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
           </div>
           <div className="flex items-center gap-[8px] flex-wrap">
             {!isAutomationRun && !isXlsxRun && (
-              <button
+              <Button
                 type="button"
-                className="button button-download button-sm max-[460px]:w-full"
+                variant="secondary" className="max-[460px]:w-full" icon={<IconDownload size={14} />}
                 disabled={downloading !== null || run.status !== "completed"}
                 onClick={() => void handleDownload("export")}
               >
-                <IconDownload size={14} />
-                <span>{downloading === "export" ? "Mengunduh…" : "Unduh hasil diperbarui (.csv)"}</span>
-              </button>
+
+                {downloading === "export" ? "Mengunduh…" : "Unduh hasil diperbarui (.csv)"}
+              </Button>
             )}
-            <button
+            <Button
               type="button"
-              className="button button-download button-sm max-[460px]:w-full"
+              variant="secondary" className="max-[460px]:w-full"
               disabled={downloading !== null}
               onClick={() => void handleDownload("source")}
             >
               {downloading === "source" ? "Mengunduh…" : isXlsxRun ? "Unduh sumber asli (.xlsx)" : "Unduh sumber asli (.csv)"}
-            </button>
-            <button type="button" className="button button-quiet button-sm max-[460px]:w-full" onClick={() => void load()}>
-              <IconRefresh size={14} />
-              <span>Muat ulang</span>
-            </button>
-            {run.jobId && <Link className="button button-quiet button-sm max-[460px]:w-full" href={`/job/${run.jobId}`}>Lihat job asal</Link>}
+            </Button>
+            <Button type="button" variant="secondary" className="max-[460px]:w-full" icon={<IconRefresh size={14} />} onClick={() => void load()}>
+
+              Muat ulang
+            </Button>
+            {run.jobId && <ButtonLink variant="secondary" className="max-[460px]:w-full" href={`/job/${run.jobId}`}>Lihat job asal</ButtonLink>}
           </div>
         </div>
 
         {downloadError && <p className="banner banner-error" role="alert">{downloadError}</p>}
 
-        <div className="flex items-center gap-[6px] flex-wrap mb-[14px]" role="group" aria-label="Filter status case">
-          {([
-            ["all", `Semua (${run.counts.total})`],
-            ["passed", `Lulus (${run.counts.passed})`],
-            ["failed", `Gagal (${run.counts.failed})`],
-            ["blocked", `Terblokir (${run.counts.blocked})`],
-            ["skipped", `Dilewati (${run.counts.skipped})`],
-          ] as const).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`px-[12px] py-[6px] rounded-full border text-[0.76rem] font-semibold transition-[background-color,border-color,color] duration-150 max-md:min-h-[44px] ${caseFilter === key ? "border-brand bg-brand text-white" : "border-border-strong bg-surface text-ink-secondary hover:bg-surface-subtle"}`}
-              aria-pressed={caseFilter === key}
-              onClick={() => setCaseFilter(key)}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="mb-[18px]">
+          <SegmentedControl
+            aria-label="Filter status case"
+            value={caseFilter}
+            onChange={setCaseFilter}
+            options={[
+              { value: "all", label: "Semua", count: run.counts.total },
+              { value: "passed", label: "Lulus", count: run.counts.passed },
+              { value: "failed", label: "Gagal", count: run.counts.failed },
+              { value: "blocked", label: "Terblokir", count: run.counts.blocked },
+              { value: "skipped", label: "Dilewati", count: run.counts.skipped },
+            ]}
+          />
         </div>
 
         {visibleCases.length === 0 ? (
@@ -761,7 +763,7 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
           <ol className="list-none m-0 p-0 flex flex-col gap-[10px]">
             {visibleCases.map(item => (
               <li
-                className="px-[16px] py-[14px] border border-border rounded-[12px] bg-surface-subtle data-[status=failed]:border-danger-border data-[status=failed]:bg-[#fff9f9] data-[status=blocked]:border-warn-border data-[status=blocked]:bg-[#fffdf5]"
+                className="px-[16px] py-[14px] border border-border rounded-lg bg-surface-subtle data-[status=failed]:border-danger-border data-[status=failed]:bg-danger-soft data-[status=blocked]:border-warn-border data-[status=blocked]:bg-warn-soft"
                 key={item.runCaseId}
                 data-status={item.status}
               >
@@ -772,16 +774,16 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                     <StatusChip tone={caseStatusTone[item.status]}>{caseStatusLabel[item.status]}</StatusChip>
                   </div>
                   <div className="flex items-center gap-[8px]">
-                    <span className="mono text-muted text-[0.76rem]">{formatDuration(item.durationMs)}</span>
+                    <span className="mono text-muted text-[12px]">{formatDuration(item.durationMs)}</span>
                     {item.bugDraftId && (
-                      <Link className="button button-quiet min-h-[32px] px-[10px] py-[5px] text-[0.74rem]" href={`/testing/bug-drafts/${item.bugDraftId}`}>
+                      <ButtonLink variant="secondary" size="sm" href={`/testing/bug-drafts/${item.bugDraftId}`}>
                         Draf Bug Report
-                      </Link>
+                      </ButtonLink>
                     )}
                   </div>
                 </div>
 
-                <p className="mt-[6px] mb-0 text-muted text-[0.77rem]">
+                <p className="mt-[6px] mb-0 text-muted text-[12px]">
                   Skenario:{" "}
                   {item.scenarioId
                     ? <><strong className="mono">{item.scenarioId}</strong> ({item.scenarioTitle})</>
@@ -789,42 +791,42 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                   {item.finishedAt && <> · Selesai {formatDateTime(item.finishedAt)}</>}
                 </p>
 
-                <dl className="mt-[10px] mb-0 grid gap-[6px] text-[0.81rem]">
+                <dl className="mt-[10px] mb-0 grid gap-[6px] text-[13px]">
                   {summarizeActionPlan(item.actionPlan, item.stagingPlan) && (
                     <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
-                      <dt className="text-muted text-[0.73rem] font-semibold">Rencana aksi</dt>
+                      <dt className="text-muted text-[11px] font-medium">Rencana aksi</dt>
                       <dd className="mono m-0 text-ink">{summarizeActionPlan(item.actionPlan, item.stagingPlan)}</dd>
                     </div>
                   )}
                   <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
-                    <dt className="text-muted text-[0.73rem] font-semibold">Expected</dt>
+                    <dt className="text-muted text-[11px] font-medium">Expected</dt>
                     <dd className="preserve-lines m-0 text-ink">{item.expected || item.referenceExpected || "—"}</dd>
                   </div>
                   <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
-                    <dt className="text-muted text-[0.73rem] font-semibold">Actual</dt>
+                    <dt className="text-muted text-[11px] font-medium">Actual</dt>
                     <dd className="preserve-lines m-0 text-ink">{item.actual || "—"}</dd>
                   </div>
                   {item.evidenceSummary && (
                     <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
-                      <dt className="text-muted text-[0.73rem] font-semibold">Bukti</dt>
+                      <dt className="text-muted text-[11px] font-medium">Bukti</dt>
                       <dd className="preserve-lines m-0 text-ink">{item.evidenceSummary}</dd>
                     </div>
                   )}
                   {item.errorMessage && (
                     <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
-                      <dt className="text-muted text-[0.73rem] font-semibold">Pesan error</dt>
+                      <dt className="text-muted text-[11px] font-medium">Pesan error</dt>
                       <dd className="preserve-lines m-0 text-danger-text">{item.errorMessage}</dd>
                     </div>
                   )}
                   {safeEvidenceUrl(item.evidenceUrl) && (
                     <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
-                      <dt className="text-muted text-[0.73rem] font-semibold">Tautan bukti</dt>
+                      <dt className="text-muted text-[11px] font-medium">Tautan bukti</dt>
                       <dd className="m-0">
                         <a
                           href={safeEvidenceUrl(item.evidenceUrl)!}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="link-button break-all"
+                          className="break-all text-[13px]"
                         >
                           {safeEvidenceUrl(item.evidenceUrl)}
                         </a>
@@ -833,8 +835,8 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
                   )}
                   {(item.blockReason || item.translationReason) && (
                     <div className="grid grid-cols-[122px_minmax(0,1fr)] gap-[10px] max-md:grid-cols-1 max-md:gap-[3px]">
-                      <dt className="text-muted text-[0.73rem] font-semibold">{item.blockReason ? "Alasan terblokir" : "Catatan translasi"}</dt>
-                      <dd className={`preserve-lines m-0 ${item.blockReason ? "text-warn-text font-semibold" : "text-ink"}`}>
+                      <dt className="text-muted text-[11px] font-medium">{item.blockReason ? "Alasan terblokir" : "Catatan translasi"}</dt>
+                      <dd className={`preserve-lines m-0 ${item.blockReason ? "text-warn-text font-medium" : "text-ink"}`}>
                         {item.blockReason || item.translationReason}
                       </dd>
                     </div>
@@ -844,10 +846,10 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
             ))}
           </ol>
         )}
-      </section>
+      </Card>
 
       {bugDrafts.length > 0 && (
-        <section className="panel mt-[18px]" aria-labelledby="session-bug-drafts-title">
+        <Card as="section" className="panel mt-[18px]" aria-labelledby="session-bug-drafts-title">
           <div className="panel-head">
             <div>
               <h2 id="session-bug-drafts-title">Draf Bug Report terkait sesi ini ({bugDrafts.length})</h2>
@@ -856,21 +858,21 @@ export default function TestingRunDetail({ runId, context }: { runId: string; co
           </div>
           <ul className="list-none m-0 p-0 flex flex-col gap-[10px]">
             {bugDrafts.map(draft => (
-              <li key={draft.bugDraftId} className="px-[14px] py-[13px] border border-border rounded-[12px] bg-surface-subtle flex flex-col gap-[6px] items-start">
+              <li key={draft.bugDraftId} className="px-[14px] py-[13px] border border-border rounded-lg bg-surface-subtle flex flex-col gap-[6px] items-start">
                 <div className="flex items-center gap-[7px] flex-wrap">
                   <strong className="mono">{draft.caseKey}</strong>
-                  <span className="artifact-badge artifact-badge-draft">Draft</span>
-                  <span className="artifact-badge artifact-badge-archived">{draft.occurrenceCount}× sesi</span>
+                  <Badge tone="warning">Draft</Badge>
+                  <Badge tone="neutral">{draft.occurrenceCount}× sesi</Badge>
                 </div>
-                <p className="m-0 text-[0.85rem] font-[650] text-ink">{draft.title}</p>
-                <p className="mt-[5px] mb-0 text-muted text-[0.77rem]">{draft.evidenceSummary}</p>
-                <Link className="link-button" href={`/testing/bug-drafts/${draft.bugDraftId}`}>
+                <p className="m-0 text-[13px] font-medium text-ink">{draft.title}</p>
+                <p className="mt-[5px] mb-0 text-muted text-[12px]">{draft.evidenceSummary}</p>
+                <ButtonLink variant="ghost" size="sm" href={`/testing/bug-drafts/${draft.bugDraftId}`}>
                   Buka draf Bug Report
-                </Link>
+                </ButtonLink>
               </li>
             ))}
           </ul>
-        </section>
+        </Card>
       )}
     </DashboardShell>
   );

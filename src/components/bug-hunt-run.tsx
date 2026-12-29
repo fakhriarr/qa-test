@@ -1,3 +1,5 @@
+import { Card } from "@/components/affect/card";
+import { Button } from "@/components/affect/button";
 import type { HuntRun, RunStatus, Snapshot } from "@/components/bug-hunt-client";
 import { focusLabel, runMode } from "@/components/bug-hunt-policy";
 import { ModeBadge } from "@/components/bug-hunt-policy-ui";
@@ -43,25 +45,25 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
 
   return (
     <div className="space-y-5">
-      <section className="panel" aria-labelledby="hunt-status">
+      <Card as="section" className="panel" aria-labelledby="hunt-status">
         <div className="panel-head">
           <div>
-            <h2 id="hunt-status" className="text-base font-semibold">Status hunting</h2>
+            <h2 id="hunt-status" className="text-[14px] font-medium">Status hunting</h2>
             <p className="panel-lede" role="status">{runLabel[run?.status ?? "handoff_pending"]}</p>
-            {run?.deliveryStatus && <p className="text-sm text-muted">Pengiriman: {deliveryLabel[run.deliveryStatus]}</p>}
+            {run?.deliveryStatus && <p className="text-[13px] text-muted">Pengiriman: {deliveryLabel[run.deliveryStatus]}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
-            {action && dispatch && <button className="button button-quiet" type="button" onClick={dispatch} disabled={refreshing}>{actionLabel[action]}</button>}
-            {!ready && <button className="button button-quiet" type="button" onClick={refresh} disabled={refreshing}>
+            {action && dispatch && <Button variant="secondary" size="lg" type="button" onClick={dispatch} disabled={refreshing}>{actionLabel[action]}</Button>}
+            {!ready && <Button variant="secondary" size="lg" type="button" onClick={refresh} disabled={refreshing}>
               {refreshing ? "Memeriksa status…" : "Periksa status"}
-            </button>}
-            {ready && <button className="button button-download" type="button" onClick={download} disabled={downloading}>
+            </Button>}
+            {ready && <Button variant="secondary" size="lg" type="button" onClick={download} disabled={downloading}>
               {downloading ? "Menyiapkan unduhan…" : "Unduh XLSX"}
-            </button>}
+            </Button>}
           </div>
         </div>
         {notice && <div className="banner banner-error" role="alert"><strong>Pengiriman ditolak</strong><p>{notice}</p></div>}
-        {action === "reconcile" && <p className="text-sm text-muted">Rekonsiliasi memakai run dan ID pengiriman yang sama. Tunggu proses pengiriman aktif selesai sebelum mencoba lagi.</p>}
+        {action === "reconcile" && <p className="text-[13px] text-muted">Rekonsiliasi memakai run dan ID pengiriman yang sama. Tunggu proses pengiriman aktif selesai sebelum mencoba lagi.</p>}
         {run?.status === "report_pending" && <p className="banner banner-info">Menunggu unggahan Bug Report.xlsx dengan 12 kolom resmi. Bug Analyst dapat melanjutkan unggahan file yang sama tanpa mengulang hunting.</p>}
         {run?.error && (
           <div className="banner banner-error" role="alert">
@@ -73,11 +75,11 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
         {ready && result && (verifiedBugCount(run) === 0
           ? <p className="banner banner-info">{NO_VERIFIED_BUGS}</p>
           : <p className="banner banner-info">{verifiedBugCount(run)} bug terverifikasi pada cakupan yang diperiksa.</p>)}
-      </section>
+      </Card>
 
-      <section className="panel" aria-labelledby="hunt-snapshot">
-        <h2 id="hunt-snapshot" className="text-base font-semibold">Cakupan terkunci</h2>
-        <dl className="mt-4 grid min-w-0 gap-4 text-sm sm:grid-cols-2">
+      <Card as="section" className="panel" aria-labelledby="hunt-snapshot">
+        <h2 id="hunt-snapshot" className="text-[14px] font-medium">Cakupan terkunci</h2>
+        <dl className="mt-4 grid min-w-0 gap-4 text-[13px] sm:grid-cols-2">
           <div className="min-w-0"><dt className="field-label">URL awal</dt><dd className="[overflow-wrap:anywhere]">{snapshot.startUrl}</dd></div>
           <div><dt className="field-label">Environment</dt><dd>{environmentName}</dd></div>
           <div><dt className="field-label">Mode</dt><dd><ModeBadge mode={runMode(snapshot)} /></dd></div>
@@ -91,12 +93,12 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
             <dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{snapshot.instructions}</dd>
           </div>}
         </dl>
-        <h3 className="mt-6 mb-2 font-semibold">Status per target</h3>
+        <h3 className="mt-6 mb-2 font-medium">Status per target</h3>
         <ul className="divide-y divide-border border-y border-border">
           {snapshot.targets.map(target => {
             const checked = targets.get(target.id);
             return (
-              <li key={target.id} className="grid gap-1 py-3 text-sm sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+              <li key={target.id} className="grid gap-1 py-3 text-[13px] sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
                 <div className="min-w-0 [overflow-wrap:anywhere]">
                   <strong>{target.label}</strong>
                   <span className="block text-muted">{kindLabel[target.kind]}{target.parentId && ` · ${labels.get(target.parentId) ?? ""}`}</span>
@@ -110,28 +112,28 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
             );
           })}
         </ul>
-      </section>
+      </Card>
 
       {result && (result.needsConfirmation.length > 0 || result.nextRunSuggestions.length > 0) && (
-        <section className="panel space-y-5" aria-label="Catatan pemeriksaan">
+        <Card as="section" className="panel space-y-5" aria-label="Catatan pemeriksaan">
           {result.needsConfirmation.length > 0 && <div>
-            <h2 className="text-base font-semibold">Perlu konfirmasi</h2>
+            <h2 className="text-[14px] font-medium">Perlu konfirmasi</h2>
             <ul className="mt-2 space-y-3">
-              {result.needsConfirmation.map((item, index) => <li key={index} className="text-sm [overflow-wrap:anywhere]">
+              {result.needsConfirmation.map((item, index) => <li key={index} className="text-[13px] [overflow-wrap:anywhere]">
                 <strong>{labels.get(item.targetId)}</strong>
                 <p>{item.question}</p><p className="mt-1 text-muted">{item.evidence}</p>
               </li>)}
             </ul>
           </div>}
           {result.nextRunSuggestions.length > 0 && <div>
-            <h2 className="text-base font-semibold">Saran untuk run berikutnya</h2>
+            <h2 className="text-[14px] font-medium">Saran untuk run berikutnya</h2>
             <ul className="mt-2 space-y-3">
-              {result.nextRunSuggestions.map((item, index) => <li key={index} className="text-sm [overflow-wrap:anywhere]">
+              {result.nextRunSuggestions.map((item, index) => <li key={index} className="text-[13px] [overflow-wrap:anywhere]">
                 <strong>{item.label}</strong><p className="text-muted">{item.url}</p><p>{item.reason}</p>
               </li>)}
             </ul>
           </div>}
-        </section>
+        </Card>
       )}
     </div>
   );

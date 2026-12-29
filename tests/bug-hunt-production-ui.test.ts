@@ -86,7 +86,7 @@ test("BugHuntWorkspace renders a 4-step wizard with a history button in the page
     environments: [{ environmentId: "staging", name: "Staging" }],
   }));
   assert.doesNotMatch(markup, /aria-label="Mode Bug Hunt"/);
-  assert.match(markup, /<div class="page-header-actions"><button[^>]*class="button button-primary"[^>]*>.*?<span>Riwayat Hunting<\/span><\/button>/);
+  assert.match(markup, /<div class="page-header-actions">(?:<style.*?<\/style>)?<button[^>]*class="ui-buttonc"[^>]*data-variant="primary"[^>]*>.*?<span[^>]*>Riwayat Hunting<\/span><\/button>/s);
   assert.match(markup, /Brief &amp; Target Awal/);
   assert.match(markup, /Target Pemeriksaan/);
   assert.match(markup, /Fokus &amp; Batasan/);

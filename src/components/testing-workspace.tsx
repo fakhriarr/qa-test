@@ -23,18 +23,20 @@ import {
   type TestingSourceKind,
   type UpdateTestingEnvironmentResponse,
 } from "@/contracts/testing";
+import { Checkbox } from "@/components/affect/checkbox";
+import { EmptyState } from "@/components/affect/empty-state";
+import { Spinner } from "@/components/affect/spinner";
+import { ButtonLink } from "@/components/affect/button-link";
+import { Button } from "@/components/affect/button";
+import { Card } from "@/components/affect/card";
+import { TextField } from "@/components/affect/text-field";
+import { TextArea } from "@/components/affect/text-area";
+import { Select } from "@/components/affect/select";
+import { Badge } from "@/components/affect/badge";
 import { apiRequest, downloadDeliverable, errorText, HttpError } from "@/components/api-client";
 import { formatSharePercent } from "@/components/dashboard-metrics";
 import DashboardShell from "@/components/dashboard-shell";
-import {
-  IconBolt,
-  IconDownload,
-  IconPlus,
-  IconRefresh,
-  IconSearch,
-  IconSpreadsheet,
-  IconUpload,
-} from "@/components/icons";
+import { IconAlert, IconBolt, IconDownload, IconPlus, IconRefresh, IconSearch, IconSpreadsheet, IconUpload } from "@/components/icons";
 import type { SessionContext } from "@/components/session-gate";
 import TestingEnvironmentsCard from "@/components/testing-environments-card";
 import {
@@ -995,17 +997,17 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
           <h1 id="testing-title">Automation Testing</h1>
         </div>
         <div className="page-header-actions">
-          <span className={`inline-flex items-center px-[12px] py-[7px] rounded-full text-[0.77rem] font-semibold border ${isPlaywrightMode ? "bg-brand-soft text-brand border-brand-border" : isRealEnvSelected ? "bg-done-soft text-done-text border-done-border" : "bg-warn-soft text-warn-text border-warn-border"}`}>
+          <Badge size="md" tone={isPlaywrightMode ? "info" : isRealEnvSelected ? "success" : "warning"}>
             {isPlaywrightMode
               ? `Mode aktif: Playwright via OpenBot (${automationEnv === "production" ? "Production · Baca-saja" : "Staging"})`
               : isRealEnvSelected
                 ? `Environment: ${selectedEnv?.label ?? "Staging HTTPS terdaftar"}`
                 : "Mode aktif: Fixture sintetis"}
-          </span>
-          <Link className="button button-primary" href="/permintaan/baru">
-            <IconPlus size={15} />
-            <span>Generate Test Case</span>
-          </Link>
+          </Badge>
+          <ButtonLink size="lg" icon={<IconPlus size={15} />} href="/permintaan/baru">
+
+            Generate Test Case
+          </ButtonLink>
         </div>
       </section>
 
@@ -1049,23 +1051,24 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
       </section>
 
       {loadState === "loading" && (
-        <div className="empty-box" role="status">
-          <strong>Memuat ruang Automation Testing…</strong>
-          <span>Mengambil daftar versi test case, environment uji, riwayat sesi, dan draf bug.</span>
-        </div>
+        <EmptyState bare style={{ padding: "64px 24px" }} role="status" icon={<Spinner size={18} />} title="Memuat ruang Automation Testing…" text="Mengambil daftar versi test case, environment uji, riwayat sesi, dan draf bug." />
       )}
 
       {loadState === "error" && (
-        <div className="empty-box" role="alert">
-          <strong>Automation Testing belum dapat dimuat</strong>
-          <span>{loadError}</span>
-          <button type="button" className="button button-primary" onClick={() => void loadAll()}>Coba lagi</button>
-        </div>
+        <EmptyState
+          bare
+          style={{ padding: "64px 24px" }}
+          role="alert"
+          icon={<IconAlert size={18} />}
+          title="Automation Testing belum dapat dimuat"
+          text={loadError}
+          action={<Button size="lg" onClick={() => void loadAll()}>Coba lagi</Button>}
+        />
       )}
 
       {loadState === "ready" && catalog && (
         <div className="grid grid-cols-[minmax(0,1.38fr)_minmax(330px,1fr)] max-[1180px]:grid-cols-1 items-start gap-[18px]">
-          <section className="panel" aria-labelledby="runner-form-title">
+          <Card as="section" className="panel" aria-labelledby="runner-form-title">
             <div className="panel-head">
               <div>
                 <h2 id="runner-form-title">Jalankan Sesi Automation</h2>
@@ -1075,9 +1078,8 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             <fieldset className="field mb-[16px]">
               <legend className="field-label">Mode Eksekusi</legend>
               <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[10px]" role="radiogroup" aria-label="Pilih mode eksekusi automation">
-                <label className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${executionMode === "openbot_playwright" ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]" : "border-border-strong bg-surface"}`}>
+                <label className="radio-card">
                   <input
-                    className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
                     type="radio"
                     name="executionMode"
                     value="openbot_playwright"
@@ -1086,15 +1088,14 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     disabled={submitting}
                   />
                   <span className="flex flex-col gap-[3px] min-w-0">
-                    <strong className="text-[0.85rem] text-ink">Playwright via OpenBot</strong>
-                    <span className="text-[0.75rem] text-muted leading-[1.4]">
+                    <strong className="text-[13px] text-ink">Playwright via OpenBot</strong>
+                    <span className="text-[12px] text-muted leading-[1.4]">
                       Jalankan pengujian Playwright nyata pada URL HTTPS staging atau production (baca-saja) melalui agent OpenBot.
                     </span>
                   </span>
                 </label>
-                <label className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${executionMode === "synthetic_fixture" ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]" : "border-border-strong bg-surface"}`}>
+                <label className="radio-card">
                   <input
-                    className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
                     type="radio"
                     name="executionMode"
                     value="synthetic_fixture"
@@ -1103,8 +1104,8 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     disabled={submitting}
                   />
                   <span className="flex flex-col gap-[3px] min-w-0">
-                    <strong className="text-[0.85rem] text-ink">Synthetic Fixture</strong>
-                    <span className="text-[0.75rem] text-muted leading-[1.4]">
+                    <strong className="text-[13px] text-ink">Synthetic Fixture</strong>
+                    <span className="text-[12px] text-muted leading-[1.4]">
                       Jalankan skenario fixture sintetis lokal atau staging HTTPS terdaftar secara langsung di server.
                     </span>
                   </span>
@@ -1113,27 +1114,27 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             </fieldset>
 
             {isPlaywrightMode ? (
-              <div className="mb-[16px] p-[16px] border border-brand-border rounded-[12px] bg-surface-subtle flex flex-col gap-[14px]" aria-label="Konfigurasi Playwright via OpenBot">
+              <div className="mb-[16px] p-[16px] border border-border rounded-lg bg-surface-subtle flex flex-col gap-[14px]" aria-label="Konfigurasi Playwright via OpenBot">
                 <div className="flex items-start justify-between gap-[10px] flex-wrap">
                   <div>
-                    <h3 className="m-0 text-[0.9rem] font-semibold text-ink">Konfigurasi Target Playwright</h3>
-                    <p className="mt-[3px] mb-0 text-[0.76rem] text-muted">
+                    <h3 className="m-0 text-[13px] font-medium text-ink">Konfigurasi Target Playwright</h3>
+                    <p className="mt-[3px] mb-0 text-[12px] text-muted">
                       Tentukan environment, URL target HTTPS, cakupan URL satu origin, dan batas keamanan eksekusi.
                     </p>
                   </div>
                   {savedHttpsEnvironments.length > 0 && (
                     <div className="flex items-center gap-[6px] flex-wrap">
-                      <span className="text-[0.74rem] text-muted">Isi dari tersimpan:</span>
+                      <span className="text-[11px] text-muted">Isi dari tersimpan:</span>
                       {savedHttpsEnvironments.slice(0, 4).map(env => (
-                        <button
+                        <Button
                           key={env.environmentId}
                           type="button"
-                          className="button button-quiet button-sm"
+                          variant="secondary"
                           disabled={submitting}
                           onClick={() => applySavedEnvironmentToAutomation(env)}
                         >
                           {env.name}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   )}
@@ -1142,9 +1143,8 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 <fieldset className="field m-0">
                   <legend className="field-label">Environment Target</legend>
                   <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[10px]" role="radiogroup" aria-label="Pilih environment automation">
-                    <label className={`flex items-start gap-[10px] px-[12px] py-[10px] border rounded-[10px] ${automationEnv === "staging" ? "border-brand bg-brand-soft" : "border-border-strong bg-surface"}`}>
+                    <label className="radio-card">
                       <input
-                        className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
                         type="radio"
                         name="automationEnvironment"
                         value="staging"
@@ -1153,13 +1153,12 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                         disabled={submitting}
                       />
                       <span className="flex flex-col gap-[2px] min-w-0">
-                        <strong className="text-[0.82rem] text-ink">Staging</strong>
-                        <span className="text-[0.73rem] text-muted">Mendukung mode baca-saja atau fungsional (opsional submit formulir).</span>
+                        <strong className="text-[13px] text-ink">Staging</strong>
+                        <span className="text-[11px] text-muted">Mendukung mode baca-saja atau fungsional (opsional submit formulir).</span>
                       </span>
                     </label>
-                    <label className={`flex items-start gap-[10px] px-[12px] py-[10px] border rounded-[10px] ${automationEnv === "production" ? "border-warn-border bg-warn-soft" : "border-border-strong bg-surface"}`}>
+                    <label className="radio-card">
                       <input
-                        className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
                         type="radio"
                         name="automationEnvironment"
                         value="production"
@@ -1168,24 +1167,24 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                         disabled={submitting}
                       />
                       <span className="flex flex-col gap-[2px] min-w-0">
-                        <strong className="text-[0.82rem] text-ink">Production (Baca-saja)</strong>
-                        <span className="text-[0.73rem] text-muted">Otomatis dikunci ke mode readonly dan tanpa submit formulir.</span>
+                        <strong className="text-[13px] text-ink">Production (Baca-saja)</strong>
+                        <span className="text-[11px] text-muted">Otomatis dikunci ke mode readonly dan tanpa submit formulir.</span>
                       </span>
                     </label>
                   </div>
                 </fieldset>
 
                 {automationEnv === "production" && (
-                  <p className="banner banner-warn m-0 text-[0.78rem]" role="note">
+                  <p className="banner banner-warn m-0 text-[12px]" role="note">
                     <strong>Perlindungan Production aktif:</strong> kebijakan keamanan dikunci ke <strong>Baca-saja (readonly)</strong> dan opsi <strong>Izinkan submit formulir</strong> dinonaktifkan otomatis.
                   </p>
                 )}
 
                 <div className="field m-0">
                   <label className="field-label" htmlFor="automation-target-url">Target URL (HTTPS)</label>
-                  <input
+                  <TextField
                     id="automation-target-url"
-                    className="input mono"
+                    inputClassName="!font-mono"
                     type="url"
                     required
                     value={automationTargetUrl}
@@ -1200,10 +1199,10 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
                 <div className="field m-0">
                   <label className="field-label" htmlFor="automation-scope-urls">Cakupan URL / Scope URLs (satu URL per baris)</label>
-                  <textarea
+                  <TextArea
                     id="automation-scope-urls"
-                    className="input mono min-h-[82px]"
-                    rows={3}
+                    inputClassName="!font-mono"
+                    minRows={3}
                     value={automationScopeUrlsText}
                     onChange={event => {
                       setAutomationScopeUrlsText(event.target.value);
@@ -1220,26 +1219,22 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[12px]">
                   <div className="field m-0">
                     <label className="field-label" htmlFor="automation-security-mode">Kebijakan Keamanan</label>
-                    <select
+                    <Select
                       id="automation-security-mode"
-                      className="input select"
+                      disabled={submitting || automationEnv === "production"}
                       value={automationEnv === "production" ? "readonly" : automationSecurityMode}
-                      onChange={event => {
-                        setAutomationSecurityMode(event.target.value as AutomationSecurityModeChoice);
+                      onChange={value => {
+                        setAutomationSecurityMode(value as AutomationSecurityModeChoice);
                         resetSubmissionKey();
                       }}
-                      disabled={submitting || automationEnv === "production"}
-                    >
-                      <option value="readonly">Baca-saja (readonly)</option>
-                      <option value="functional">Fungsional (functional)</option>
-                    </select>
+                      options={[{ value: "readonly", label: "Baca-saja (readonly)" }, { value: "functional", label: "Fungsional (functional)" }]}
+                    />
                   </div>
                   <div className="field m-0 flex flex-col justify-end">
-                    <label className="flex items-center gap-[8px] px-[12px] py-[10px] border border-border-strong rounded-[10px] bg-surface text-[0.8rem]">
-                      <input
+                    <Checkbox
+                      variant="card"
+                      label="Izinkan submit formulir (khusus staging)"
                         id="automation-allow-form-submit"
-                        type="checkbox"
-                        className="w-[16px] h-[16px] accent-brand"
                         checked={automationEnv === "production" ? false : automationAllowFormSubmit}
                         onChange={event => {
                           setAutomationAllowFormSubmit(event.target.checked);
@@ -1247,19 +1242,14 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                         }}
                         disabled={submitting || automationEnv === "production"}
                       />
-                      <span className={automationEnv === "production" ? "text-muted" : "text-ink"}>
-                        Izinkan submit formulir (khusus staging)
-                      </span>
-                    </label>
                   </div>
                 </div>
 
                 <div className="field m-0">
                   <label className="field-label" htmlFor="automation-prohibitions">Larangan / Batasan Pengujian (opsional)</label>
-                  <textarea
+                  <TextArea
                     id="automation-prohibitions"
-                    className="input min-h-[64px]"
-                    rows={2}
+                    minRows={2}
                     maxLength={2000}
                     value={automationProhibitions}
                     onChange={event => {
@@ -1299,9 +1289,8 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             <fieldset className="field">
               <legend className="field-label">Sumber Dokumen Test Case</legend>
               <div className="grid grid-cols-2 max-md:grid-cols-1 gap-[10px]" role="radiogroup" aria-label="Pilih sumber dokumen test case">
-                <label className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${sourceKind === "job_version" ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]" : "border-border-strong bg-surface"}`}>
+                <label className="radio-card">
                   <input
-                    className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
                     type="radio"
                     name="sourceKind"
                     value="job_version"
@@ -1310,12 +1299,11 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     disabled={submitting}
                   />
                   <span className="flex flex-col gap-[3px] min-w-0">
-                    <strong className="text-[0.85rem] text-ink">Pilih dari Dashboard (CSV / XLSX)</strong>
+                    <strong className="text-[13px] text-ink">Pilih dari Dashboard (CSV / XLSX)</strong>
                   </span>
                 </label>
-                <label className={`flex items-start gap-[10px] px-[14px] py-[13px] border rounded-[12px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${sourceKind === "uploaded_csv" ? "border-brand bg-brand-soft shadow-[inset_0_0_0_1px_var(--color-brand)]" : "border-border-strong bg-surface"}`}>
+                <label className="radio-card">
                   <input
-                    className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
                     type="radio"
                     name="sourceKind"
                     value="uploaded_csv"
@@ -1324,7 +1312,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     disabled={submitting}
                   />
                   <span className="flex flex-col gap-[3px] min-w-0">
-                    <strong className="text-[0.85rem] text-ink">Unggah File (CSV / XLSX)</strong>
+                    <strong className="text-[13px] text-ink">Unggah File (CSV / XLSX)</strong>
                   </span>
                 </label>
               </div>
@@ -1335,8 +1323,8 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 <div className="field-label-row">
                   <label className="field-label" htmlFor="testing-csv-file">File Test Case (.csv atau .xlsx)</label>
                   <div className="tag-list">
-                    <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-done-soft text-done-text border-done-border">.csv</span>
-                    <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-info-soft text-info-text border-info-border">.xlsx</span>
+                    <Badge tone="success" size="md">.csv</Badge>
+                    <Badge tone="info" size="md">.xlsx</Badge>
                   </div>
                 </div>
                 <label className="upload-dropzone" htmlFor="testing-csv-file">
@@ -1361,26 +1349,26 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   />
                 </label>
                 {fileNotice && (
-                  <p className="banner banner-warn mt-[12px] mb-0 text-[0.78rem]" role="alert">{fileNotice}</p>
+                  <p className="banner banner-warn mt-[12px] mb-0 text-[12px]" role="alert">{fileNotice}</p>
                 )}
                 <div className="flex items-center gap-[12px] flex-wrap mt-[10px]">
-                  <button
+                  <Button
                     type="button"
-                    className="button button-quiet button-sm"
+                    variant="secondary" icon={<IconSpreadsheet size={15} />}
                     disabled={submitting}
                     onClick={loadSyntheticSample}
                   >
-                    <IconSpreadsheet size={15} />
-                    <span>Muat contoh CSV fixture sintetis</span>
-                  </button>
-                  <button
+
+                    Muat contoh CSV fixture sintetis
+                  </Button>
+                  <Button
                     type="button"
-                    className="button button-download button-sm"
+                    variant="secondary"
                     disabled={submitting}
                     onClick={downloadSyntheticSample}
                   >
                     Unduh contoh CSV
-                  </button>
+                  </Button>
                 </div>
               </div>
             ) : (
@@ -1388,9 +1376,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 <div className="field-label-row">
                   <label className="field-label" htmlFor="testing-existing-version">Pilih versi Test Case dari dashboard</label>
                   {selectedExisting && (
-                    <span className={`inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border ${selectedExistingIsXlsx ? "bg-info-soft text-info-text border-info-border" : "bg-done-soft text-done-text border-done-border"}`}>
+                    <Badge tone={selectedExistingIsXlsx ? "info" : "success"}>
                       {selectedExistingIsXlsx ? "Format: Workbook XLSX" : "Format: CSV"}
-                    </span>
+                    </Badge>
                   )}
                 </div>
                 {existingSources.length === 0 ? (
@@ -1398,22 +1386,16 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     <p className="empty-inline">Belum ada versi Test Case (CSV/XLSX) yang siap di dashboard. Gunakan tab Unggah File atau buat permintaan baru.</p>
                   </div>
                 ) : (
-                  <select
+                  <Select
                     id="testing-existing-version"
-                    className="input select"
-                    value={selectedExistingKey}
-                    onChange={event => handleExistingChange(event.target.value)}
                     disabled={submitting}
-                  >
-                    {existingSources.map(item => {
+                    value={selectedExistingKey}
+                    onChange={value => handleExistingChange(value)}
+                    options={existingSources.map(item => {
                       const fmt = isXlsxFileName(item.fileName) ? "XLSX" : "CSV";
-                      return (
-                        <option key={optionKey(item)} value={optionKey(item)}>
-                          [{fmt}] v{item.versionNumber} · {item.fileName} ({item.isActive ? "Aktif" : "Versi lama"} · {item.documentStatus === "final" ? "Final" : "Draft"}) — {item.targetUrl}
-                        </option>
-                      );
+                      return { value: optionKey(item), label: `[${fmt}] v${item.versionNumber} · ${item.fileName} (${item.isActive ? "Aktif" : "Versi lama"} · ${item.documentStatus === "final" ? "Final" : "Draft"}) — ${item.targetUrl}` };
                     })}
-                  </select>
+                  />
                 )}
               </div>
             )}
@@ -1422,9 +1404,8 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               <label className="field-label" htmlFor="testing-note">
                 {isPlaywrightMode ? "Catatan / instruksi tambahan (opsional)" : "Catatan sesi (opsional)"}
               </label>
-              <input
+              <TextField
                 id="testing-note"
-                className="input"
                 type="text"
                 maxLength={500}
                 value={note}
@@ -1454,14 +1435,14 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             )}
 
             {workbookPreview && (
-              <div className="my-[14px] px-[16px] py-[14px] border border-brand-border rounded-[12px] bg-brand-soft" role="region" aria-label="Pratinjau struktur workbook XLSX">
+              <div className="my-[14px] px-[16px] py-[14px] border border-border rounded-lg bg-surface-subtle" role="region" aria-label="Pratinjau struktur workbook XLSX">
                 <div className="flex items-start justify-between gap-[12px] flex-wrap">
                   <div>
                     <div className="flex items-center gap-[7px] flex-wrap">
                       <strong>Pratinjau struktur workbook XLSX</strong>
-                      <span className="artifact-badge artifact-badge-version">
+                      <Badge tone="info">
                         {workbookPreview.sourceKind === "job_version" ? "Versi dashboard XLSX" : "Unggahan XLSX"}
-                      </span>
+                      </Badge>
                     </div>
                     <p className="help">
                       {workbookPreview.cases.length} test case terbaca di {workbookSheetCount} sheet · SHA-256 file{" "}
@@ -1469,18 +1450,18 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                       <span className="mono">{workbookPreview.sourceHash.slice(0, 12)}…</span>
                     </p>
                   </div>
-                  <button
+                  <Button
                     type="button"
-                    className="link-button"
+                    variant="ghost" size="sm"
                     aria-expanded={showWorkbookCases}
                     onClick={() => setShowWorkbookCases(current => !current)}
                   >
                     {showWorkbookCases ? "Sembunyikan daftar workbook" : `Lihat struktur ${workbookPreview.cases.length} case`}
-                  </button>
+                  </Button>
                 </div>
 
                 {workbookPreview.cases.length === 0 && (
-                  <p className="mt-[10px] mb-0 text-warn-text text-[0.79rem] leading-[1.5]">
+                  <p className="mt-[10px] mb-0 text-warn-text text-[12px] leading-[1.5]">
                     Tidak ada baris test case yang ditemukan di bawah header 15 kolom baris 12.
                   </p>
                 )}
@@ -1488,30 +1469,30 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 {showWorkbookCases && workbookPreview.cases.length > 0 && (
                   <ul className="list-none mt-[12px] mb-0 pt-[10px] pb-0 px-0 border-t border-dashed border-border-strong flex flex-col gap-[8px] max-h-[320px] overflow-auto">
                     {workbookPreview.cases.map(item => (
-                      <li key={item.key} className="flex flex-col gap-[5px] px-[12px] py-[10px] border border-border rounded-md bg-surface text-[0.8rem]">
+                      <li key={item.key} className="flex flex-col gap-[5px] px-[12px] py-[10px] border border-border rounded-md bg-surface text-[12px]">
                         <div className="flex items-center justify-between gap-[10px] flex-wrap">
                           <div className="flex items-center gap-[7px] flex-wrap">
-                            <span className="artifact-badge artifact-badge-archived mono">
+                            <Badge tone="neutral" className="!font-mono">
                               {item.sheet} · Baris {item.row}
-                            </span>
+                            </Badge>
                             {item.tcId ? (
                               <strong className="mono">{item.tcId}</strong>
                             ) : (
-                              <span className="artifact-badge artifact-badge-draft">TC ID kosong (dipertahankan)</span>
+                              <Badge tone="warning">TC ID kosong (dipertahankan)</Badge>
                             )}
                             <span>{item.title}</span>
                           </div>
-                          <span className="mono text-muted text-[0.72rem]" title="Key pemetaan internal (sheet + baris + judul)">
+                          <span className="mono text-muted text-[11px]" title="Key pemetaan internal (sheet + baris + judul)">
                             {item.key.slice(0, 12)}…
                           </span>
                         </div>
                         {item.steps && (
-                          <p className="m-0 text-ink-secondary text-[0.76rem]">
+                          <p className="m-0 text-ink-secondary text-[12px]">
                             Langkah: {item.steps}
                           </p>
                         )}
                         {item.expected && (
-                          <p className="m-0 text-ink-secondary text-[0.76rem]">
+                          <p className="m-0 text-ink-secondary text-[12px]">
                             Expected: {item.expected}
                           </p>
                         )}
@@ -1525,13 +1506,13 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
             {previewError && <p className="banner banner-error" role="alert">Pratinjau runner gagal. {previewError}</p>}
 
             {allValidationErrors.length > 0 && (
-              <div className="my-[14px] px-[16px] py-[14px] border border-danger-border rounded-[12px] bg-danger-soft text-danger-text text-[0.82rem]" role="alert">
+              <div className="my-[14px] px-[16px] py-[14px] border border-danger-border rounded-lg bg-danger-soft text-danger-text text-[13px]" role="alert">
                 <strong>Struktur CSV perlu diperbaiki ({allValidationErrors.length} error)</strong>
                 <ul className="list-none mt-[10px] mb-0 p-0 flex flex-col gap-[7px]">
                   {allValidationErrors.map((err, idx) => (
                     <li key={`${err.row}-${err.column}-${err.code}-${idx}`} className="flex items-baseline gap-[8px] flex-wrap">
-                      <span className="mono font-semibold">Baris {err.row}, Kolom {err.column}</span>
-                      <span className="mono px-[6px] py-[2px] rounded-[5px] bg-surface border border-danger-border text-[0.72rem]">{err.code}</span>
+                      <span className="mono font-medium">Baris {err.row}, Kolom {err.column}</span>
+                      <span className="mono px-[6px] py-[2px] rounded-[5px] bg-surface border border-danger-border text-[11px]">{err.code}</span>
                       <span>{err.message}</span>
                     </li>
                   ))}
@@ -1541,7 +1522,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
 
             {preview && preview.valid && previewDisplay && (
               <div
-                className="my-[14px] px-[16px] py-[14px] border border-done-border rounded-[12px] bg-[#f6fdfb] data-[runnable=false]:border-warn-border data-[runnable=false]:bg-warn-soft"
+                className="my-[14px] px-[16px] py-[14px] border border-done-border rounded-lg bg-done-soft data-[runnable=false]:border-warn-border data-[runnable=false]:bg-warn-soft"
                 data-runnable={isPlaywrightMode || preview.hasRunnableCases ? "true" : "false"}
               >
                 <div className="flex items-start justify-between gap-[12px] flex-wrap">
@@ -1559,31 +1540,31 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                         : <>Target pratinjau: <strong>{preview.environmentName}</strong> · {previewDisplay.fileName} · {formatBytes(previewDisplay.sizeBytes)}</>}
                     </p>
                   </div>
-                  <button
+                  <Button
                     type="button"
-                    className="link-button"
+                    variant="ghost" size="sm"
                     aria-expanded={showCasesPreview}
                     onClick={() => setShowCasesPreview(current => !current)}
                   >
                     {showCasesPreview
                       ? (isPlaywrightMode ? "Sembunyikan pilihan case" : "Sembunyikan pemetaan runner")
                       : (isPlaywrightMode ? `Pilih / lihat ${preview.totalCases} case` : `Lihat pemetaan ${preview.totalCases} case`)}
-                  </button>
+                  </Button>
                 </div>
 
                 <div className="flex items-center gap-[6px] flex-wrap mt-[8px]">
-                  <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-pending-border bg-pending-soft text-pending-text">Total: {preview.totalCases}</span>
+                  <Badge tone="neutral" size="md">Total: {preview.totalCases}</Badge>
                   {isPlaywrightMode ? (
-                    <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-brand-border bg-brand-soft text-brand">
+                    <Badge tone="info" size="md">
                       Dipilih untuk dijalankan: {selectedCaseCount} / {preview.totalCases}
-                    </span>
+                    </Badge>
                   ) : (
                     <>
-                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">Siap dijalankan: {preview.mappedCount}</span>
+                      <Badge tone="success" size="md">Siap dijalankan: {preview.mappedCount}</Badge>
                       {preview.translatedCount > 0 && (
-                        <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">Diterjemahkan: {preview.translatedCount}</span>
+                        <Badge tone="success" size="md">Diterjemahkan: {preview.translatedCount}</Badge>
                       )}
-                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-warn-border bg-warn-soft text-warn-text">Terblokir: {preview.blockedCount}</span>
+                      <Badge tone="warning" size="md">Terblokir: {preview.blockedCount}</Badge>
                     </>
                   )}
                 </div>
@@ -1593,7 +1574,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     Mode Playwright via OpenBot mengeksekusi case langsung dari dokumen tanpa bergantung pada pemetaan skenario fixture lokal. Anda dapat memilih sebagian case jika diperlukan.
                   </p>
                 ) : !preview.hasRunnableCases ? (
-                  <p className="mt-[10px] mb-0 text-warn-text text-[0.79rem] leading-[1.5]">
+                  <p className="mt-[10px] mb-0 text-warn-text text-[12px] leading-[1.5]">
                     {isRealEnvSelected && !preview.registryMatched
                       ? `Struktur sah (${preview.totalCases} case), tetapi target "${preview.environmentName}" belum siap dipakai sehingga seluruh case ditandai Terblokir. Jalankan Cek koneksi, periksa path halaman awal dan teks harapan, lalu coba lagi.`
                       : `Struktur sah dan ${preview.totalCases} case terbaca, tetapi belum ada case yang cocok dengan skenario tetap pada environment "${preview.environmentName}" (termasuk interaksi klik yang masih diblokir). Jika tetap dijalankan, seluruh case akan tercatat Terblokir tanpa membuat draf Bug Report palsu atau menulis ke workbook hasil.`}
@@ -1608,22 +1589,22 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   <>
                     {isPlaywrightMode && preview.cases.length > 0 && (
                       <div className="flex items-center gap-[8px] flex-wrap mt-[10px]">
-                        <button
+                        <Button
                           type="button"
-                          className="button button-quiet button-sm"
+                          variant="secondary"
                           disabled={submitting}
                           onClick={selectAllPreviewCases}
                         >
                           Pilih semua ({preview.cases.length})
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
-                          className="button button-quiet button-sm"
+                          variant="secondary"
                           disabled={submitting}
                           onClick={clearAllPreviewCases}
                         >
                           Batal pilih semua
-                        </button>
+                        </Button>
                       </div>
                     )}
                     <ul className="list-none mt-[12px] mb-0 pt-[10px] pb-0 px-0 border-t border-dashed border-border-strong flex flex-col gap-[8px] max-h-[320px] overflow-auto">
@@ -1633,15 +1614,13 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                         return (
                           <li
                             key={item.caseKey}
-                            className="flex flex-col gap-[5px] px-[12px] py-[10px] border border-border rounded-md bg-surface text-[0.8rem] data-[translation=blocked]:border-warn-border data-[translation=blocked]:bg-[#fffdf5]"
+                            className="flex flex-col gap-[5px] px-[12px] py-[10px] border border-border rounded-md bg-surface text-[12px] data-[translation=blocked]:border-warn-border data-[translation=blocked]:bg-warn-soft"
                             data-translation={isPlaywrightMode ? "playwright" : item.translationStatus}
                           >
                             <div className="flex items-center justify-between gap-[10px] flex-wrap">
                               <div className="flex items-center gap-[7px] flex-wrap">
                                 {isPlaywrightMode && (
-                                  <input
-                                    type="checkbox"
-                                    className="w-[15px] h-[15px] accent-brand"
+                                  <Checkbox
                                     aria-label={`Pilih case ${item.caseKey}`}
                                     checked={isChecked}
                                     disabled={submitting}
@@ -1650,7 +1629,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                                 )}
                                 {wbCase ? (
                                   <>
-                                    <span className="artifact-badge artifact-badge-archived mono">{wbCase.sheet} · B{wbCase.row}</span>
+                                    <Badge tone="neutral" className="!font-mono">{wbCase.sheet} · B{wbCase.row}</Badge>
                                     <strong className="mono">{wbCase.tcId || "Tanpa TC ID"}</strong>
                                     <span>— {item.title}</span>
                                   </>
@@ -1662,18 +1641,18 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                                 )}
                               </div>
                               {!isPlaywrightMode && (
-                                <span className={`artifact-badge ${item.translationStatus === "blocked" ? "artifact-badge-draft" : "artifact-badge-version"}`}>
+                                <Badge tone={item.translationStatus === "blocked" ? "warning" : "info"}>
                                   {translationLabel[item.translationStatus]}
-                                </span>
+                                </Badge>
                               )}
                             </div>
                             {!isPlaywrightMode && item.actionSummary && (
-                              <p className="m-0 text-ink-secondary text-[0.76rem]">
+                              <p className="m-0 text-ink-secondary text-[12px]">
                                 Rencana aksi: <span className="mono">{item.actionSummary}</span>
                               </p>
                             )}
                             {!isPlaywrightMode && item.blockReason && (
-                              <p className="m-0 text-warn-text text-[0.76rem]">
+                              <p className="m-0 text-warn-text text-[12px]">
                                 Alasan terblokir: {item.blockReason}
                               </p>
                             )}
@@ -1690,27 +1669,27 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               <div className="banner banner-error" role="alert">
                 <p>{submitError}</p>
                 {retryReady && (
-                  <button
+                  <Button
                     type="button"
-                    className="button button-quiet button-sm"
+                    variant="secondary"
                     disabled={submitting}
                     onClick={() => void submitRun()}
                   >
                     {submitting ? "Mengulang…" : "Coba ulang tanpa duplikasi"}
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
 
             <div className="flex items-center justify-between gap-[14px] flex-wrap pt-[14px] border-t border-border">
-              <button
+              <Button
                 type="button"
-                className="button button-primary max-[460px]:w-full"
+                size="lg" className="max-[460px]:w-full" icon={<IconBolt size={15} />}
                 disabled={!canSubmit}
                 onClick={() => void submitRun()}
               >
-                <IconBolt size={15} />
-                <span>
+
+
                   {submitting
                     ? (isPlaywrightMode ? "Mengirim ke OpenBot Playwright…" : sourceKind === "uploaded_csv" ? "Mengunggah & menjalankan…" : "Menjalankan sesi…")
                     : isPlaywrightMode
@@ -1722,36 +1701,35 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                           : selectedExistingIsXlsx
                             ? "Jalankan sesi XLSX"
                             : "Jalankan Automation"}
-                </span>
-              </button>
+
+              </Button>
             </div>
-          </section>
+          </Card>
 
           <aside className="flex flex-col gap-[18px] min-w-0" id="riwayat-sesi">
-            <section className="panel" aria-labelledby="recent-runs-title">
+            <Card as="section" className="panel" aria-labelledby="recent-runs-title">
               <div className="panel-head">
                 <div>
                   <h2 id="recent-runs-title">Riwayat Sesi &amp; Hasil</h2>
                 </div>
-                <button type="button" className="button button-quiet button-sm" onClick={() => void loadAll(true)}>
-                  <IconRefresh size={14} />
-                  <span>Muat ulang</span>
-                </button>
+                <Button type="button" variant="secondary" icon={<IconRefresh size={14} />} onClick={() => void loadAll(true)}>
+
+                  Muat ulang
+                </Button>
               </div>
 
               {runs.length > 0 && (
-                <div className="relative flex-[1_1_260px] max-md:basis-full max-w-none min-w-0 mb-[14px]">
-                  <IconSearch size={15} className="absolute left-[12px] top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
-                  <label className="visually-hidden" htmlFor="runs-search">Cari sesi testing</label>
-                  <input
-                    id="runs-search"
-                    className="input !pl-[36px]"
-                    type="search"
-                    value={runQuery}
-                    onChange={event => setRunQuery(event.target.value)}
-                    placeholder="Cari nama file, environment, atau status…"
-                  />
-                </div>
+                <TextField
+                  id="runs-search"
+                  className="mb-[14px]"
+                  type="search"
+                  aria-label="Cari riwayat sesi"
+                  prefix={<IconSearch size={16} />}
+                  clearable
+                  value={runQuery}
+                  onChange={event => setRunQuery(event.target.value)}
+                  placeholder="Cari nama file, environment, atau status…"
+                />
               )}
 
               {downloadError && <p className="banner banner-error" role="alert">{downloadError}</p>}
@@ -1769,50 +1747,50 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                     const envBadgeText = run.environmentName || (isFixtureRun ? "Fixture sintetis" : run.environment === "production" ? "Production" : "Staging terdaftar");
                     const isXlsxRun = isXlsxRunEligibleForExport(run);
                     return (
-                      <li className="flex items-start justify-between gap-[12px] flex-wrap p-[14px] border border-border rounded-[12px] bg-surface-subtle" key={run.runId}>
+                      <li className="flex items-start justify-between gap-[12px] flex-wrap p-[14px] border border-border rounded-lg bg-surface-subtle" key={run.runId}>
                         <div className="min-w-0 flex-[1_1_220px]">
                           <div className="flex items-center gap-[7px] flex-wrap">
                             <strong className="mono">#{shortId(run.runId)}</strong>
                             <StatusChip tone={runStatusTone[status]}>{runStatusLabel[status]}</StatusChip>
                             {isAutomationRun && (
-                              <span className="artifact-badge artifact-badge-version">Playwright OpenBot</span>
+                              <Badge tone="info">Playwright OpenBot</Badge>
                             )}
                             {isAutomationRun && run.deliveryStatus && run.deliveryStatus !== "not_applicable" && (
-                              <span className={`artifact-badge ${run.deliveryStatus === "accepted" ? "artifact-badge-final" : run.deliveryStatus === "rejected" ? "artifact-badge-draft" : "artifact-badge-archived"}`}>
+                              <Badge tone={run.deliveryStatus === "accepted" ? "success" : run.deliveryStatus === "rejected" ? "warning" : "neutral"}>
                                 {deliveryStatusLabel[run.deliveryStatus]}
-                              </span>
+                              </Badge>
                             )}
-                            <span className={`artifact-badge ${isFixtureRun ? "artifact-badge-draft" : "artifact-badge-version"}`}>
+                            <Badge tone={isFixtureRun ? "warning" : "info"}>
                               {envBadgeText}
-                            </span>
+                            </Badge>
                             {isXlsxRun && (
-                              <span className="artifact-badge artifact-badge-final">XLSX</span>
+                              <Badge tone="success">XLSX</Badge>
                             )}
                           </div>
-                          <p className="mt-[5px] mb-0 text-muted text-[0.77rem]">
+                          <p className="mt-[5px] mb-0 text-muted text-[12px]">
                             {run.sourceKind === "job_version" ? `Versi dashboard v${run.versionNumber}` : isXlsxRun ? "XLSX unggahan" : "CSV unggahan"} · {run.fileName} · {formatDateTime(run.createdAt)}
                           </p>
                           <div className="flex items-center gap-[6px] flex-wrap mt-[8px]">
-                            <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-done-border bg-done-soft text-done-text">Lulus: {run.counts.passed}</span>
-                            <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-danger-border bg-danger-soft text-danger-text">Gagal: {run.counts.failed}</span>
-                            <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-warn-border bg-warn-soft text-warn-text">Terblokir: {run.counts.blocked}</span>
-                            <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border text-[0.72rem] font-[650] tabular-nums border-pending-border bg-pending-soft text-pending-text">Dilewati: {run.counts.skipped}</span>
+                            <Badge tone="success" size="md">Lulus: {run.counts.passed}</Badge>
+                            <Badge tone="danger" size="md">Gagal: {run.counts.failed}</Badge>
+                            <Badge tone="warning" size="md">Terblokir: {run.counts.blocked}</Badge>
+                            <Badge tone="neutral" size="md">Dilewati: {run.counts.skipped}</Badge>
                           </div>
                         </div>
                         <div className="flex items-center gap-[8px] flex-wrap">
-                          <Link className="button button-primary button-sm max-[460px]:w-full" href={`/testing/${run.runId}`}>
+                          <ButtonLink className="max-[460px]:w-full" href={`/testing/${run.runId}`}>
                             {!isAutomationRun && isXlsxRun && status === "completed" ? "Buka & ekspor XLSX" : "Buka sesi"}
-                          </Link>
+                          </ButtonLink>
                           {!isAutomationRun && !isXlsxRun && status === "completed" && (
-                            <button
+                            <Button
                               type="button"
-                              className="button button-download button-sm max-[460px]:w-full"
+                              variant="secondary" className="max-[460px]:w-full" icon={<IconDownload size={14} />}
                               disabled={downloadingId !== null}
                               onClick={() => void downloadRunCsv(run)}
                             >
-                              <IconDownload size={14} />
-                              <span>{downloadingId === run.runId ? "Mengunduh…" : "Unduh hasil (.csv)"}</span>
-                            </button>
+
+                              {downloadingId === run.runId ? "Mengunduh…" : "Unduh hasil (.csv)"}
+                            </Button>
                           )}
                         </div>
                       </li>
@@ -1820,9 +1798,9 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                   })}
                 </ul>
               )}
-            </section>
+            </Card>
 
-            <section className="panel" aria-labelledby="bug-drafts-title">
+            <Card as="section" className="panel" aria-labelledby="bug-drafts-title">
               <div className="panel-head">
                 <div>
                   <h2 id="bug-drafts-title">Draf Bug Report ({bugDrafts.length})</h2>
@@ -1834,21 +1812,21 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
               ) : (
                 <ul className="list-none m-0 p-0 flex flex-col gap-[10px]">
                   {bugDrafts.slice(0, 10).map(draft => (
-                    <li key={draft.bugDraftId} className="px-[14px] py-[13px] border border-border rounded-[12px] bg-surface-subtle flex flex-col gap-[6px] items-start">
+                    <li key={draft.bugDraftId} className="px-[14px] py-[13px] border border-border rounded-lg bg-surface-subtle flex flex-col gap-[6px] items-start">
                       <div className="flex items-center gap-[7px] flex-wrap">
                         <strong className="mono">{draft.caseKey}</strong>
-                        <span className="artifact-badge artifact-badge-draft">Draft</span>
-                        <span className="artifact-badge artifact-badge-archived">{draft.occurrenceCount}× sesi</span>
+                        <Badge tone="warning">Draft</Badge>
+                        <Badge tone="neutral">{draft.occurrenceCount}× sesi</Badge>
                       </div>
-                      <p className="m-0 text-[0.85rem] font-[650] text-ink">{draft.title}</p>
-                      <Link className="link-button" href={`/testing/bug-drafts/${draft.bugDraftId}`}>
+                      <p className="m-0 text-[13px] font-medium text-ink">{draft.title}</p>
+                      <ButtonLink variant="ghost" size="sm" href={`/testing/bug-drafts/${draft.bugDraftId}`}>
                         Buka draf Bug Report
-                      </Link>
+                      </ButtonLink>
                     </li>
                   ))}
                 </ul>
               )}
-            </section>
+            </Card>
           </aside>
         </div>
       )}

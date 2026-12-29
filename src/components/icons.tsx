@@ -18,6 +18,32 @@ function baseProps(size = 18, props: IconProps = {}) {
   };
 }
 
+export function IconMonitor({ size, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <rect x="2" y="4" width="20" height="13" rx="2.5" />
+      <path d="M12 17v4m-4 0h8" />
+    </svg>
+  );
+}
+
+export function IconSun({ size, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5" />
+    </svg>
+  );
+}
+
+export function IconMoon({ size, ...props }: IconProps) {
+  return (
+    <svg {...baseProps(size, props)}>
+      <path d="M20.8 14.2A9 9 0 0 1 9.8 3.2a9 9 0 1 0 11 11Z" />
+    </svg>
+  );
+}
+
 export function BrandMark({ size = 28 }: { size?: number }) {
   return <img src="/icon.svg" alt="" width={size} height={size} />;
 }

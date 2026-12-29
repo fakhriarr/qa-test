@@ -1,6 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Checkbox } from "@/components/affect/checkbox";
+import { EmptyState } from "@/components/affect/empty-state";
+import { Spinner } from "@/components/affect/spinner";
+import { Button } from "@/components/affect/button";
+import { WizardSteps } from "@/components/wizard-steps";
+import { Card } from "@/components/affect/card";
+import { TextField } from "@/components/affect/text-field";
+import { Select } from "@/components/affect/select";
+import { Badge } from "@/components/affect/badge";
 import { errorText, HttpError } from "@/components/api-client";
 import { bugHuntClient } from "@/components/bug-hunt-client";
 import type { Brief, BugHuntClient, Draft, HuntEnvironment, HuntRun, RunCursor, Scan, Snapshot, Target } from "@/components/bug-hunt-client";
@@ -16,7 +25,7 @@ import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-i
 import { dispatchAction, historyStatusLabel, historyStatusTone, isReportReady, mergeScanTargets, validHuntUrl } from "@/components/bug-hunt-scope";
 import { bugHuntPublicUrl } from "@/contracts/bug-hunt";
 import DashboardShell from "@/components/dashboard-shell";
-import { IconCheck, IconClock, IconPlus, IconRefresh } from "@/components/icons";
+import { IconClock, IconPlus, IconRefresh } from "@/components/icons";
 import SessionGate, { type SessionContext } from "@/components/session-gate";
 import { StatusChip } from "@/components/ui";
 
@@ -502,16 +511,13 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
         {(showHistoryAction || !isWizardMode) && (
           <div className="page-header-actions">
             {showHistoryAction && (
-              <button type="button" className={`button ${isWizardMode ? "button-primary" : "button-quiet"}`} disabled={Boolean(operation)} onClick={openHistory}>
-                <IconClock size={15} />
-                <span>Riwayat Hunting</span>
-              </button>
+              <Button variant={isWizardMode ? "primary" : "secondary"} size="lg" icon={<IconClock size={16} />} disabled={Boolean(operation)} onClick={openHistory}>Riwayat Hunting</Button>
             )}
             {!isWizardMode && !openingLinkedRun && (
-              <button type="button" className="button button-primary" disabled={Boolean(operation)} onClick={newDraft}>
-                <IconPlus size={15} />
-                <span>Draf baru</span>
-              </button>
+              <Button type="button" size="lg" icon={<IconPlus size={15} />} disabled={Boolean(operation)} onClick={newDraft}>
+
+                Draf baru
+              </Button>
             )}
           </div>
         )}
@@ -524,7 +530,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       )}
 
       {openingLinkedRun ? (
-        <div className="empty-box" role="status">Memuat detail Bug Hunt…</div>
+        <EmptyState bare style={{ padding: "64px 24px" }} role="status" icon={<Spinner size={18} />} title="Memuat detail Bug Hunt…" />
       ) : snapshot ? (
         <>
           {errorBanner}
@@ -541,54 +547,49 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
           />
         </>
       ) : view === "history" && hasHistory ? (
-        <section className="panel" aria-label="Riwayat hunting">
+        <Card as="section" className="panel" aria-label="Riwayat hunting">
           <div className="panel-head">
             <div>
-              <h2 className="text-base font-semibold">Sesi Bug Hunt tersimpan</h2>
+              <h2 className="text-[14px] font-medium">Sesi Bug Hunt tersimpan</h2>
               <p className="panel-lede">Klik salah satu sesi untuk memeriksa progres atau mengunduh laporan XLSX.</p>
             </div>
-            <button type="button" className="button button-quiet button-sm" disabled={Boolean(operation)} onClick={() => list()}>
-              <IconRefresh size={14} />
-              <span>{operation === "list" ? "Memuat…" : "Muat ulang"}</span>
-            </button>
+            <Button type="button" variant="secondary" icon={<IconRefresh size={14} />} disabled={Boolean(operation)} onClick={() => list()}>
+
+              {operation === "list" ? "Memuat…" : "Muat ulang"}
+            </Button>
           </div>
 
           {linkedRunError && <p className="banner banner-error" role="alert">{linkedRunError}</p>}
           {(issue?.operation === "list" || issue?.operation === "status") && errorBanner}
 
           {history.length === 0 ? (
-            <div className="empty-box">
-              <strong>Belum ada riwayat hunting</strong>
-              <p className="m-0 text-sm text-muted">Mulai draf Bug Hunt baru untuk mengirim pemeriksaan pertama ke Bug Analyst.</p>
-              <div className="empty-actions">
-                <button type="button" className="button button-primary" onClick={newDraft}>Buat Bug Hunt</button>
-              </div>
-            </div>
+            <EmptyState bare style={{ padding: "48px 24px" }} title="Belum ada riwayat hunting" text="Mulai draf Bug Hunt baru untuk mengirim pemeriksaan pertama ke Bug Analyst."
+              action={<Button type="button" size="lg" onClick={newDraft}>Buat Bug Hunt</Button>} />
           ) : (
             <ul className="m-0 list-none divide-y divide-border border-y border-border p-0">
               {history.map(item => (
                 <li key={item.runId} className="flex flex-wrap items-center justify-between gap-[12px] py-[12px]">
                   <div className="min-w-0 flex-1">
-                    <p className="mono m-0 text-[0.85rem] font-semibold text-ink [overflow-wrap:anywhere]">{item.snapshot.startUrl}</p>
+                    <p className="mono m-0 text-[13px] font-medium text-ink [overflow-wrap:anywhere]">{item.snapshot.startUrl}</p>
                     <div className="mt-[6px] flex flex-wrap items-center gap-[8px]">
                       <StatusChip tone={historyStatusTone[item.status]}>{historyStatusLabel[item.status]}</StatusChip>
-                      <span className="text-[0.76rem] text-muted">
+                      <span className="text-[12px] text-muted">
                         {environments.find(env => env.environmentId === item.snapshot.environmentId)?.name ?? item.snapshot.environmentId}
                       </span>
-                      <span className="text-[0.76rem] text-muted tabular-nums">
+                      <span className="text-[12px] text-muted tabular-nums">
                         {item.snapshot.targets.length} target
                       </span>
                       <StatusChip tone={runMode(item.snapshot).kind === "dummy_submit" ? "active" : "neutral"}>{runMode(item.snapshot).label}</StatusChip>
                     </div>
                   </div>
-                  <button
+                  <Button
                     type="button"
-                    className="button button-quiet button-sm shrink-0"
+                    variant="secondary" className="shrink-0"
                     disabled={Boolean(operation)}
                     onClick={() => openRun(item.runId)}
                   >
                     Buka detail
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -596,55 +597,35 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
 
           {cursor && (
             <div className="mt-[16px]">
-              <button type="button" className="button button-quiet button-sm" disabled={Boolean(operation)} onClick={() => list(true)}>
+              <Button type="button" variant="secondary" disabled={Boolean(operation)} onClick={() => list(true)}>
                 {operation === "list" ? "Memuat…" : "Muat lebih banyak"}
-              </button>
+              </Button>
             </div>
           )}
-        </section>
+        </Card>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-[256px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-[20px] max-lg:grid-cols-1 max-lg:grid-rows-[auto_minmax(0,1fr)] max-md:gap-[10px]">
           <nav className="min-w-0 self-start" aria-label="Langkah Bug Hunt">
-            <ol className="list-none m-0 mb-[14px] p-0 flex flex-col gap-[6px] max-lg:flex-row max-lg:overflow-x-auto max-lg:pb-[4px]">
-              {stepList.map((item, index) => (
-                <li key={item.title} className="max-lg:flex-[1_0_155px]">
-                  <button
-                    type="button"
-                    className="group flex items-start gap-[11px] w-full p-[12px] border border-transparent rounded-[12px] bg-transparent text-left text-ink-secondary transition-[background-color,border-color] duration-150 hover:bg-surface-hover aria-[current=step]:bg-brand-soft aria-[current=step]:border-brand-border max-md:min-h-[44px]"
-                    aria-current={index === step ? "step" : undefined}
-                    data-done={index < step ? "true" : undefined}
-                    onClick={() => goTo(index, index < step)}
-                  >
-                    <span className="grid place-items-center flex-none w-[26px] h-[26px] rounded-full border border-border-strong bg-surface text-muted text-[0.78rem] font-semibold tabular-nums group-aria-[current=step]:border-brand group-aria-[current=step]:bg-brand group-aria-[current=step]:text-white group-data-[done=true]:border-done-border group-data-[done=true]:bg-done-soft group-data-[done=true]:text-done-text">
-                      {index < step ? <IconCheck size={14} /> : index + 1}
-                    </span>
-                    <span className="flex flex-col gap-[2px] min-w-0">
-                      <strong className="text-[0.85rem] text-ink group-aria-[current=step]:text-brand">{item.title}</strong>
-                      <span className="text-[0.74rem] text-muted leading-[1.38] max-lg:hidden">{item.hint}</span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ol>
+            <WizardSteps steps={stepList} current={step} onSelect={goTo} />
             <p className="foot-note">Draf dapat disimpan kapan saja di akunmu sebelum hunting dimulai.</p>
           </nav>
 
-          <section
-            ref={formPanelRef}
-            className="min-h-0 min-w-0 overflow-y-auto overscroll-y-contain bg-surface border border-border rounded-lg shadow-xs p-[26px] max-md:p-[16px]"
+          <Card as="section"
+            ref={element => { formPanelRef.current = element; }}
+            className="min-h-0 min-w-0 overflow-y-auto overscroll-y-contain panel p-[26px] max-md:p-[16px]"
             aria-labelledby="hunt-step-title"
             tabIndex={0}
           >
             <div className="pb-[18px] mb-[20px] border-b border-border">
               <div className="flex flex-wrap items-baseline justify-between gap-[10px]">
-                <h2 className="text-[1.32rem] font-semibold tracking-[-0.02em] focus:outline-none" id="hunt-step-title" ref={headingRef} tabIndex={-1}>
+                <h2 className="text-[18px] font-medium tracking-[-0.02em] focus:outline-none" id="hunt-step-title" ref={headingRef} tabIndex={-1}>
                   {stepList[step].title}
                 </h2>
-                <span className="text-[0.76rem] font-semibold text-muted tabular-nums">
+                <span className="text-[12px] font-medium text-muted tabular-nums">
                   Langkah {step + 1} dari {stepList.length}
                 </span>
               </div>
-              <p className="mt-[6px] mb-0 text-muted text-[0.86rem]">{stepSubtitle[step]}</p>
+              <p className="mt-[6px] mb-0 text-muted text-[13px]">{stepSubtitle[step]}</p>
             </div>
 
             {environments.length === 0 && (
@@ -656,9 +637,9 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
             {conflict && (
               <div className="banner banner-warn" role="alert">
                 <p>Draf sudah berubah. Memuat revisi terbaru akan menggantikan edit lokal pada halaman ini.</p>
-                <button type="button" className="button button-quiet button-sm mt-2" onClick={reloadDraft} disabled={Boolean(operation)}>
+                <Button type="button" variant="secondary" className="mt-2" onClick={reloadDraft} disabled={Boolean(operation)}>
                   {operation === "reload" ? "Memuat revisi…" : "Muat revisi terbaru"}
-                </button>
+                </Button>
               </div>
             )}
 
@@ -670,11 +651,11 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                 <div className="two-col-fields grid-cols-1 md:grid-cols-[minmax(0,1fr)_14rem]">
                   <div className="field">
                     <label className="field-label" htmlFor="hunt-start-url">URL awal <span className="required">*</span></label>
-                    <input
+                    <TextField
                       id="hunt-start-url"
                       type="url"
                       inputMode="url"
-                      className="input mono"
+                      inputClassName="!font-mono"
                       required
                       maxLength={2048}
                       placeholder={fixture ? "https://bug-hunt.example.test/" : "https://aplikasi.contoh.id/"}
@@ -692,16 +673,14 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
 
                   <div className="field">
                     <label className="field-label" htmlFor="hunt-environment">Environment <span className="required">*</span></label>
-                    <select
+                    <Select
                       id="hunt-environment"
-                      className="input select max-w-full"
                       required
+                      placeholder="Pilih environment"
                       value={brief.environmentId}
-                      onChange={event => changeScope({ ...brief, environmentId: event.target.value })}
-                    >
-                      <option value="">Pilih environment</option>
-                      {environments.map(item => <option key={item.environmentId} value={item.environmentId}>{item.name}</option>)}
-                    </select>
+                      onChange={value => changeScope({ ...brief, environmentId: value })}
+                      options={environments.map(item => ({ value: item.environmentId, label: item.name }))}
+                    />
                   </div>
                 </div>
 
@@ -715,15 +694,14 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
 
             {step === 1 && (
               <div>
-                <div className="flex items-center gap-[14px] flex-wrap m-0 mb-[18px] px-[16px] py-[14px] border border-border rounded-[12px] bg-surface-subtle">
-                  <button
+                <div className="flex items-center gap-[14px] flex-wrap m-0 mb-[18px] px-[16px] py-[14px] border border-border rounded-lg bg-surface-subtle">
+                  <Button
                     type="button"
-                    className="button button-primary button-sm"
                     disabled={editorLocked || environments.length === 0}
                     onClick={scan}
                   >
                     {operation === "scan" ? "Memindai…" : "Scan target"}
-                  </button>
+                  </Button>
                   {bookmarkHref && <ScanImportHint href={bookmarkHref} />}
                 </div>
 
@@ -768,13 +746,11 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                     {focuses.map(focus => {
                       const checked = brief.focus.includes(focus);
                       return (
-                        <label
+                        <Checkbox
                           key={focus}
-                          className={`flex items-start gap-[10px] rounded-[12px] border p-[14px] transition-[border-color,background-color] duration-150 cursor-pointer hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${checked ? "border-brand bg-brand-soft" : "border-border-strong bg-surface"}`}
-                        >
-                          <input
-                            type="checkbox"
-                            className="mt-[2px] h-[16px] w-[16px] flex-none accent-brand"
+                          variant="card"
+                          label={focusLabel[focus]}
+                          description={focusDescription[focus]}
                             checked={checked}
                             onChange={event => {
                               const isChecked = event.target.checked;
@@ -784,12 +760,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                               }));
                               setStepError("");
                             }}
-                          />
-                          <span className="flex min-w-0 flex-col gap-[3px]">
-                            <strong className="text-[0.86rem] text-ink">{focusLabel[focus]}</strong>
-                            <span className="text-[0.76rem] leading-[1.4] text-muted">{focusDescription[focus]}</span>
-                          </span>
-                        </label>
+                        />
                       );
                     })}
                   </div>
@@ -845,56 +816,56 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
             {step === 3 && (
               <div>
                 <div className="grid gap-[14px] mb-[16px]">
-                  <section className="border border-border rounded-[12px] bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-hunt-brief">
+                  <section className="border border-border rounded-lg bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-hunt-brief">
                     <div className="flex items-baseline justify-between gap-[12px] mb-[12px] pb-[9px] border-b border-border">
                       <h3 id="review-hunt-brief">Brief &amp; Target Awal</h3>
-                      <button type="button" className="link-button" onClick={() => goTo(0, true)}>Ubah</button>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => goTo(0, true)}>Ubah</Button>
                     </div>
-                    <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[0.76rem] [&_dt]:font-semibold [&_dd]:m-0 [&_dd]:text-[0.84rem] [&_dd]:text-ink [&_dd]:min-w-0">
+                    <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[12px] [&_dt]:font-medium [&_dd]:m-0 [&_dd]:text-[13px] [&_dd]:text-ink [&_dd]:min-w-0">
                       <div><dt>URL awal</dt><dd className="mono">{brief.startUrl.trim() || "Belum diisi"}</dd></div>
                       <div><dt>Environment</dt><dd>{environmentName}</dd></div>
                       <div><dt>Mode</dt><dd><ModeBadge mode={plannedMode(requestBrief, gate, brief.environmentId)} /></dd></div>
                     </dl>
                   </section>
 
-                  <section className="border border-border rounded-[12px] bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-hunt-targets">
+                  <section className="border border-border rounded-lg bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-hunt-targets">
                     <div className="flex items-baseline justify-between gap-[12px] mb-[12px] pb-[9px] border-b border-border">
                       <h3 id="review-hunt-targets">Target Pemeriksaan ({selectedCount})</h3>
-                      <button type="button" className="link-button" onClick={() => goTo(1, true)}>Ubah</button>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => goTo(1, true)}>Ubah</Button>
                     </div>
                     {selectedCount === 0 ? (
                       <p className="empty-inline">Belum ada target dipilih.</p>
                     ) : (
-                      <ol className="m-0 pl-[18px] flex flex-col gap-[6px] text-[0.83rem]">
+                      <ol className="m-0 pl-[18px] flex flex-col gap-[6px] text-[13px]">
                         {selectedTargets.map(target => (
                           <li key={target.id}>
                             <strong>{target.label}</strong>{" "}
                             <span className="text-muted">({kindLabel[target.kind]})</span>{" "}
-                            <span className="mono block text-[0.78rem] text-muted">{target.url}</span>
+                            <span className="mono block text-[12px] text-muted">{target.url}</span>
                           </li>
                         ))}
                       </ol>
                     )}
                   </section>
 
-                  <section className="border border-border rounded-[12px] bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-hunt-scope">
+                  <section className="border border-border rounded-lg bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-hunt-scope">
                     <div className="flex items-baseline justify-between gap-[12px] mb-[12px] pb-[9px] border-b border-border">
                       <h3 id="review-hunt-scope">Fokus &amp; Batasan</h3>
-                      <button type="button" className="link-button" onClick={() => goTo(2, true)}>Ubah</button>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => goTo(2, true)}>Ubah</Button>
                     </div>
                     <div className="tag-list mb-[12px]">
                       {brief.focus.length === 0
                         ? <span className="empty-inline">Belum ada fokus dipilih.</span>
-                        : brief.focus.map(focus => <span className="tag" key={focus}>{focusLabel[focus]}</span>)}
+                        : brief.focus.map(focus => <Badge size="md" key={focus}>{focusLabel[focus]}</Badge>)}
                     </div>
-                    <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[0.76rem] [&_dt]:font-semibold [&_dd]:m-0 [&_dd]:text-[0.84rem] [&_dd]:text-ink [&_dd]:min-w-0">
+                    <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[12px] [&_dt]:font-medium [&_dd]:m-0 [&_dd]:text-[13px] [&_dd]:text-ink [&_dd]:min-w-0">
                       <div>
                         <dt>Larangan tambahan</dt>
                         <dd>
                           {prohibitionLines.length === 0 ? (
                             <span className="empty-inline">Tidak ada larangan tambahan.</span>
                           ) : (
-                            <ul className="m-0 pl-[18px] flex flex-col gap-[4px] text-[0.83rem]">
+                            <ul className="m-0 pl-[18px] flex flex-col gap-[4px] text-[13px]">
                               {prohibitionLines.map((line, index) => <li key={index}>{line}</li>)}
                             </ul>
                           )}
@@ -911,7 +882,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                 </div>
 
                 {issue?.operation === "start" && errorBanner}
-                <p className="m-0 text-[0.8rem] text-muted" role="status">
+                <p className="m-0 text-[12px] text-muted" role="status">
                   {selectedCount} target dipilih. Cakupan dikunci saat hunting dimulai.
                 </p>
               </div>
@@ -920,46 +891,46 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
             <div className="flex items-center justify-between gap-[12px] flex-wrap mt-[24px] pt-[18px] border-t border-border max-md:flex-col max-md:items-stretch">
               <div className="flex items-center gap-[9px] flex-wrap">
                 {step > 0 && (
-                  <button type="button" className="button button-quiet" onClick={() => goTo(step - 1, true)} disabled={Boolean(operation)}>
+                  <Button type="button" variant="secondary" size="lg" onClick={() => goTo(step - 1, true)} disabled={Boolean(operation)}>
                     Kembali
-                  </button>
+                  </Button>
                 )}
-                <p className="m-0 text-muted text-[0.75rem]" role="status">
+                <p className="m-0 text-muted text-[12px]" role="status">
                   {savedNotice || (draft.current ? "Draf aktif siap disimpan" : "Draf belum disimpan")}
                 </p>
               </div>
 
               <div className="flex gap-[9px] flex-wrap">
-                <button
+                <Button
                   type="button"
-                  className="button button-quiet max-md:flex-1"
+                  variant="secondary" size="lg" className="max-md:flex-1"
                   onClick={save}
                   disabled={editorLocked || environments.length === 0}
                 >
                   {operation === "save" ? "Menyimpan…" : "Simpan draf"}
-                </button>
+                </Button>
                 {step < stepList.length - 1 ? (
-                  <button
+                  <Button
                     type="button"
-                    className="button button-primary max-md:flex-1"
+                    size="lg" className="max-md:flex-1"
                     onClick={() => goTo(step + 1)}
                     disabled={Boolean(operation || environments.length === 0)}
                   >
                     Lanjut
-                  </button>
+                  </Button>
                 ) : (
-                  <button
+                  <Button
                     type="button"
-                    className="button button-primary max-md:flex-1"
+                    size="lg" className="max-md:flex-1"
                     onClick={start}
                     disabled={Boolean(operation || conflict || environments.length === 0)}
                   >
                     {operation === "start" ? "Memulai hunting…" : retryStart ? "Coba lagi pengiriman run" : "Mulai Hunting"}
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>
-          </section>
+          </Card>
         </div>
       )}
     </DashboardShell>

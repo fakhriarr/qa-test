@@ -11,6 +11,13 @@ import {
   type TestRunCaseStatus,
   type TestRunStatus,
 } from "@/contracts/test-runs";
+import { Checkbox } from "@/components/affect/checkbox";
+import { SegmentedControl } from "@/components/affect/segmented-control";
+import { Card } from "@/components/affect/card";
+import { Badge } from "@/components/affect/badge";
+import { Select } from "@/components/affect/select";
+import { TextField } from "@/components/affect/text-field";
+import { Button } from "@/components/affect/button";
 import { apiRequest, errorText, HttpError } from "@/components/api-client";
 import type { SessionContext } from "@/components/session-gate";
 import { isXlsxFileName } from "@/components/testing-xlsx-client";
@@ -428,7 +435,7 @@ export default function TestRunsPanel({
     : inspectedCases.filter(item => item.status === runCaseFilter);
 
   return (
-    <section className="panel mt-[18px]" aria-labelledby="test-runs-title">
+    <Card as="section" className="panel mt-[18px]" aria-labelledby="test-runs-title">
       <div className="panel-head">
         <div>
           <p className="eyebrow">SESI PENGUJIAN TERPISAH</p>
@@ -437,9 +444,9 @@ export default function TestRunsPanel({
             Pilih versi CSV immutable dan test case yang memiliki mapping ke skenario fixture pradefinisi, lalu jalankan secara eksplisit.
           </p>
         </div>
-        <span className="inline-flex items-center px-[11px] py-[5px] rounded-full border border-warn-border bg-warn-soft text-warn-text text-[0.73rem] font-semibold" title="Dijalankan in-process pada fixture sintetis proyek, bukan situs target asli">
+        <Badge tone="warning" size="md" title="Dijalankan in-process pada fixture sintetis proyek, bukan situs target asli">
           Fixture sintetis · Bukan tes target asli
-        </span>
+        </Badge>
       </div>
 
       <div className="banner banner-warn" role="note">
@@ -463,19 +470,13 @@ export default function TestRunsPanel({
           <div className="grid grid-cols-2 gap-[12px] max-md:grid-cols-1">
             <div className="field m-0">
               <label className="field-label" htmlFor="test-run-csv-version">Versi CSV Test Case</label>
-              <select
+              <Select
                 id="test-run-csv-version"
-                className="input select"
-                value={selectedOptionKey}
-                onChange={event => setSelectedOptionKey(event.target.value)}
                 disabled={submitting}
-              >
-                {versionOptions.map(option => (
-                  <option key={option.key} value={option.key}>
-                    v{option.version.versionNumber} · {option.version.fileName} ({option.version.isActive ? "Aktif" : "Versi lama"} · {option.version.documentStatus === "final" ? "Final" : "Draft"})
-                  </option>
-                ))}
-              </select>
+                value={selectedOptionKey}
+                onChange={value => setSelectedOptionKey(value)}
+                options={versionOptions.map(option => ({ value: option.key, label: `v${option.version.versionNumber} · ${option.version.fileName} (${option.version.isActive ? "Aktif" : "Versi lama"} · ${option.version.documentStatus === "final" ? "Final" : "Draft"})` }))}
+              />
               {casesData && (
                 <p className="help">
                   {cases.length} case referensi · SHA-256 <span className="mono">{shortHash(casesData.fileSha256)}</span> · {scenarios.length} skenario fixture pradefinisi tersedia.
@@ -485,9 +486,8 @@ export default function TestRunsPanel({
 
             <div className="field m-0">
               <label className="field-label" htmlFor="test-run-note">Catatan sesi (opsional)</label>
-              <input
+              <TextField
                 id="test-run-note"
-                className="input"
                 type="text"
                 maxLength={500}
                 value={sessionNote}
@@ -506,36 +506,33 @@ export default function TestRunsPanel({
               <div className="flex items-center justify-between gap-[10px] flex-wrap">
                 <div className="flex items-center gap-[8px] flex-[1_1_300px]">
                   <label className="visually-hidden" htmlFor="case-search">Cari test case</label>
-                  <input
+                  <TextField
                     id="case-search"
-                    className="input"
+                    className="flex-1"
                     type="search"
                     value={caseQuery}
                     onChange={event => setCaseQuery(event.target.value)}
                     placeholder="Cari kode, judul, atau modul…"
                   />
                   <label className="visually-hidden" htmlFor="case-mapping-filter">Filter mapping</label>
-                  <select
+                  <Select
                     id="case-mapping-filter"
-                    className="input select flex-[0_0_180px]"
+                    className="flex-[0_0_180px]"
                     value={mappingFilter}
-                    onChange={event => setMappingFilter(event.target.value as "all" | "mapped" | "unmapped")}
-                  >
-                    <option value="all">Semua case ({cases.length})</option>
-                    <option value="mapped">Punya mapping</option>
-                    <option value="unmapped">Tanpa mapping</option>
-                  </select>
+                    onChange={value => setMappingFilter(value as "all" | "mapped" | "unmapped")}
+                    options={[{ value: "all", label: `Semua case (${cases.length})` }, { value: "mapped", label: "Punya mapping" }, { value: "unmapped", label: "Tanpa mapping" }]}
+                  />
                 </div>
                 <div className="flex items-center gap-[8px] flex-wrap">
-                  <button type="button" className="button button-quiet" onClick={selectAllMapped} disabled={submitting}>
+                  <Button type="button" variant="secondary" size="lg" onClick={selectAllMapped} disabled={submitting}>
                     Pilih yang terpetakan
-                  </button>
-                  <button type="button" className="button button-quiet" onClick={selectAllCases} disabled={submitting}>
+                  </Button>
+                  <Button type="button" variant="secondary" size="lg" onClick={selectAllCases} disabled={submitting}>
                     Pilih semua
-                  </button>
-                  <button type="button" className="button button-quiet" onClick={clearSelection} disabled={submitting}>
+                  </Button>
+                  <Button type="button" variant="secondary" size="lg" onClick={clearSelection} disabled={submitting}>
                     Kosongkan
-                  </button>
+                  </Button>
                 </div>
               </div>
 
@@ -551,26 +548,21 @@ export default function TestRunsPanel({
                     };
                     const unmapped = !draft.scenarioId;
                     return (
-                      <li className="flex items-start justify-between gap-[12px] px-[14px] py-[12px] border border-border rounded-[10px] bg-surface data-[selected=true]:border-brand-border data-[selected=true]:bg-brand-soft max-md:flex-col" key={item.caseKey} data-selected={draft.selected ? "true" : undefined}>
+                      <li className="flex items-start justify-between gap-[12px] px-[14px] py-[12px] border border-border rounded-lg bg-surface data-[selected=true]:border-brand data-[selected=true]:bg-brand-soft max-md:flex-col" key={item.caseKey} data-selected={draft.selected ? "true" : undefined}>
                         <div className="min-w-0 flex-1">
-                          <label className="check m-0">
-                            <input
-                              type="checkbox"
+                          <Checkbox
+                            label={<><strong className="mono">{item.caseKey}</strong> — {item.title}</>}
                               checked={draft.selected}
                               onChange={() => toggleCase(item.caseKey)}
                               disabled={submitting}
                             />
-                            <span>
-                              <strong className="mono">{item.caseKey}</strong> — {item.title}
-                            </span>
-                          </label>
-                          <p className="mt-[4px] mr-0 mb-0 ml-[25px] text-[0.76rem] text-muted">
+                          <p className="mt-[4px] mr-0 mb-0 ml-[26px] text-[12px] text-muted">
                             {item.module && <span>Modul: {item.module} · </span>}
                             {item.priority && <span>Prioritas: {item.priority} · </span>}
                             <span>Harapan referensi: {item.expected || "—"}</span>
                           </p>
                           {unmapped && !draft.skip && (
-                            <p className="mt-[4px] mr-0 mb-0 ml-[25px] text-[0.76rem] text-warn-text">
+                            <p className="mt-[4px] mr-0 mb-0 ml-[26px] text-[12px] text-warn-text">
                               Belum ada mapping ke skenario fixture pradefinisi — jika dipilih, case ini akan tercatat <strong>Terblokir</strong>.
                             </p>
                           )}
@@ -580,29 +572,21 @@ export default function TestRunsPanel({
                           <label className="visually-hidden" htmlFor={`scenario-${item.caseKey}`}>
                             Skenario fixture untuk {item.caseKey}
                           </label>
-                          <select
+                          <Select
                             id={`scenario-${item.caseKey}`}
-                            className="input select w-[230px] max-md:w-full"
-                            value={draft.scenarioId ?? ""}
-                            onChange={event => updateScenario(item.caseKey, event.target.value)}
+                            className="w-[230px] max-md:w-full"
                             disabled={submitting || draft.skip}
-                          >
-                            <option value="">Tanpa mapping (Terblokir)</option>
-                            {scenarios.map(scenario => (
-                              <option key={scenario.scenarioId} value={scenario.scenarioId}>
-                                {scenario.title} ({scenario.expectedOutcomeHint === "failed" ? "sampel gagal" : "fixture"})
-                              </option>
-                            ))}
-                          </select>
-                          <label className="check m-0 whitespace-nowrap">
-                            <input
-                              type="checkbox"
+                            value={draft.scenarioId ?? ""}
+                            onChange={value => updateScenario(item.caseKey, value)}
+                            options={[{ value: "", label: "Tanpa mapping (Terblokir)" }, ...scenarios.map(scenario => ({ value: scenario.scenarioId, label: `${scenario.title} (${scenario.expectedOutcomeHint === "failed" ? "sampel gagal" : "fixture"})` }))]}
+                          />
+                          <Checkbox
+                            className="flex-none"
+                            label="Lewati"
                               checked={draft.skip}
                               onChange={() => toggleSkip(item.caseKey)}
                               disabled={submitting || !draft.selected}
                             />
-                            <span>Lewati</span>
-                          </label>
                         </div>
                       </li>
                     );
@@ -614,14 +598,14 @@ export default function TestRunsPanel({
                 <p className="help m-0 flex-[1_1_240px]">
                   Terpilih <strong>{selectedList.length}</strong> case ({selectedMappedCount} terpetakan, {selectedBlockedCount} tanpa mapping → Terblokir, {selectedSkippedCount} dilewati). Maksimal 200 case per sesi.
                 </p>
-                <button
+                <Button
                   type="button"
-                  className="button button-primary max-[460px]:w-full"
+                  size="lg" className="max-[460px]:w-full"
                   disabled={submitting || executingRunId !== null || selectedList.length === 0}
                   onClick={() => void createAndExecuteRun()}
                 >
                   {submitting ? "Menjalankan sesi fixture…" : "Buat & jalankan sesi uji (fixture)"}
-                </button>
+                </Button>
               </div>
             </>
           )}
@@ -631,9 +615,9 @@ export default function TestRunsPanel({
       <div className="mt-[18px]">
         <div className="flex items-center justify-between gap-[12px] mb-[12px]">
           <h3>Histori sesi pengujian ({runs.length})</h3>
-          <button type="button" className="link-button" onClick={() => void loadRuns()} disabled={runsLoading}>
+          <Button type="button" variant="ghost" size="sm" onClick={() => void loadRuns()} disabled={runsLoading}>
             {runsLoading ? "Memuat…" : "Muat ulang histori"}
-          </button>
+          </Button>
         </div>
 
         {runsError && <p className="banner banner-error" role="alert">Histori sesi belum dapat dimuat. {runsError}</p>}
@@ -647,46 +631,46 @@ export default function TestRunsPanel({
             {runs.map(run => {
               const isSelected = activeRun?.runId === run.runId;
               return (
-                <li className="flex items-start justify-between gap-[12px] flex-wrap p-[14px] border border-border rounded-[12px] bg-surface-subtle data-[selected=true]:border-brand data-[selected=true]:bg-brand-soft" key={run.runId} data-selected={isSelected ? "true" : undefined}>
+                <li className="flex items-start justify-between gap-[12px] flex-wrap p-[14px] border border-border rounded-lg bg-surface-subtle data-[selected=true]:border-brand data-[selected=true]:bg-brand-soft" key={run.runId} data-selected={isSelected ? "true" : undefined}>
                   <div className="min-w-0 flex-[1_1_220px]">
                     <div className="flex items-center gap-[7px] flex-wrap">
                       <strong className="mono">#{shortId(run.runId)}</strong>
                       <StatusChip tone={runStatusTone[run.status]}>{runStatusLabel[run.status]}</StatusChip>
-                      <span className="artifact-badge artifact-badge-version mono">v{run.versionNumber}</span>
-                      <span className="artifact-badge artifact-badge-draft">Fixture sintetis</span>
+                      <Badge tone="info" className="!font-mono">v{run.versionNumber}</Badge>
+                      <Badge tone="warning">Fixture sintetis</Badge>
                     </div>
-                    <p className="mt-[5px] mb-0 text-muted text-[0.77rem]">
+                    <p className="mt-[5px] mb-0 text-muted text-[12px]">
                       {run.fileName} · dibuat {formatDateTime(run.createdAt)}
                       {run.finishedAt && <> · selesai {formatDateTime(run.finishedAt)}</>}
                     </p>
-                    {run.note && <p className="mt-[5px] mb-0 text-ink-secondary text-[0.8rem]">{run.note}</p>}
+                    {run.note && <p className="mt-[5px] mb-0 text-ink-secondary text-[12px]">{run.note}</p>}
                     <div className="flex items-center gap-[6px] flex-wrap mt-[8px]">
-                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border border-done-border bg-done-soft text-done-text text-[0.72rem] font-[650] tabular-nums">Lulus: {run.counts.passed}</span>
-                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border border-danger-border bg-danger-soft text-danger-text text-[0.72rem] font-[650] tabular-nums">Gagal: {run.counts.failed}</span>
-                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border border-warn-border bg-warn-soft text-warn-text text-[0.72rem] font-[650] tabular-nums">Terblokir: {run.counts.blocked}</span>
-                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border border-pending-border bg-pending-soft text-pending-text text-[0.72rem] font-[650] tabular-nums">Dilewati: {run.counts.skipped}</span>
-                      <span className="inline-flex items-center px-[8px] py-[3px] rounded-full border border-pending-border bg-pending-soft text-pending-text text-[0.72rem] font-[650] tabular-nums">Total: {run.counts.total}</span>
+                      <Badge tone="success" size="md">Lulus: {run.counts.passed}</Badge>
+                      <Badge tone="danger" size="md">Gagal: {run.counts.failed}</Badge>
+                      <Badge tone="warning" size="md">Terblokir: {run.counts.blocked}</Badge>
+                      <Badge tone="neutral" size="md">Dilewati: {run.counts.skipped}</Badge>
+                      <Badge tone="neutral" size="md">Total: {run.counts.total}</Badge>
                     </div>
                   </div>
                   <div className="flex items-center gap-[8px] flex-wrap">
                     {run.status === "created" && (
-                      <button
+                      <Button
                         type="button"
-                        className="button button-primary max-[460px]:w-full"
+                        size="lg" className="max-[460px]:w-full"
                         disabled={executingRunId !== null || submitting}
                         onClick={() => void executeExistingRun(run.runId)}
                       >
                         {executingRunId === run.runId ? "Menjalankan…" : "Jalankan sesi"}
-                      </button>
+                      </Button>
                     )}
-                    <button
+                    <Button
                       type="button"
-                      className="button button-quiet max-[460px]:w-full"
+                      variant="secondary" size="lg" className="max-[460px]:w-full"
                       disabled={activeRunLoading}
                       onClick={() => void loadRunDetail(run.runId)}
                     >
                       {isSelected ? "Sedang dibuka" : "Lihat detail"}
-                    </button>
+                    </Button>
                   </div>
                 </li>
               );
@@ -698,42 +682,37 @@ export default function TestRunsPanel({
       {activeRunLoading && <p className="empty-inline" role="status">Memuat rincian hasil per case…</p>}
 
       {activeRun && !activeRunLoading && (
-        <div className="mt-[18px] p-[18px] border border-border-strong rounded-[12px] bg-surface" role="region" aria-label={`Detail sesi #${shortId(activeRun.runId)}`}>
+        <div className="mt-[18px] p-[18px] border border-border-strong rounded-lg bg-surface" role="region" aria-label={`Detail sesi #${shortId(activeRun.runId)}`}>
           <div className="flex items-start justify-between gap-[12px] flex-wrap pb-[12px] border-b border-border">
             <div>
               <div className="flex items-center gap-[7px] flex-wrap">
                 <h3>Detail sesi <span className="mono">#{shortId(activeRun.runId)}</span></h3>
                 <StatusChip tone={runStatusTone[activeRun.status]}>{runStatusLabel[activeRun.status]}</StatusChip>
-                <span className="artifact-badge artifact-badge-draft">Hasil fixture sintetis · Bukan target asli</span>
+                <Badge tone="warning">Hasil fixture sintetis · Bukan target asli</Badge>
               </div>
-              <p className="mt-[5px] mb-0 text-muted text-[0.77rem]">
+              <p className="mt-[5px] mb-0 text-muted text-[12px]">
                 Sumber CSV: <strong>v{activeRun.versionNumber}</strong> ({activeRun.fileName} · SHA-256 <span className="mono">{shortHash(activeRun.fileSha256)}</span>)
                 {" · "}Mulai: {formatDateTime(activeRun.startedAt)} · Selesai: {formatDateTime(activeRun.finishedAt)}
               </p>
             </div>
-            <button type="button" className="link-button" onClick={() => setActiveRun(null)}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setActiveRun(null)}>
               Tutup detail
-            </button>
+            </Button>
           </div>
 
-          <div className="flex items-center gap-[6px] flex-wrap mt-0 mb-[14px]" role="group" aria-label="Filter status hasil case">
-            {([
-              ["all", `Semua (${activeRun.counts.total})`],
-              ["passed", `Lulus (${activeRun.counts.passed})`],
-              ["failed", `Gagal (${activeRun.counts.failed})`],
-              ["blocked", `Terblokir (${activeRun.counts.blocked})`],
-              ["skipped", `Dilewati (${activeRun.counts.skipped})`],
-            ] as const).map(([statusKey, label]) => (
-              <button
-                key={statusKey}
-                type="button"
-                className={`px-[12px] py-[6px] rounded-full border text-[0.76rem] font-semibold transition-[background-color,border-color,color] duration-150 max-md:min-h-[44px] ${runCaseFilter === statusKey ? "border-brand bg-brand text-white" : "border-border-strong bg-surface text-ink-secondary hover:bg-surface-subtle"}`}
-                aria-pressed={runCaseFilter === statusKey}
-                onClick={() => setRunCaseFilter(statusKey)}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="mb-[18px]">
+            <SegmentedControl
+              aria-label="Filter status hasil case"
+              value={runCaseFilter}
+              onChange={setRunCaseFilter}
+              options={[
+                { value: "all", label: "Semua", count: activeRun.counts.total },
+                { value: "passed", label: "Lulus", count: activeRun.counts.passed },
+                { value: "failed", label: "Gagal", count: activeRun.counts.failed },
+                { value: "blocked", label: "Terblokir", count: activeRun.counts.blocked },
+                { value: "skipped", label: "Dilewati", count: activeRun.counts.skipped },
+              ]}
+            />
           </div>
 
           {visibleRunCases.length === 0 ? (
@@ -741,19 +720,19 @@ export default function TestRunsPanel({
           ) : (
             <ol className="list-none m-0 p-0 flex flex-col gap-[10px]">
               {visibleRunCases.map(item => (
-                <li className="px-[16px] py-[14px] border border-border rounded-[12px] bg-surface-subtle data-[status=failed]:border-danger-border data-[status=failed]:bg-[#fff9f9] data-[status=blocked]:border-warn-border data-[status=blocked]:bg-[#fffdf5]" key={item.runCaseId} data-status={item.status}>
+                <li className="px-[16px] py-[14px] border border-border rounded-lg bg-surface-subtle data-[status=failed]:border-danger-border data-[status=failed]:bg-danger-soft data-[status=blocked]:border-warn-border data-[status=blocked]:bg-warn-soft" key={item.runCaseId} data-status={item.status}>
                   <div className="flex items-start justify-between gap-[10px] flex-wrap">
                     <div className="flex items-center gap-[7px] flex-wrap">
                       <strong className="mono">{item.caseKey}</strong>
                       <span>{item.caseTitle}</span>
                       <StatusChip tone={caseStatusTone[item.status]}>{caseStatusLabel[item.status]}</StatusChip>
                     </div>
-                    <span className="text-muted text-[0.76rem] mono">
+                    <span className="text-muted text-[12px] mono">
                       {formatDuration(item.durationMs)}
                     </span>
                   </div>
 
-                  <p className="mt-[6px] mb-0 text-muted text-[0.77rem]">
+                  <p className="mt-[6px] mb-0 text-muted text-[12px]">
                     Skenario fixture:{" "}
                     {item.scenarioId
                       ? <><strong className="mono">{item.scenarioId}</strong> ({item.scenarioTitle})</>
@@ -762,7 +741,7 @@ export default function TestRunsPanel({
                     {item.finishedAt && <> · Selesai {formatDateTime(item.finishedAt)}</>}
                   </p>
 
-                  <dl className="mt-[10px] mb-0 grid gap-[6px] text-[0.81rem] [&>div]:grid [&>div]:grid-cols-[122px_minmax(0,1fr)] [&>div]:gap-[10px] max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[0.73rem] [&_dt]:font-semibold">
+                  <dl className="mt-[10px] mb-0 grid gap-[6px] text-[13px] [&>div]:grid [&>div]:grid-cols-[122px_minmax(0,1fr)] [&>div]:gap-[10px] max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[11px] [&_dt]:font-medium">
                     <div>
                       <dt>Expected</dt>
                       <dd className="preserve-lines m-0 text-ink">{item.expected || item.referenceExpected || "—"}</dd>
@@ -774,7 +753,7 @@ export default function TestRunsPanel({
                     {item.blockReason && (
                       <div>
                         <dt>Alasan terblokir</dt>
-                        <dd className="preserve-lines m-0 text-warn-text font-semibold">{item.blockReason}</dd>
+                        <dd className="preserve-lines m-0 text-warn-text font-medium">{item.blockReason}</dd>
                       </div>
                     )}
                   </dl>
@@ -784,6 +763,6 @@ export default function TestRunsPanel({
           )}
         </div>
       )}
-    </section>
+    </Card>
   );
 }

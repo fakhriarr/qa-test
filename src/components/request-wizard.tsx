@@ -8,11 +8,21 @@ import {
   deliverableCatalog, draftDataSchema, requestUrl, scopeUrl, submissionSchema,
   type DeliverableKind, type Draft, type DraftData, type Submission,
 } from "@/contracts/requests";
+import { Checkbox } from "@/components/affect/checkbox";
+import { EmptyState } from "@/components/affect/empty-state";
+import { Spinner } from "@/components/affect/spinner";
+import { WizardSteps } from "@/components/wizard-steps";
+import { Card } from "@/components/affect/card";
+import { ButtonLink } from "@/components/affect/button-link";
+import { Button } from "@/components/affect/button";
+import { TextField } from "@/components/affect/text-field";
+import { Select } from "@/components/affect/select";
+import { TextArea } from "@/components/affect/text-area";
+import { Badge } from "@/components/affect/badge";
 import { apiRequest, errorText, HttpError } from "@/components/api-client";
 import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-import";
 import DashboardShell from "@/components/dashboard-shell";
 import {
-  IconCheck,
   IconClock,
   IconSpreadsheet,
 } from "@/components/icons";
@@ -597,7 +607,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
   if (load === "loading") {
     return (
       <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout}>
-        <div className="empty-box" role="status"><strong>Memuat draf…</strong></div>
+        <EmptyState bare style={{ padding: "64px 24px" }} role="status" icon={<Spinner size={18} />} title="Memuat draf…" />
       </DashboardShell>
     );
   }
@@ -605,12 +615,12 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
   if (load === "missing") {
     return (
       <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="missing-title">
+        <Card as="section" className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="missing-title">
           <p className="eyebrow">DRAF</p>
           <h1 id="missing-title">Draf tidak ditemukan</h1>
-          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">Draf ini tidak tersedia untuk akunmu, atau sudah dihapus. Draf hanya bisa dibuka oleh pemilik akun.</p>
-          <div className="actions"><Link className="button button-primary" href="/">Kembali ke ringkasan</Link></div>
-        </section>
+          <p className="mt-[10px] mb-[20px] text-muted text-[13px] leading-[1.55]">Draf ini tidak tersedia untuk akunmu, atau sudah dihapus. Draf hanya bisa dibuka oleh pemilik akun.</p>
+          <div className="actions"><ButtonLink size="lg" href="/">Kembali ke ringkasan</ButtonLink></div>
+        </Card>
       </DashboardShell>
     );
   }
@@ -618,15 +628,15 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
   if (load === "error") {
     return (
       <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="error-title">
+        <Card as="section" className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="error-title">
           <p className="eyebrow">DRAF</p>
           <h1 id="error-title">Draf belum dapat dimuat</h1>
-          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">{loadError}</p>
+          <p className="mt-[10px] mb-[20px] text-muted text-[13px] leading-[1.55]">{loadError}</p>
           <div className="actions">
-            <button type="button" className="button button-primary" onClick={() => window.location.reload()}>Coba lagi</button>
-            <Link className="button button-quiet" href="/">Kembali ke ringkasan</Link>
+            <Button type="button" size="lg" onClick={() => window.location.reload()}>Coba lagi</Button>
+            <ButtonLink variant="secondary" size="lg" href="/">Kembali ke ringkasan</ButtonLink>
           </div>
-        </section>
+        </Card>
       </DashboardShell>
     );
   }
@@ -634,15 +644,15 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
   if (load === "submitted") {
     return (
       <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout}>
-        <section className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="submitted-title">
+        <Card as="section" className="panel max-w-[560px] mx-auto my-[40px] p-[28px]" aria-labelledby="submitted-title">
           <p className="eyebrow">DRAF</p>
           <h1 id="submitted-title">Draf sudah dikirim</h1>
-          <p className="mt-[10px] mb-[20px] text-muted text-[0.88rem] leading-[1.55]">Draf ini sudah menjadi permintaan QA dan tidak bisa diubah lagi. Pantau status dan hasilnya di halaman detail.</p>
+          <p className="mt-[10px] mb-[20px] text-muted text-[13px] leading-[1.55]">Draf ini sudah menjadi permintaan QA dan tidak bisa diubah lagi. Pantau status dan hasilnya di halaman detail.</p>
           <div className="actions">
-            <Link className="button button-primary" href={submittedJobId ? `/job/${submittedJobId}` : "/"}>Buka detail</Link>
-            <Link className="button button-quiet" href="/">Kembali ke ringkasan</Link>
+            <ButtonLink size="lg" href={submittedJobId ? `/job/${submittedJobId}` : "/"}>Buka detail</ButtonLink>
+            <ButtonLink variant="secondary" size="lg" href="/">Kembali ke ringkasan</ButtonLink>
           </div>
-        </section>
+        </Card>
       </DashboardShell>
     );
   }
@@ -656,44 +666,24 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
           <h1 id="wizard-page-title">{draftId ? "Lanjutkan Generate Test Case" : "Generate Test Case"}</h1>
         </div>
         <div className="page-header-actions">
-          <Link className="button button-primary" href="/permintaan/riwayat">
-            <IconClock size={15} />
-            <span>Riwayat Test Case</span>
-          </Link>
+          <ButtonLink size="lg" icon={<IconClock size={15} />} href="/permintaan/riwayat">
+
+            Riwayat Test Case
+          </ButtonLink>
         </div>
       </section>
 
       <div className="grid min-h-0 flex-1 grid-cols-[256px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-[20px] max-lg:grid-cols-1 max-lg:grid-rows-[auto_minmax(0,1fr)] max-md:gap-[10px]">
         <nav className="min-w-0 self-start" aria-label="Langkah generate test case">
-          <ol className="list-none m-0 mb-[14px] p-0 flex flex-col gap-[6px] max-lg:flex-row max-lg:overflow-x-auto max-lg:pb-[4px]">
-            {stepList.map((item, index) => (
-              <li key={item.title} className="max-lg:flex-[1_0_150px]">
-                <button
-                  type="button"
-                  className="group flex items-start gap-[11px] w-full p-[12px] border border-transparent rounded-[12px] bg-transparent text-left text-ink-secondary transition-[background-color,border-color] duration-150 hover:bg-surface-hover aria-[current=step]:bg-brand-soft aria-[current=step]:border-brand-border max-md:min-h-[44px]"
-                  aria-current={index === step ? "step" : undefined}
-                  data-done={index < step ? "true" : undefined}
-                  onClick={() => goTo(index, index < step)}
-                >
-                  <span className="grid place-items-center flex-none w-[26px] h-[26px] rounded-full border border-border-strong bg-surface text-muted text-[0.78rem] font-semibold group-aria-[current=step]:border-brand group-aria-[current=step]:bg-brand group-aria-[current=step]:text-white group-data-[done=true]:border-done-border group-data-[done=true]:bg-done-soft group-data-[done=true]:text-done-text">
-                    {index < step ? <IconCheck size={14} /> : index + 1}
-                  </span>
-                  <span className="flex flex-col gap-[2px] min-w-0">
-                    <strong className="text-[0.85rem] text-ink group-aria-[current=step]:text-brand">{item.title}</strong>
-                    <span className="text-[0.74rem] text-muted leading-[1.38] max-lg:hidden">{item.hint}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ol>
+          <WizardSteps steps={stepList} current={step} onSelect={goTo} />
           <p className="foot-note">Draf dapat disimpan kapan saja di akunmu, termasuk saat baru terisi sebagian.</p>
         </nav>
 
-        <section ref={formPanelRef} className="min-h-0 min-w-0 overflow-y-auto overscroll-y-contain bg-surface border border-border rounded-lg shadow-xs p-[26px] max-md:p-[16px]" aria-labelledby="step-title" tabIndex={0}>
+        <Card as="section" ref={element => { formPanelRef.current = element; }} className="min-h-0 min-w-0 overflow-y-auto overscroll-y-contain panel p-[26px] max-md:p-[16px]" aria-labelledby="step-title" tabIndex={0}>
           <div className="pb-[18px] mb-[20px] border-b border-border">
             <p className="eyebrow">Langkah {step + 1} dari {stepList.length}</p>
-            <h2 className="text-[1.32rem] font-semibold tracking-[-0.02em] focus:outline-none" id="step-title" ref={headingRef} tabIndex={-1}>{stepList[step].title}</h2>
-            <p className="mt-[6px] mb-0 text-muted text-[0.86rem]">{
+            <h2 className="text-[18px] font-medium tracking-[-0.02em] focus:outline-none" id="step-title" ref={headingRef} tabIndex={-1}>{stepList[step].title}</h2>
+            <p className="mt-[6px] mb-0 text-muted text-[13px]">{
               step === 0 ? "Tentukan URL target dan konteks environment. Kredensial tidak pernah disimpan di draf."
                 : step === 1 ? "Pindai halaman publik dari HTML awal untuk menemukan kandidat, lalu tambah URL manual bila ada yang terlewat."
                   : step === 2 ? "Atur fokus dan larangan pengujian, isi kriteria penerimaan, serta pilih format output."
@@ -705,27 +695,27 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
           {saveError && (
             <div className="banner banner-error" role="alert">
               <p>{saveError}</p>
-              {conflict && draftId && <button type="button" className="button button-quiet button-sm" onClick={() => void reloadFromServer()} disabled={saving}>Muat versi server</button>}
+              {conflict && draftId && <Button type="button" variant="secondary" onClick={() => void reloadFromServer()} disabled={saving}>Muat versi server</Button>}
             </div>
           )}
           {pendingDraft && !draftId && (
             <div className="banner banner-warn" role="status">
               <p><strong>Penyimpanan draf sebelumnya belum terkonfirmasi.</strong> Isian yang sama bisa disimpan ulang tanpa membuat draf ganda.</p>
-              <button type="button" className="button button-quiet button-sm" onClick={() => void replayPending()} disabled={saving}>{saving ? "Menyimpan…" : "Simpan ulang draf"}</button>
+              <Button type="button" variant="secondary" onClick={() => void replayPending()} disabled={saving}>{saving ? "Menyimpan…" : "Simpan ulang draf"}</Button>
             </div>
           )}
           {pendingSubmit && (
             <div className="banner banner-warn" role="alert">
               <p><strong>Pengiriman sebelumnya belum terkonfirmasi.</strong> Konfirmasi ulang memakai permintaan yang sama, jadi tidak membuat permintaan ganda.</p>
-              <button type="button" className="button button-primary button-sm" onClick={() => void confirmSubmit(pendingSubmit)} disabled={busy !== null}>{busy === "confirm" ? "Memeriksa…" : "Konfirmasi pengiriman"}</button>
+              <Button type="button" onClick={() => void confirmSubmit(pendingSubmit)} disabled={busy !== null}>{busy === "confirm" ? "Memeriksa…" : "Konfirmasi pengiriman"}</Button>
             </div>
           )}
           {submitError && (
             <div className="banner banner-error" role="alert">
               <p>{submitError}</p>
               <div className="actions">
-                {conflict && draftId && <button type="button" className="button button-quiet button-sm" onClick={() => void reloadFromServer()} disabled={saving}>Muat versi server</button>}
-                <Link className="link-button" href="/">Buka ringkasan</Link>
+                {conflict && draftId && <Button type="button" variant="secondary" onClick={() => void reloadFromServer()} disabled={saving}>Muat versi server</Button>}
+                <ButtonLink variant="ghost" size="sm" href="/">Buka ringkasan</ButtonLink>
               </div>
             </div>
           )}
@@ -737,8 +727,8 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
               <div className="two-col-fields grid-cols-1 md:grid-cols-[minmax(0,1fr)_12rem]">
                 <div className="field">
                   <label className="field-label" htmlFor="target">URL target <span className="required">*</span></label>
-                  <input
-                    id="target" className="input mono" type="url" inputMode="url" maxLength={2048}
+                  <TextField
+                    id="target" inputClassName="!font-mono" type="url" inputMode="url" maxLength={2048}
                     value={targetUrl} onChange={event => setTargetUrl(event.target.value)}
                     placeholder="https://contoh.internal/aplikasi"
                     aria-invalid={stepError ? true : undefined}
@@ -747,21 +737,21 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
                 <div className="field">
                   <label className="field-label" htmlFor="environment">Environment</label>
-                  <select id="environment" className="input select max-w-full" value={environment} onChange={event => setEnvironment(event.target.value as Submission["environment"])}>
-                    {environmentOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
+                  <Select
+                    id="environment"
+                    value={environment}
+                    onChange={value => setEnvironment(value as Submission["environment"])}
+                    options={environmentOptions.map(option => ({ value: option.value, label: option.label }))}
+                  />
                 </div>
               </div>
 
-              <fieldset className="field border border-border rounded-[12px] p-[16px] bg-surface-subtle">
+              <fieldset className="field border border-border rounded-lg p-[16px] bg-surface-subtle">
                 <legend className="field-label px-[4px]">Kebutuhan akses</legend>
-                <label className="check">
-                  <input type="checkbox" checked={accessRequiresLogin} onChange={event => setAccessRequiresLogin(event.target.checked)} />
-                  <span>Sebagian halaman perlu login untuk diuji</span>
-                </label>
-                <label className="field-label px-[4px]" htmlFor="access-notes">Petunjuk akses nonrahasia</label>
-                <textarea
-                  id="access-notes" className="input textarea" rows={3} maxLength={1000}
+                <Checkbox className="mb-[14px]" label="Sebagian halaman perlu login untuk diuji" checked={accessRequiresLogin} onChange={event => setAccessRequiresLogin(event.target.checked)} />
+                <label className="field-label" htmlFor="access-notes">Petunjuk akses nonrahasia</label>
+                <TextArea
+                  id="access-notes" minRows={3} maxLength={1000}
                   value={accessNotes} onChange={event => setAccessNotes(event.target.value)}
                   placeholder="Contoh: minta akun uji pembeli lewat kanal internal; jangan ubah data pelanggan."
                   aria-describedby={accessNotesIssue(accessNotes) ? "access-notes-help access-notes-error" : "access-notes-help"}
@@ -778,10 +768,10 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
           {step === 1 && (
             <div>
-              <div className="flex items-center gap-[14px] flex-wrap m-0 mb-[20px] px-[16px] py-[14px] border border-border rounded-[12px] bg-surface-subtle">
-                <button type="button" className="button button-primary button-sm" onClick={() => void scan()} disabled={scanState === "running"}>
+              <div className="flex items-center gap-[14px] flex-wrap m-0 mb-[20px] px-[16px] py-[14px] border border-border rounded-lg bg-surface-subtle">
+                <Button type="button" onClick={() => void scan()} disabled={scanState === "running"}>
                   {scanState === "running" ? "Memindai…" : "Pindai halaman publik"}
-                </button>
+                </Button>
                 {bookmarkHref && <ScanImportHint href={bookmarkHref} />}
               </div>
 
@@ -790,11 +780,8 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                   <legend className="field-label">Kandidat dari pemindaian ({candidates.length})</legend>
                   <ul className="list-none m-0 p-0 border border-border rounded-md bg-surface">
                     {candidates.map(url => (
-                      <li key={url} className="px-[12px] py-[9px] border-b border-[#f2f4f7] last:border-b-0">
-                        <label className="check m-0">
-                          <input type="checkbox" checked={isCandidateSelected(url)} onChange={() => toggleCandidate(url)} />
-                          <span className="mono">{url}</span>
-                        </label>
+                      <li key={url} className="px-[12px] py-[9px] border-b border-border last:border-b-0">
+                        <Checkbox label={<span className="mono">{url}</span>} checked={isCandidateSelected(url)} onChange={() => toggleCandidate(url)} />
                       </li>
                     ))}
                   </ul>
@@ -804,15 +791,15 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
               <div className="field">
                 <label className="field-label" htmlFor="manual-url">Tambah URL manual</label>
                 <div className="inline-row">
-                  <input
-                    id="manual-url" className="input mono" type="text" inputMode="url" maxLength={2048}
+                  <TextField
+                    id="manual-url" inputClassName="!font-mono" type="text" inputMode="url" maxLength={2048}
                     value={manualUrl} onChange={event => setManualUrl(event.target.value)}
                     onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addManual(); } }}
                     placeholder="https://contoh.internal/halaman#fitur atau #fitur"
                     aria-invalid={manualError ? true : undefined}
                     aria-describedby={manualError ? "manual-help manual-error" : "manual-help"}
                   />
-                  <button type="button" className="button button-quiet" onClick={addManual}>Tambah</button>
+                  <Button type="button" variant="secondary" size="lg" onClick={addManual}>Tambah</Button>
                 </div>
                 {manualError && <p className="error-text" id="manual-error" role="alert">{manualError}</p>}
               </div>
@@ -826,8 +813,8 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                     {scopeUrls.map((url, index) => (
                       <li className="flex items-center gap-[8px] min-w-0 max-[460px]:flex-wrap" key={`${url}-${index}`}>
                         <label className="visually-hidden" htmlFor={`scope-${index}`}>URL cakupan {index + 1}</label>
-                        <input id={`scope-${index}`} className="input flex-1 min-w-0 mono" value={url} onChange={event => updateScope(index, event.target.value)} maxLength={2048} />
-                        <button type="button" className="button button-quiet button-sm max-[460px]:w-full" onClick={() => removeScope(index)}>Hapus</button>
+                        <TextField id={`scope-${index}`} className="flex-1 min-w-0" inputClassName="!font-mono" value={url} onChange={event => updateScope(index, event.target.value)} maxLength={2048} />
+                        <Button type="button" variant="secondary" className="max-[460px]:w-full" onClick={() => removeScope(index)}>Hapus</Button>
                       </li>
                     ))}
                   </ul>
@@ -842,10 +829,9 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
               <div className="two-col-fields">
                 <div className="field">
                   <label className="field-label" htmlFor="suggestions">Fokus pengujian</label>
-                  <textarea
+                  <TextArea
                     id="suggestions"
-                    className="input textarea"
-                    rows={4}
+                    minRows={4}
                     maxLength={2000}
                     value={suggestions}
                     onChange={event => setSuggestions(event.target.value)}
@@ -856,10 +842,9 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
                 <div className="field">
                   <label className="field-label" htmlFor="prohibitions">Larangan pengujian</label>
-                  <textarea
+                  <TextArea
                     id="prohibitions"
-                    className="input textarea"
-                    rows={4}
+                    minRows={4}
                     maxLength={2000}
                     value={prohibitions}
                     onChange={event => setProhibitions(event.target.value)}
@@ -875,68 +860,58 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                   {criteria.map((value, index) => (
                     <li className="flex items-center gap-[8px] min-w-0 max-[460px]:flex-wrap" key={index}>
                       <label className="visually-hidden" htmlFor={`criterion-${index}`}>Kriteria {index + 1}</label>
-                      <input
+                      <TextField
                         id={`criterion-${index}`}
-                        className="input flex-1 min-w-0"
+                        className="flex-1 min-w-0"
                         value={value}
                         maxLength={500}
                         onChange={event => updateCriterion(index, event.target.value)}
                         placeholder="Contoh: halaman utama menampilkan daftar paket dan tombol aksi"
                       />
-                      <button type="button" className="button button-quiet button-sm max-[460px]:w-full" onClick={() => removeCriterion(index)} aria-label={`Hapus kriteria ${index + 1}`}>Hapus</button>
+                      <Button type="button" variant="secondary" className="max-[460px]:w-full" onClick={() => removeCriterion(index)} aria-label={`Hapus kriteria ${index + 1}`}>Hapus</Button>
                     </li>
                   ))}
                 </ul>
                 <div className="inline-row">
-                  <button type="button" className="button button-quiet button-sm" onClick={addCriterion} disabled={criteria.length >= 10}>Tambah kriteria</button>
+                  <Button type="button" variant="secondary" onClick={addCriterion} disabled={criteria.length >= 10}>Tambah kriteria</Button>
                   <p className="help">{cleanCriteria().length} dari 10 kriteria, masing-masing maksimal 500 karakter.</p>
                 </div>
               </fieldset>
 
-              <fieldset className="field border border-border rounded-[12px] p-[16px] bg-surface-subtle">
+              <fieldset className="field border border-border rounded-lg p-[16px] bg-surface-subtle">
                 <legend className="field-label px-[4px]">Output dokumen <span className="required">*</span></legend>
 
-                <label className={`flex items-start gap-[10px] w-full p-[12px] border rounded-[10px] transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] ${testCaseSelected ? "border-brand bg-brand-soft" : "border-border-strong bg-surface"}`}>
-                  <input
-                    type="checkbox"
-                    className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand"
-                    checked={testCaseSelected}
-                    onChange={() => toggleDeliverable("test_case")}
-                  />
-                  <div className="flex flex-col gap-[4px] min-w-0">
-                    <div className="flex items-center gap-[8px] flex-wrap">
+                <Checkbox
+                  variant="card"
+                  checked={testCaseSelected}
+                  onChange={() => toggleDeliverable("test_case")}
+                  label={
+                    <span className="inline-flex items-center gap-[8px] flex-wrap">
                       <IconSpreadsheet size={16} />
-                      <strong>Dokumen Test Case</strong>
-                      <span className="inline-flex items-center gap-[5px] max-w-full px-[9px] py-[4px] rounded-full text-[0.72rem] font-semibold leading-[1.3] [overflow-wrap:anywhere] border bg-done-soft text-done-text border-done-border">.csv &amp; .xlsx</span>
-                    </div>
-                    <p className="help">
-                      Deliverable utama alur Generate Test Case.
-                    </p>
-                  </div>
-                </label>
+                      Dokumen Test Case
+                      <Badge tone="success">.csv &amp; .xlsx</Badge>
+                    </span>
+                  }
+                  description="Deliverable utama alur Generate Test Case."
+                />
 
                 <div className="mt-[12px]">
-                  <button
+                  <Button
                     type="button"
-                    className="link-button"
+                    variant="ghost" size="sm"
                     aria-expanded={showExtraDeliverables}
                     onClick={() => setShowExtraDeliverables(current => !current)}
                   >
                     {showExtraDeliverables ? "Sembunyikan deliverable tambahan" : `Tampilkan deliverable tambahan (${additionalDeliverables.length} opsi)`}
-                  </button>
+                  </Button>
                 </div>
 
                 {showExtraDeliverables && (
                   <ul className="list-none mt-[10px] mb-0 p-0 grid grid-cols-[repeat(auto-fill,minmax(195px,1fr))] gap-[8px]">
                     {additionalDeliverables.map(kind => (
                       <li key={kind}>
-                        <label className="flex items-start gap-[10px] p-[12px] border border-border-strong rounded-[10px] bg-surface transition-[border-color,background-color] duration-150 hover:border-brand focus-within:border-brand focus-within:shadow-[0_0_0_3px_rgba(21,95,214,0.14)] has-[input:checked]:border-brand has-[input:checked]:bg-brand-soft">
-                          <input type="checkbox" className="flex-none w-[16px] h-[16px] mt-[2px] mb-0 accent-brand" checked={picked.includes(kind)} onChange={() => toggleDeliverable(kind)} />
-                          <span className="flex flex-col gap-[2px] min-w-0">
-                            <strong>{deliverableCatalog[kind].label}</strong>
-                            <span className="mono">.{deliverableCatalog[kind].extension}</span>
-                          </span>
-                        </label>
+                        <Checkbox variant="card" label={deliverableCatalog[kind].label} description={<span className="mono">.{deliverableCatalog[kind].extension}</span>}
+                          checked={picked.includes(kind)} onChange={() => toggleDeliverable(kind)} />
                       </li>
                     ))}
                   </ul>
@@ -948,53 +923,53 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
           {step === 3 && (
             <div>
               <div className="grid gap-[14px] mb-[16px]">
-                <section className="border border-border rounded-[12px] bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-target">
+                <section className="border border-border rounded-lg bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-target">
                   <div className="flex items-baseline justify-between gap-[12px] mb-[12px] pb-[9px] border-b border-border">
                     <h3 id="review-target">Target &amp; Akses</h3>
-                    <button type="button" className="link-button" onClick={() => goTo(0, true)}>Ubah</button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => goTo(0, true)}>Ubah</Button>
                   </div>
-                  <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[0.76rem] [&_dt]:font-semibold [&_dd]:m-0 [&_dd]:text-[0.84rem] [&_dd]:text-ink [&_dd]:min-w-0">
+                  <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[12px] [&_dt]:font-medium [&_dd]:m-0 [&_dd]:text-[13px] [&_dd]:text-ink [&_dd]:min-w-0">
                     <div><dt>URL target</dt><dd className="mono">{targetUrl.trim() || "Belum diisi"}</dd></div>
                     <div><dt>Environment</dt><dd>{environmentLabel(environment)}</dd></div>
-                    <div><dt>Kebutuhan akses</dt><dd><span className="tag">{accessRequiresLogin ? "Perlu login" : "Tanpa login"}</span></dd></div>
+                    <div><dt>Kebutuhan akses</dt><dd><Badge size="md">{accessRequiresLogin ? "Perlu login" : "Tanpa login"}</Badge></dd></div>
                     <div><dt>Petunjuk akses</dt><dd className="preserve-lines">{accessNotes.trim() || <span className="empty-inline">Tidak ada petunjuk tambahan.</span>}</dd></div>
                   </dl>
                 </section>
 
-                <section className="border border-border rounded-[12px] bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-scope">
+                <section className="border border-border rounded-lg bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-scope">
                   <div className="flex items-baseline justify-between gap-[12px] mb-[12px] pb-[9px] border-b border-border">
                     <h3 id="review-scope">Cakupan URL ({cleanScope().length})</h3>
-                    <button type="button" className="link-button" onClick={() => goTo(1, true)}>Ubah</button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => goTo(1, true)}>Ubah</Button>
                   </div>
                   {cleanScope().length === 0 ? (
                     <p className="empty-inline">Belum ada URL cakupan.</p>
                   ) : (
-                    <ol className="m-0 pl-[18px] flex flex-col gap-[4px] text-[0.83rem]">
+                    <ol className="m-0 pl-[18px] flex flex-col gap-[4px] text-[13px]">
                       {cleanScope().map(url => <li key={url} className="mono">{url}</li>)}
                     </ol>
                   )}
                 </section>
 
-                <section className="border border-border rounded-[12px] bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-deliverables">
+                <section className="border border-border rounded-lg bg-surface-subtle px-[18px] py-[16px]" aria-labelledby="review-deliverables">
                   <div className="flex items-baseline justify-between gap-[12px] mb-[12px] pb-[9px] border-b border-border">
                     <h3 id="review-deliverables">Fokus, Kriteria &amp; Output</h3>
-                    <button type="button" className="link-button" onClick={() => goTo(2, true)}>Ubah</button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => goTo(2, true)}>Ubah</Button>
                   </div>
                   <div className="tag-list mb-[12px]">
                     {picked.length === 0
                       ? <span className="empty-inline">Belum ada deliverable dipilih.</span>
                       : picked.map(kind => (
-                        <span className="tag" key={kind}>
+                        <Badge size="md" key={kind}>
                           {deliverableCatalog[kind].label} (.{deliverableCatalog[kind].extension})
-                        </span>
+                        </Badge>
                       ))}
                   </div>
-                  <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[0.76rem] [&_dt]:font-semibold [&_dd]:m-0 [&_dd]:text-[0.84rem] [&_dd]:text-ink [&_dd]:min-w-0">
+                  <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[12px] [&_dt]:font-medium [&_dd]:m-0 [&_dd]:text-[13px] [&_dd]:text-ink [&_dd]:min-w-0">
                     <div>
                       <dt>Kriteria penerimaan</dt>
                       <dd>
                         {cleanCriteria().length === 0 ? "Belum diisi" : (
-                          <ol className="m-0 pl-[18px] flex flex-col gap-[4px] text-[0.83rem]">
+                          <ol className="m-0 pl-[18px] flex flex-col gap-[4px] text-[13px]">
                             {cleanCriteria().map((item, index) => <li key={index}>{item}</li>)}
                           </ol>
                         )}
@@ -1010,23 +985,23 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
           <div className="flex items-center justify-between gap-[12px] flex-wrap mt-[24px] border-border max-md:flex-col max-md:items-stretch">
             <div className="flex items-center gap-[9px] flex-wrap">
-              {step > 0 && <button type="button" className="button button-quiet" onClick={() => goTo(step - 1, true)}>Kembali</button>}
-              <p className="m-0 text-muted text-[0.75rem]" role="status">{savedAt ? `Draf tersimpan ${formatDateTime(savedAt)}` : "Draf belum disimpan"}</p>
+              {step > 0 && <Button type="button" variant="secondary" size="lg" onClick={() => goTo(step - 1, true)}>Kembali</Button>}
+              <p className="m-0 text-muted text-[12px]" role="status">{savedAt ? `Draf tersimpan ${formatDateTime(savedAt)}` : "Draf belum disimpan"}</p>
             </div>
             <div className="flex gap-[9px] flex-wrap">
-              <button type="button" className="button button-quiet max-md:flex-1" onClick={() => void saveDraft(buildDraftData())} disabled={saving || busy !== null}>
+              <Button type="button" variant="secondary" size="lg" className="max-md:flex-1" onClick={() => void saveDraft(buildDraftData())} disabled={saving || busy !== null}>
                 {saving ? "Menyimpan…" : "Simpan draf"}
-              </button>
+              </Button>
               {step < stepList.length - 1 ? (
-                <button type="button" className="button button-primary max-md:flex-1" onClick={() => goTo(step + 1)}>Lanjut</button>
+                <Button type="button" size="lg" className="max-md:flex-1" onClick={() => goTo(step + 1)}>Lanjut</Button>
               ) : (
-                <button type="button" className="button button-primary max-md:flex-1" onClick={() => void submitRequest()} disabled={busy !== null || saving}>
+                <Button type="button" size="lg" className="max-md:flex-1" onClick={() => void submitRequest()} disabled={busy !== null || saving}>
                   {busy === "submit" ? "Mengirim…" : "Kirim permintaan"}
-                </button>
+                </Button>
               )}
             </div>
           </div>
-        </section>
+        </Card>
       </div>
     </DashboardShell>
   );

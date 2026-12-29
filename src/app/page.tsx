@@ -1,19 +1,26 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Job, JobListResponse } from "@/contracts";
 import { deliverableCatalog, type Draft } from "@/contracts/requests";
 import type { TestingRun } from "@/contracts/testing";
+import { TextField } from "@/components/affect/text-field";
+import { SegmentedControl } from "@/components/affect/segmented-control";
+import { Select } from "@/components/affect/select";
+import { Button } from "@/components/affect/button";
+import { ButtonLink } from "@/components/affect/button-link";
+import { Card } from "@/components/affect/card";
+import { EmptyState } from "@/components/affect/empty-state";
 import { apiRequest, errorText } from "@/components/api-client";
+import ActivitySkeleton from "@/components/activity-skeleton";
 import { bugHuntClient, type ListedHuntRun } from "@/components/bug-hunt-client";
 import { bugHuntToRow, jobToRow, type UnifiedRow } from "@/components/dashboard-activity";
 import DashboardActivityTable from "@/components/dashboard-activity-table";
 import { formatSharePercent } from "@/components/dashboard-metrics";
 import DashboardShell from "@/components/dashboard-shell";
 import {
+  IconAlert,
   IconBolt,
-  IconFilter,
   IconPlus,
   IconRefresh,
   IconSearch,
@@ -223,68 +230,63 @@ function DashboardOverview({ context }: { context: SessionContext }) {
       generateBadgeCount={state === "ready" ? drafts.length : undefined}
       automationBadgeCount={state === "ready" ? runs.length : undefined}
     >
-      <section className="page-header" aria-labelledby="page-title">
-        <div className="page-header-copy">
-          <h1 id="page-title">Overview</h1>
-        </div>
-        <div className="page-header-actions">
-          <Link className="button button-quiet" href="/testing">
-            <IconBolt size={16} />
-            <span>Testing</span>
-          </Link>
-          <Link className="button button-primary" href="/permintaan/baru">
-            <IconPlus size={16} />
-            <span>Test Case</span>
-          </Link>
-        </div>
-      </section>
+      <div className="overview-intro">
+        <section className="page-header" aria-labelledby="page-title">
+          <div className="page-header-copy">
+            <h1 id="page-title">Overview</h1>
+          </div>
+          <div className="page-header-actions">
+            <ButtonLink variant="secondary" size="lg" href="/testing" icon={<IconBolt size={16} />}>Testing</ButtonLink>
+            <ButtonLink size="lg" href="/permintaan/baru" icon={<IconPlus size={16} />}>Test Case</ButtonLink>
+          </div>
+        </section>
 
-      <section className="grid grid-cols-4 max-[1180px]:grid-cols-2 max-md:grid-cols-1 gap-[16px] mb-[22px]" aria-label="Ringkasan status nyata">
-        <KpiCard
-          label="Sedang Berjalan"
-          value={counts.active}
-          sublabel={formatSharePercent(counts.active, counts.all)}
-          detail="dari total aktivitas"
-          variant="progress"
-          timestamps={counts.activeTimes}
-          loading={state === "loading"}
-        />
-        <KpiCard
-          label="Draf & Belum Mulai"
-          value={counts.not_started}
-          sublabel={formatSharePercent(counts.not_started, counts.all)}
-          detail={`${drafts.length} draf tersimpan`}
-          variant="pending"
-          timestamps={counts.notStartedTimes}
-          loading={state === "loading"}
-        />
-        <KpiCard
-          label="Selesai"
-          value={counts.done}
-          sublabel={formatSharePercent(counts.done, counts.all)}
-          detail="hasil tersedia"
-          variant="finished"
-          timestamps={counts.doneTimes}
-          loading={state === "loading"}
-        />
-        <KpiCard
-          label="Bermasalah / Terblokir"
-          value={counts.problem}
-          sublabel={formatSharePercent(counts.problem, counts.all)}
-          detail="perlu pemeriksaan"
-          variant="blocked"
-          timestamps={counts.problemTimes}
-          loading={state === "loading"}
-        />
-      </section>
+        <section className="metrics-grid" aria-label="Ringkasan status nyata">
+          <div className="blue-texture" aria-hidden="true" />
+          <KpiCard
+            label="Sedang Berjalan"
+            value={counts.active}
+            sublabel={formatSharePercent(counts.active, counts.all)}
+            detail="dari total aktivitas"
+            variant="progress"
+            timestamps={counts.activeTimes}
+            loading={state === "loading"}
+          />
+          <KpiCard
+            label="Draf & Belum Mulai"
+            value={counts.not_started}
+            sublabel={formatSharePercent(counts.not_started, counts.all)}
+            detail={`${drafts.length} draf tersimpan`}
+            variant="pending"
+            timestamps={counts.notStartedTimes}
+            loading={state === "loading"}
+          />
+          <KpiCard
+            label="Selesai"
+            value={counts.done}
+            sublabel={formatSharePercent(counts.done, counts.all)}
+            detail="hasil tersedia"
+            variant="finished"
+            timestamps={counts.doneTimes}
+            loading={state === "loading"}
+          />
+          <KpiCard
+            label="Bermasalah / Terblokir"
+            value={counts.problem}
+            sublabel={formatSharePercent(counts.problem, counts.all)}
+            detail="perlu pemeriksaan"
+            variant="blocked"
+            timestamps={counts.problemTimes}
+            loading={state === "loading"}
+          />
+        </section>
+      </div>
 
       {state === "error" && rows.length > 0 && (
         <div className="banner banner-error" role="alert">
           <strong>Daftar mungkin sudah berubah.</strong>
           <p>{error} Yang tampil adalah data terakhir yang berhasil dimuat.</p>
-          <button type="button" className="button button-quiet button-sm" onClick={() => void load()}>
-            Coba muat ulang
-          </button>
+          <Button variant="secondary" onClick={() => void load()}>Coba muat ulang</Button>
         </div>
       )}
 
@@ -302,141 +304,123 @@ function DashboardOverview({ context }: { context: SessionContext }) {
         </div>
       )}
 
-      <section className="bg-surface border border-border rounded-lg shadow-xs overflow-hidden" aria-label="Daftar aktivitas QA">
+      <Card as="section" style={{ gap: 0, padding: 0, overflow: "hidden" }} aria-label="Daftar aktivitas QA">
         <div className="flex items-center justify-between gap-[12px] flex-wrap px-[12px] py-[12px] max-md:p-[8px] border-b border-border">
-          <div className="relative flex-[1_1_260px] max-w-full min-w-0 max-md:max-w-none max-md:basis-full">
-            <IconSearch size={16} className="absolute left-[12px] top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
-            <label className="visually-hidden" htmlFor="overview-search">Cari aktivitas QA</label>
-            <input
-              id="overview-search"
-              className="input !pl-[36px]"
-              type="search"
-              value={query}
-              onChange={event => setQuery(event.target.value)}
-              placeholder="Cari URL target, nama dokumen, atau status…"
-            />
-          </div>
+          <TextField
+            id="overview-search"
+            className="flex-[1_1_260px] min-w-0 max-md:basis-full"
+            type="search"
+            aria-label="Cari aktivitas QA"
+            prefix={<IconSearch size={16} />}
+            clearable
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            placeholder="Cari URL target, nama dokumen, atau status…"
+          />
 
           <div className="flex items-center gap-[8px] flex-wrap max-md:w-full">
-            <div className="inline-flex flex-wrap p-[3px] rounded-md bg-surface-subtle border border-border max-md:w-full max-md:justify-between" role="group" aria-label="Filter alur">
-              {([
-                ["all", `All (${counts.all})`],
-                ["generate", `Generate (${counts.generate})`],
-                ["automation", `Automation (${counts.automation})`],
-                ["bug_hunt", `Bug Hunt (${counts.bug_hunt})`],
-              ] as const).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`border-0 px-[11px] py-[6px] rounded-[7px] text-[0.78rem] font-semibold transition-[background-color,color] duration-150 max-md:flex-1 max-md:text-center max-md:min-h-[44px] ${flowFilter === key ? "bg-surface text-brand shadow-xs" : "bg-transparent text-muted hover:text-ink"}`}
-                  aria-pressed={flowFilter === key}
-                  onClick={() => setFlowFilter(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              className="max-md:w-full"
+              variant="tray"
+              aria-label="Filter alur"
+              value={flowFilter}
+              onChange={setFlowFilter}
+              options={[
+                { value: "all", label: "All", count: counts.all },
+                { value: "generate", label: "Generate", count: counts.generate },
+                { value: "automation", label: "Automation", count: counts.automation },
+                { value: "bug_hunt", label: "Bug Hunt", count: counts.bug_hunt },
+              ]}
+            />
 
-            <div className="relative inline-flex items-center">
-              <IconFilter size={15} className="absolute left-[10px] text-muted pointer-events-none" />
-              <label className="visually-hidden" htmlFor="overview-status-filter">Filter status</label>
-              <select
+            <div className="inline-flex items-center gap-[6px]">
+              <label className="text-[12px] text-muted" htmlFor="overview-status-filter">Status</label>
+              <Select
                 id="overview-status-filter"
-                className="input select !min-h-[36px] !py-[6px] !pl-[30px] !w-auto text-[0.8rem]"
+                className="w-auto min-w-[150px]"
                 value={statusFilter}
-                onChange={event => setStatusFilter(event.target.value as StatusFilter)}
-              >
-                {statusFilters.map(item => (
-                  <option key={item.key} value={item.key}>
-                    {item.label}{state === "ready" ? ` (${item.key === "all" ? counts.all : counts[item.key]})` : ""}
-                  </option>
-                ))}
-              </select>
+                onChange={value => setStatusFilter(value as StatusFilter)}
+                options={statusFilters.map(item => ({ value: item.key, label: `${item.label}${state === "ready" ? ` (${item.key === "all" ? counts.all : counts[item.key]})` : ""}` }))}
+              />
             </div>
 
             <div className="inline-flex items-center gap-[6px]">
-              <label className="text-[0.8rem] text-muted" htmlFor="overview-page-size">Tampil</label>
-              <select
+              <label className="text-[12px] text-muted" htmlFor="overview-page-size">Tampil</label>
+              <Select
                 id="overview-page-size"
-                className="input select !min-h-[36px] !py-[6px] !w-auto min-w-[72px] text-[0.8rem]"
-                value={pageSize}
-                onChange={event => setPageSize(Number(event.target.value))}
-              >
-                <option value={10}>10</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={0}>All</option>
-              </select>
+                className="w-auto min-w-[72px]"
+                value={String(pageSize)}
+                onChange={value => setPageSize(Number(value))}
+                options={[{ value: "10", label: "10" }, { value: "25", label: "25" }, { value: "50", label: "50" }, { value: "0", label: "All" }]}
+              />
             </div>
 
-            <button
-              type="button"
-              className="button button-quiet button-sm"
+            <Button
+              variant="secondary"
+              size="lg"
+              aria-label="Muat ulang daftar"
+              icon={<IconRefresh size={16} />}
+              loading={state === "loading"}
               onClick={() => void load()}
-              disabled={state === "loading"}
-            >
-              <IconRefresh size={15} />
-            </button>
+            />
           </div>
         </div>
 
         {state === "loading" && rows.length === 0 ? (
-          <div className="empty-box" role="status">
-            <strong>Memuat aktivitas QA…</strong>
-            <span>Mengambil draf, permintaan Test Case, serta riwayat Automation Testing dan Bug Hunt.</span>
-          </div>
+          <ActivitySkeleton label="Memuat aktivitas QA" />
         ) : state === "error" && rows.length === 0 ? (
-          <div className="empty-box" role="alert">
-            <strong>Data belum dapat dimuat</strong>
-            <span>{error}</span>
-            <button type="button" className="button button-primary" onClick={() => void load()}>
-              Coba muat ulang
-            </button>
-          </div>
+          <EmptyState
+            bare
+            style={{ padding: "48px 24px" }}
+            role="alert"
+            icon={<IconAlert size={18} />}
+            title="Data belum dapat dimuat"
+            text={error}
+            action={<Button size="lg" onClick={() => void load()}>Coba muat ulang</Button>}
+          />
         ) : rows.length === 0 ? (
-          <div className="empty-box">
-            <strong>Belum ada aktivitas QA</strong>
-            <span>Mulai dengan membuat Test Case, menjalankan Automation Testing, atau membuat Bug Hunt.</span>
-            <div className="empty-actions">
-              <Link className="button button-primary" href="/permintaan/baru">
-                <IconPlus size={15} />
-                <span>Generate Test Case</span>
-              </Link>
-              <Link className="button button-quiet" href="/testing">
-                <IconBolt size={15} />
-                <span>Automation Testing</span>
-              </Link>
-            </div>
-          </div>
+          <EmptyState
+            bare
+            style={{ padding: "48px 24px" }}
+            title="Belum ada aktivitas QA"
+            text="Mulai dengan membuat Test Case, menjalankan Automation Testing, atau membuat Bug Hunt."
+            action={
+              <>
+                <ButtonLink size="lg" href="/permintaan/baru" icon={<IconPlus size={16} />}>Generate Test Case</ButtonLink>
+                <ButtonLink variant="secondary" size="lg" href="/testing" icon={<IconBolt size={16} />}>Automation Testing</ButtonLink>
+              </>
+            }
+          />
         ) : visible.length === 0 ? (
-          <div className="empty-box">
-            <strong>Tidak ada baris yang cocok</strong>
-            <span>Ubah kata kunci pencarian atau pilih filter alur dan status lain.</span>
-            <button
-              type="button"
-              className="button button-quiet"
-              onClick={() => { setQuery(""); setFlowFilter("all"); setStatusFilter("all"); }}
-            >
-              Bersihkan filter
-            </button>
-          </div>
+          <EmptyState
+            bare
+            style={{ padding: "48px 24px" }}
+            icon={<IconSearch size={18} />}
+            title="Tidak ada baris yang cocok"
+            text="Ubah kata kunci pencarian atau pilih filter alur dan status lain."
+            action={
+              <Button variant="secondary" size="lg" onClick={() => { setQuery(""); setFlowFilter("all"); setStatusFilter("all"); }}>
+                Bersihkan filter
+              </Button>
+            }
+          />
         ) : (
           <DashboardActivityTable rows={visible} caption="Daftar aktivitas QA milik akun aktif" showFlow />
         )}
 
         <div className="flex items-center justify-between gap-[12px] flex-wrap px-[20px] py-[13px] border-t border-border bg-surface-subtle">
-          <p className="m-0 text-muted text-[0.78rem] tabular-nums" role="status" aria-atomic="true">
+          <p className="m-0 text-muted text-[12px] tabular-nums" role="status" aria-atomic="true">
             {state === "ready"
               ? `Menampilkan ${visible.length} dari ${filtered.length} aktivitas${filtered.length !== rows.length ? ` (total ${rows.length})` : ""}.`
               : "Menyiapkan daftar…"}
           </p>
           {state === "ready" && filtered.length > visible.length && (
-            <button type="button" className="link-button" onClick={() => setPageSize(0)}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setPageSize(0)}>
               Tampilkan semua ({filtered.length})
-            </button>
+            </Button>
           )}
         </div>
-      </section>
+      </Card>
     </DashboardShell>
   );
 }

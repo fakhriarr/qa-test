@@ -1,7 +1,14 @@
 "use client";
 
+import { ThemeSelect } from "@/components/theme-select";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { IconButton } from "@/components/affect/icon-button";
+import { Avatar } from "@/components/affect/avatar";
+import { Card } from "@/components/affect/card";
+import { Button } from "@/components/affect/button";
+import { ButtonLink } from "@/components/affect/button-link";
+import { Badge } from "@/components/affect/badge";
 import {
   BrandMark,
   IconBolt,
@@ -57,59 +64,34 @@ export default function DashboardShell({
   const showGenBadge = typeof generateBadgeCount === "number" && generateBadgeCount > 0;
   const showAutomationAction = active === "generate" || active === "review";
 
-  const sidebarLinkBase =
-    "flex items-center gap-[10px] px-[12px] py-[10px] rounded-md text-ink-secondary text-[0.86rem] font-medium no-underline transition-[background-color,color] duration-150 hover:bg-surface-hover hover:text-ink aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand aria-[current=page]:font-[650] max-md:min-h-[44px]";
-  const countPillClass =
-    "inline-flex items-center justify-center min-w-[22px] h-[20px] px-[6px] rounded-full bg-coral-badge text-white text-[0.7rem] font-semibold leading-none tabular-nums";
-
   return (
-    <div className={`flex flex-col bg-surface ${containContentScroll ? "h-dvh overflow-clip [contain:paint]" : "min-h-screen"}`}>
+    <div className={`workspace-shell flex flex-col ${containContentScroll ? "h-dvh overflow-clip [contain:paint]" : "min-h-screen"}`}>
       <a
-        className="sr-only focus:not-sr-only focus:fixed focus:top-[12px] focus:left-[12px] focus:z-[100] focus:px-[14px] focus:py-[8px] focus:rounded-md focus:bg-brand focus:text-white focus:font-semibold focus:no-underline"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-[12px] focus:left-[12px] focus:z-[100] focus:px-[14px] focus:py-[8px] focus:rounded-md focus:bg-primary-fill focus:text-on-primary focus:font-medium focus:no-underline"
         href="#main-content"
       >
         Lewati ke konten utama
       </a>
 
-      <header className="sticky top-0 z-40 shrink-0 h-[var(--topbar-h)] px-[24px] max-md:px-[14px] flex items-center justify-between gap-[16px] bg-surface border-b border-border">
-        <div className="flex items-center gap-[28px] min-w-0">
-          <button
+      <header className="workspace-bar sticky top-0 z-40 shrink-0 h-[var(--topbar-h)] px-[24px] max-md:px-[14px] flex items-center justify-between gap-6 max-lg:gap-3 bg-surface border-b border-border">
+        <div className="flex items-center gap-3 min-w-0">
+          <IconButton
             ref={menuButtonRef}
-            type="button"
-            className="icon-button hidden max-lg:inline-flex"
-            aria-label={mobileNavOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
+            variant="secondary"
+            className="!hidden max-lg:!inline-grid"
+            label={mobileNavOpen ? "Tutup menu navigasi" : "Buka menu navigasi"}
+            icon={mobileNavOpen ? <IconClose size={20} /> : <IconMenu size={20} />}
             aria-expanded={mobileNavOpen}
             aria-controls="app-sidebar"
             onClick={() => setMobileNavOpen(current => !current)}
-          >
-            {mobileNavOpen ? <IconClose size={20} /> : <IconMenu size={20} />}
-          </button>
+          />
 
-          <Link className="inline-flex items-center gap-[10px] no-underline text-ink flex-none" href="/">
-            <BrandMark size={36} />
-            <span className="text-[1.05rem] font-medium tracking-[-0.01em]">Dashboard</span>
+          <Link aria-label="Dashboard" className="inline-flex items-center gap-[6px] no-underline text-ink flex-none" href="/">
+            <BrandMark size={32} />
+            <span className="text-[19px] font-semibold tracking-[-0.055em] max-sm:hidden">Dashboard</span>
           </Link>
         </div>
 
-        <div className="flex items-center gap-[10px] min-w-0">
-          {userEmail && (
-            <span className="inline-flex items-center gap-[7px] max-w-[240px] px-[11px] py-[6px] rounded-full border border-border bg-surface-subtle text-ink-secondary text-[0.78rem] max-md:hidden" title={userEmail}>
-              <span className="w-[7px] h-[7px] rounded-full bg-done-solid flex-none" aria-hidden="true" />
-              <span className="overflow-hidden text-ellipsis whitespace-nowrap">{userEmail}</span>
-            </span>
-          )}
-          {onLogout ? (
-            <button type="button" className="button button-quiet button-sm" onClick={onLogout}>
-              <IconLogout size={15} />
-              <span>Keluar</span>
-            </button>
-          ) : (
-            <Link className="button button-quiet button-sm" href="/">Ringkasan</Link>
-          )}
-        </div>
-      </header>
-
-      <div className={`flex-1 grid grid-cols-[var(--sidebar-w)_minmax(0,1fr)] max-lg:grid-cols-1 ${containContentScroll ? "min-h-0 grid-rows-[minmax(0,1fr)]" : "min-h-[calc(100vh-var(--topbar-h))]"}`}>
         {mobileNavOpen && (
           <div
             className="sidebar-backdrop"
@@ -121,101 +103,110 @@ export default function DashboardShell({
         <aside
           id="app-sidebar"
           className={`app-sidebar ${mobileNavOpen ? "is-open" : ""}`}
-          aria-label="Menu samping"
+          aria-label="Navigasi dashboard"
         >
-          <div className="flex flex-col gap-[18px]">
-            <div className="flex items-center gap-[11px] px-[12px] py-[11px] rounded-[12px] border border-border bg-surface-subtle min-w-0">
-              <span className="w-[34px] h-[34px] rounded-[9px] bg-[#2b3445] text-white text-[0.78rem] font-semibold grid place-items-center flex-none" aria-hidden="true">QA</span>
+          <div className="contents max-lg:flex max-lg:flex-col max-lg:gap-5">
+            <Card className="lg:!hidden" style={{ flexDirection: "row", alignItems: "center", gap: 10, padding: "10px 12px" }}>
+              <Avatar name={workspaceLabel} shape="square" size={32} aria-hidden="true" />
               <div className="flex flex-col min-w-0 leading-[1.3]">
-                <strong className="text-[0.84rem] font-[650] text-ink overflow-hidden text-ellipsis whitespace-nowrap">{workspaceLabel}</strong>
-                <span className="text-[0.74rem] text-muted overflow-hidden text-ellipsis whitespace-nowrap" title={userEmail ?? "Akun internal"}>{userEmail ?? "Workspace internal"}</span>
+                <strong className="text-[13px] font-medium text-ink overflow-hidden text-ellipsis whitespace-nowrap">{workspaceLabel}</strong>
+                <span className="text-[11px] text-muted overflow-hidden text-ellipsis whitespace-nowrap" title={userEmail ?? "Akun internal"}>{userEmail ?? "Workspace internal"}</span>
               </div>
-            </div>
+            </Card>
 
-            <nav className="flex flex-col gap-[4px]" aria-label="Alur utama">
+            <nav className="flex gap-1 max-lg:flex-col" aria-label="Alur utama">
               <Link
-                className={sidebarLinkBase}
+                className="workspace-link"
                 href="/"
                 aria-current={active === "overview" ? "page" : undefined}
                 onClick={() => setMobileNavOpen(false)}
               >
-                <IconOverview size={17} />
+                <IconOverview size={16} />
                 <span className="flex-1 min-w-0">Overview</span>
               </Link>
               <Link
-                className={sidebarLinkBase}
+                className="workspace-link"
                 href="/permintaan/baru"
                 aria-current={active === "generate" ? "page" : undefined}
                 onClick={() => setMobileNavOpen(false)}
               >
-                <IconDocument size={17} />
+                <IconDocument size={16} />
                 <span className="flex-1 min-w-0">Test Case</span>
-                {showGenBadge && <span className={countPillClass}>{generateBadgeCount}</span>}
+                {showGenBadge && <Badge count={generateBadgeCount} />}
               </Link>
               <Link
-                className={sidebarLinkBase}
+                className="workspace-link"
                 href="/permintaan/review"
                 aria-current={active === "review" ? "page" : undefined}
                 onClick={() => setMobileNavOpen(false)}
               >
-                <IconSearch size={17} />
+                <IconSearch size={16} />
                 <span className="flex-1 min-w-0">Test Case Review</span>
               </Link>
               <Link
-                className={sidebarLinkBase}
+                className="workspace-link"
                 href="/testing"
                 aria-current={active === "automation" ? "page" : undefined}
                 onClick={() => setMobileNavOpen(false)}
               >
-                <IconBolt size={17} />
+                <IconBolt size={16} />
                 <span className="flex-1 min-w-0">Testing</span>
               </Link>
               <Link
-                className={sidebarLinkBase}
+                className="workspace-link"
                 href="/bug-hunt"
                 aria-current={active === "bug-hunt" ? "page" : undefined}
                 onClick={() => setMobileNavOpen(false)}
               >
-                <IconSearch size={17} />
+                <IconSearch size={16} />
                 <span className="flex-1 min-w-0">Bug Hunt</span>
               </Link>
             </nav>
           </div>
 
-          <div className="p-[16px] rounded-lg bg-gradient-to-br from-[#f3f8ff] to-[#e7f0ff] border border-[#dbeafe] flex flex-col gap-[8px]">
+          <Card className="lg:!hidden" style={{ gap: 8, padding: 14 }}>
             <div className="flex items-center justify-between gap-[8px]">
-              <strong className="text-[0.88rem] text-ink">{showAutomationAction ? "Alur Automation" : "Generate Test Case"}</strong>
+              <strong className="text-[13px] text-ink">{showAutomationAction ? "Alur Automation" : "Generate Test Case"}</strong>
               <span className="text-brand inline-flex" aria-hidden="true"><IconSparkles size={18} /></span>
             </div>
-            <p className="m-0 text-[0.76rem] leading-[1.45] text-ink-secondary">
+            <p className="m-0 text-[12px] leading-[1.45] text-ink-secondary">
               {showAutomationAction
                 ? "Jalankan test case dari dashboard atau unggahan dan pantau hasil per case."
                 : "Pindai URL publik, atur fokus & larangan, lalu siapkan dokumen test case."}
             </p>
-            <Link
-              className="button button-primary w-full mt-[4px]"
+            <ButtonLink
+              size="lg"
+              className="w-full mt-[4px]"
+              icon={showAutomationAction ? <IconBolt size={16} /> : <IconPlus size={16} />}
               href={showAutomationAction ? "/testing" : "/permintaan/baru"}
               onClick={() => setMobileNavOpen(false)}
             >
-              {showAutomationAction ? (
-                <>
-                  <IconBolt size={15} />
-                  <span>Buka Automation</span>
-                </>
-              ) : (
-                <>
-                  <IconPlus size={15} />
-                  <span>Buat Test Case</span>
-                </>
-              )}
-            </Link>
-          </div>
+              {showAutomationAction ? "Buka Automation" : "Buat Test Case"}
+            </ButtonLink>
+          </Card>
         </aside>
 
-        <main id="main-content" className={`min-w-0 pt-[24px] px-[24px] max-lg:pt-[16px] max-lg:px-[16px] max-md:pt-[8px] max-md:px-[8px] bg-surface focus:outline-none ${containContentScroll ? "flex min-h-0 flex-col pb-[16px]" : "pb-[56px] max-lg:pb-[48px] max-md:pb-[40px]"}`} tabIndex={-1}>
-          {children}
-        </main>
-      </div>
+        <div className="ml-auto flex items-center gap-[10px] min-w-0">
+          {userEmail && (
+            <span className="inline-flex items-center gap-[7px] max-w-[180px] max-[1240px]:hidden px-1 text-ink-secondary text-[12px] max-md:hidden" title={userEmail}>
+              <span className="w-[7px] h-[7px] rounded-full bg-done-solid flex-none" aria-hidden="true" />
+              <span className="overflow-hidden text-ellipsis whitespace-nowrap">{userEmail}</span>
+            </span>
+          )}
+          <ThemeSelect />
+          {onLogout ? (
+            <Button type="button" variant="secondary" icon={<IconLogout size={15} />} onClick={onLogout}>
+              Keluar
+            </Button>
+          ) : (
+            <ButtonLink variant="secondary" href="/">Ringkasan</ButtonLink>
+          )}
+        </div>
+      </header>
+
+      <main id="main-content" className={`workspace-main flex-1 min-w-0 min-h-0 focus:outline-none ${containContentScroll ? "flex flex-col pb-[16px]" : "pb-[56px] max-lg:pb-[48px] max-md:pb-[40px]"}`} tabIndex={-1}>
+        {children}
+      </main>
     </div>
   );
 }
