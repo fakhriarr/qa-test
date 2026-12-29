@@ -1,6 +1,6 @@
 import "./only";
 import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
-import { BUG_HUNT_REPORT_TEMPLATE, bugHuntCallback, type BugHuntAuthorization,
+import { BUG_HUNT_REPORT_TEMPLATE, bugHuntCallback, type BugHuntAuthorization, type BugHuntCredential,
   type BugHuntProductionRun } from "../contracts/bug-hunt";
 import { parse } from "./boundary";
 import type { WebhookConfig } from "./config";
@@ -51,7 +51,7 @@ export function buildBugHuntPolicy(run: Pick<BugHuntProductionRun, "snapshot">, 
     instructionsCanOnlyRestrict: true };
 }
 export function buildBugHuntDispatch(origin: string, config: WebhookConfig, run: BugHuntProductionRun,
-  authorization?: BugHuntAuthorization | null, now = Date.now()) {
+  authorization?: BugHuntAuthorization | null, now = Date.now(), credential?: BugHuntCredential | null) {
   const callbackToken = bugHuntCallbackToken(config.callbackKeyMaterial, run.runId, run.snapshot.snapshotId);
   const timestamp = String(Math.floor(now / 1000)), deliveryId = "qa-bug-hunt:" + run.runId;
   const { brief, targets } = run.snapshot;
@@ -60,6 +60,8 @@ export function buildBugHuntDispatch(origin: string, config: WebhookConfig, run:
     environment: brief.environmentId, startUrl: brief.startUrl, focus: brief.focus, prohibitions: brief.prohibitions,
     instructions: brief.instructions, targets,
     policy: buildBugHuntPolicy(run, authorization),
+    // Opaque one-time envelope: relayed as-is, never stored or logged. Absent unless the user opted in.
+    ...(credential ? { credentials: { ...credential, expiresAt: new Date(now + 30 * 60_000).toISOString(), oneTime: true } } : {}),
     reportTemplate: BUG_HUNT_REPORT_TEMPLATE,
     callback: { url: origin + "/api/v1/callbacks/bug-hunt", token: callbackToken },
     reportUpload: { url: `${origin}/api/v1/callbacks/bug-hunt/runs/${run.runId}/report`, method: "PUT",
@@ -70,8 +72,9 @@ export function buildBugHuntDispatch(origin: string, config: WebhookConfig, run:
     "x-openbot-delivery-id": deliveryId, "x-openbot-signature": signOpenBotWebhook(config.webhookSecret, timestamp, deliveryId, bytes) } };
 }
 export async function sendBugHuntDispatch(origin: string, config: WebhookConfig, run: BugHuntProductionRun,
-  authorization?: BugHuntAuthorization | null, fetchImpl: typeof fetch = fetch): Promise<WebhookSendOutcome> {
-  const dispatch = buildBugHuntDispatch(origin, config, run, authorization);
+  authorization?: BugHuntAuthorization | null, fetchImpl: typeof fetch = fetch,
+  credential?: BugHuntCredential | null): Promise<WebhookSendOutcome> {
+  const dispatch = buildBugHuntDispatch(origin, config, run, authorization, Date.now(), credential);
   if (dispatch.bytes.length > 65536) return { outcome: "rejected", status: 413, code: "WEBHOOK_REJECTED", message: "Payload Bug Hunt melebihi 64 KiB." };
   try {
     const response = await fetchImpl(config.webhookUrl, { method: "POST", headers: dispatch.headers,

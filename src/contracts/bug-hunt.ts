@@ -32,6 +32,29 @@ const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const uuid = z.uuid();
 export const bugHuntIdempotencyKey = z.uuidv4();
 export const bugHuntRevision = z.strictObject({ revision });
+// One-time handoff envelope: browser-sealed for Jess, relayed opaquely. No plaintext field exists here.
+const base64 = (max: number) => z.string().min(1).max(max).regex(/^[A-Za-z0-9+/]+={0,2}$/, "Gunakan base64 standar.");
+const canonicalOrigin = z.url().refine(raw => {
+  try {
+    const u = new URL(raw);
+    return u.origin === raw && u.protocol === "https:" && !u.port && !u.username && !u.password && !u.search && !u.hash;
+  } catch { return false; }
+}, "Gunakan origin HTTPS kanonik tanpa userinfo, query, fragmen, atau port.");
+export const bugHuntCredential = z.strictObject({
+  version: z.literal(1),
+  envelopeId: z.uuid(),
+  keyId: z.string().regex(/^[0-9a-f]{8,32}$/i, "keyId harus 8-32 hex."),
+  alg: z.literal("RSA-OAEP-3072+A256GCM"),
+  origin: canonicalOrigin,
+  issuedAt: z.iso.datetime({ offset: true }),
+  wrappedKey: base64(512),
+  iv: base64(24),
+  ciphertext: base64(4096),
+}).refine(value => new TextEncoder().encode(JSON.stringify(value)).length <= 8192, "Envelope melebihi 8 KiB.");
+export type BugHuntCredential = z.infer<typeof bugHuntCredential>;
+export type BugHuntDispatchCredential = BugHuntCredential & { expiresAt: string; oneTime: true };
+export const bugHuntStartRequest = bugHuntRevision.extend({ credential: bugHuntCredential.optional() });
+export type BugHuntStartRequest = z.infer<typeof bugHuntStartRequest>;
 export const bugHuntBrief = z.strictObject({
   environmentId: text(200),
   startUrl: url,
@@ -171,6 +194,8 @@ export const BUG_HUNT_ERRORS = {
   EVENT_CONFLICT: 409, TERMINAL_CONFLICT: 409, INVALID_REQUEST: 400, HOST_NOT_ALLOWED: 403, ORIGIN_NOT_ALLOWED: 403,
   MACHINE_REQUEST_REQUIRED: 403, METHOD_NOT_ALLOWED: 405, MULTIPART_REQUIRED: 415, INVALID_MULTIPART: 400, BODY_TOO_LARGE: 413, INVALID_CALLBACK: 400, ARTIFACT_CONFLICT: 409, ARTIFACT_NOT_READY: 409,
   ARTIFACT_STORAGE_UNAVAILABLE: 503, ARTIFACT_INTEGRITY_FAILED: 503, INVALID_WORKBOOK: 422, HASH_MISMATCH: 422,
+  CREDENTIAL_HANDOFF_DISABLED: 409, CREDENTIAL_ORIGIN_MISMATCH: 422, CREDENTIAL_ENV_NOT_ALLOWED: 422,
+  CREDENTIAL_KEY_MISMATCH: 422, CREDENTIAL_EXPIRED: 422,
 } as const;
 export const BUG_HUNT_REPORT_TEMPLATE = {
   columns: BUG_HUNT_COLUMNS, headerRow: 1, maxBytes: 3145728, maxBugs: 500,
@@ -182,7 +207,7 @@ export const BUG_HUNT_REPORT_TEMPLATE = {
 // Policy v3: no origin registry or per-run opt-in. A run is "dummy_submit" for any non-production
 // environment and "readonly" for production or a legacy snapshot; the claim cannot raise that.
 export type BugHuntAuthorization = { mode: "dummy_submit" | "readonly"; origin: string | null };
-export const bugHuntDispatchCommand = z.strictObject({});
+export const bugHuntDispatchCommand = z.strictObject({ credential: bugHuntCredential.optional() });
 export const bugHuntReportUploadFields = z.strictObject({ file: z.instanceof(File), sha256: z.string().regex(/^[a-f0-9]{64}$/) });
 export type BugHuntCallbackResponse = { runId: string; status: BugHuntStatus; replay: boolean; applied: boolean };
 export type BugHuntUploadResponse = { artifact: BugHuntArtifact; replay: boolean };

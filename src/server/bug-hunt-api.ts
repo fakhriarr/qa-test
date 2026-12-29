@@ -2,13 +2,14 @@ import "./only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
-  BUG_HUNT_FIXTURE, bugHuntListRunsQuery, bugHuntFixtureResult, bugHuntIdempotencyKey, bugHuntRevision, createBugHuntDraft, replaceBugHuntDraft,
+  BUG_HUNT_FIXTURE, bugHuntDispatchCommand, bugHuntListRunsQuery, bugHuntFixtureResult, bugHuntIdempotencyKey, bugHuntRevision,
+  bugHuntStartRequest, createBugHuntDraft, replaceBugHuntDraft,
 } from "../contracts/bug-hunt";
 import { scanCommand } from "../contracts/hunt-scan";
 import { createSession } from "./auth";
 import { boundedBytes, parse, rawJsonBody, trustedRequest } from "./boundary";
 import { BugHuntFixtureStore } from "./bug-hunt";
-import { BugHuntPersistentStore, handleBugHuntMachine } from "./bug-hunt-persistence";
+import { assertBugHuntCredential, BugHuntPersistentStore, handleBugHuntMachine } from "./bug-hunt-persistence";
 import { bugHuntSha } from "./bug-hunt-xlsx";
 import { readConfig } from "./config";
 import { assert, Fault } from "./errors";
@@ -104,9 +105,16 @@ async function handleOwnedRequest(request: Request, url: URL, ownerId: string, s
     if (draft[2] === "runs") {
       assert(method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
       const key = parse(bugHuntIdempotencyKey, request.headers.get("idempotency-key")).toLowerCase();
-      const { revision } = await body(request, bugHuntRevision);
+      const { revision, credential } = await body(request, bugHuntStartRequest);
       requireSupportedRevision(store, revision);
-      const response = await store.start(ownerId, draftId, revision, key);
+      if (credential) {
+        assert(!(store instanceof BugHuntFixtureStore), 409, "CREDENTIAL_HANDOFF_DISABLED", "Serah kredensial tidak tersedia di mode fixture.");
+        // Origin and environment come from the draft this start would snapshot.
+        assertBugHuntCredential((await store.getDraft(ownerId, draftId)).brief, credential);
+      }
+      const response = store instanceof BugHuntFixtureStore
+        ? await store.start(ownerId, draftId, revision, key)
+        : await store.start(ownerId, draftId, revision, key, credential);
       return reply(response, response.replay ? 200 : 201);
     }
     if (method === "GET") return reply(await store.getDraft(ownerId, draftId));
@@ -121,8 +129,8 @@ async function handleOwnedRequest(request: Request, url: URL, ownerId: string, s
   if (!(store instanceof BugHuntFixtureStore)) {
     if (run[2] === "dispatch" || run[2] === "retry" || run[2] === "reconcile") {
       assert(method === "POST", 405, "METHOD_NOT_ALLOWED", "Gunakan POST.");
-      await body(request, z.strictObject({}));
-      return reply(await store.dispatch(ownerId, runId, run[2]));
+      const { credential } = await body(request, bugHuntDispatchCommand);
+      return reply(await store.dispatch(ownerId, runId, run[2], credential));
     }
     assert(!run[2] || run[2] === "report.xlsx", 404, "ROUTE_NOT_FOUND", "Endpoint tidak ditemukan.");
     assert(method === "GET", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");

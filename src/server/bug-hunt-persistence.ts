@@ -4,10 +4,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { bugHuntPublicUrl, bugHuntProductionBrief, scanImportSchema, type BugHuntBrief, type BugHuntDraft, type BugHuntScan,
   type BugHuntTarget, type BugHuntProductionRun, type BugHuntDispatchResponse, type BugHuntProductionStart,
-  type BugHuntRunList, type BugHuntAuthorization } from "../contracts/bug-hunt";
+  type BugHuntRunList, type BugHuntAuthorization, type BugHuntCredential } from "../contracts/bug-hunt";
 import { createPublicClient } from "./auth";
 import { boundedBytes, parse, rawJsonBody, trustedHost } from "./boundary";
-import { readConfig, readBugHuntWebhookConfig, type AppConfig } from "./config";
+import { readBugHuntCredentialConfig, readConfig, readBugHuntWebhookConfig, type AppConfig } from "./config";
 import { bugHuntSha, validateBugHuntReportXlsx } from "./bug-hunt-xlsx";
 import { bugHuntCallbackToken, bugHuntReportToken, bugHuntStorageCapability, requireBugHuntToken,
   sendBugHuntDispatch, verifyBugHuntCallback } from "./bug-hunt-webhook";
@@ -29,6 +29,28 @@ export function bugHuntPersistenceFault(error: { code?: string; message?: string
   const message = error.message && Object.hasOwn(messages, error.message) ? messages[error.message] : undefined;
   if (message && error.code === `PT${message[0]}`) return new Fault(message[0], error.message!, message[1]);
   return databaseFault(error);
+}
+
+// Validates the relayed envelope without opening it: shape comes from the contract, the rest needs only the
+// public key id, the snapshot brief and the clock. Errors carry a fixed message and never echo envelope data.
+export function assertBugHuntCredential(brief: Pick<BugHuntBrief, "startUrl" | "environmentId">,
+  credential: BugHuntCredential, now = Date.now()) {
+  const config = readBugHuntCredentialConfig();
+  if (!config) throw new Fault(409, "CREDENTIAL_HANDOFF_DISABLED", "Serah kredensial belum aktif di server.");
+  if (credential.keyId.toLowerCase() !== config.keyId) {
+    throw new Fault(422, "CREDENTIAL_KEY_MISMATCH", "Kunci enkripsi kredensial tidak dikenali server. Muat ulang halaman.");
+  }
+  const origin = new URL(brief.startUrl).origin;
+  if (credential.origin !== origin) {
+    throw new Fault(422, "CREDENTIAL_ORIGIN_MISMATCH", "Origin kredensial tidak sama dengan URL awal run ini.");
+  }
+  if (brief.environmentId === "production") {
+    throw new Fault(422, "CREDENTIAL_ENV_NOT_ALLOWED", "Serah kredensial belum diizinkan untuk environment production.");
+  }
+  const issued = Date.parse(credential.issuedAt);
+  if (!Number.isFinite(issued) || now - issued > 60 * 60_000 || issued - now > 5 * 60_000) {
+    throw new Fault(422, "CREDENTIAL_EXPIRED", "Envelope kredensial sudah kedaluwarsa. Masukkan login lagi.");
+  }
 }
 
 const found = <T>(row: T | null): T => {
@@ -359,12 +381,13 @@ export class BugHuntPersistentStore {
     return result;
   }
 
-  async start(ownerId: string, draftId: string, revision: number, key: string): Promise<BugHuntProductionStart> {
+  async start(ownerId: string, draftId: string, revision: number, key: string, credential?: BugHuntCredential): Promise<BugHuntProductionStart> {
     // Never lock a new snapshot when dispatch cannot be configured.
     readBugHuntWebhookConfig();
     const started = await this.rpc<BugHuntProductionStart>("qa_bug_hunt_start", { p_id: draftId, p_revision: revision, p_key: key });
+    // No new dispatch exists on a replay, so the envelope is ignored rather than sent twice.
     if (started.replay) return { ...started, deliveryStatus: (await this.getRun(ownerId, started.runId)).deliveryStatus };
-    const dispatched = await this.dispatch(ownerId, started.runId);
+    const dispatched = await this.dispatch(ownerId, started.runId, "dispatch", credential);
     return { ...started, status: dispatched.status, deliveryStatus: dispatched.deliveryStatus };
   }
 
@@ -386,8 +409,11 @@ export class BugHuntPersistentStore {
       ? { before: last.created_at, beforeId: last.run_id } : null };
   }
 
-  async dispatch(ownerId: string, runId: string, action: "dispatch" | "retry" | "reconcile" = "dispatch"): Promise<BugHuntDispatchResponse> {
+  async dispatch(ownerId: string, runId: string, action: "dispatch" | "retry" | "reconcile" = "dispatch",
+    credential?: BugHuntCredential): Promise<BugHuntDispatchResponse> {
     const webhook = readBugHuntWebhookConfig(), config = readConfig(), run = await this.getRun(ownerId, runId);
+    // Validate before claim so a bad envelope leaves delivery state untouched.
+    if (credential) assertBugHuntCredential(run.snapshot.brief, credential);
     const token = bugHuntCallbackToken(webhook.callbackKeyMaterial, runId, run.snapshot.snapshotId);
     const claim = await this.rpc<{ attemptId: string | null; replay: boolean; status: BugHuntProductionRun["status"];
       deliveryStatus: BugHuntProductionRun["deliveryStatus"]; authorization?: BugHuntAuthorization }>(
@@ -396,7 +422,7 @@ export class BugHuntPersistentStore {
         p_retry: action === "retry", p_reconcile: action === "reconcile" });
     if (claim.replay) return { runId, status: claim.status, deliveryStatus: claim.deliveryStatus, replay: true };
     // Permissions come from the claim (registry re-read inside the run lock), never from the brief.
-    const outcome = await sendBugHuntDispatch(config.origin, webhook, run, claim.authorization);
+    const outcome = await sendBugHuntDispatch(config.origin, webhook, run, claim.authorization, fetch, credential);
     return this.rpc<BugHuntDispatchResponse>("qa_bug_hunt_record_webhook_outcome", {
       p_run_id: runId, p_attempt_id: claim.attemptId, p_outcome: outcome.outcome,
       p_error_code: outcome.outcome === "rejected" ? outcome.code : null,
