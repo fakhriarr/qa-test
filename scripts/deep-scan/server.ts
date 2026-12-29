@@ -18,12 +18,15 @@ const legacyRequest = z.strictObject({ url: z.url() });
 
 /** Never logs: neither requests nor errors, because both can carry what the user typed. */
 export function createWorkerServer(jobs: Pick<ScanJobs, "execute" | "peek">, secret: string, tls?: { key: Buffer; cert: Buffer }) {
-  const recent = new Set<string>();
+  // Byte-identical retries (same signature) within 65 s get the stored answer instead of a second execution.
+  const recent = new Map<string, { at: number; body: string }>();
+  const replayTtl = 65_000;
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Content-Type", "application/json");
     try {
-      if (req.method !== "POST" || req.url !== "/v1/deep-scan" || req.headers["content-type"] !== "application/json") throw new Rejected(404);
+      if (req.method !== "POST" || req.url !== "/v1/deep-scan" ||
+          !/^application\/json\s*(?:;.*)?$/i.test(String(req.headers["content-type"] ?? ""))) throw new Rejected(404);
       const ts = String(req.headers["x-qa-deepscan-timestamp"] ?? "");
       const sig = String(req.headers["x-qa-deepscan-signature"] ?? "");
       if (!/^\d{10}$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 30 || !/^sha256=[0-9a-f]{64}$/.test(sig)) throw new Rejected(401);
@@ -45,11 +48,15 @@ export function createWorkerServer(jobs: Pick<ScanJobs, "execute" | "peek">, sec
       }
       const input = scanRequest.parse(json);
       if (input.command.action !== "poll") {
-        if (recent.has(sig)) throw new Rejected(409);
-        recent.add(sig);
-        setTimeout(() => recent.delete(sig), 65_000).unref();
+        const cached = recent.get(sig);
+        if (cached && Date.now() - cached.at < replayTtl) return void res.end(cached.body);
       }
-      res.end(JSON.stringify(await jobs.execute(input)));
+      const body = JSON.stringify(await jobs.execute(input));
+      if (input.command.action !== "poll") {
+        recent.set(sig, { at: Date.now(), body });
+        if (recent.size > 500) for (const [key, value] of recent) if (Date.now() - value.at >= replayTtl) recent.delete(key);
+      }
+      res.end(body);
     } catch (error) {
       res.statusCode = error instanceof Rejected ? error.status : 400;
       res.end("{}");

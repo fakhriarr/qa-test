@@ -29,6 +29,7 @@ memakai pemindaian cepat dan menandai hasilnya parsial.
 - Setelah login terbukti membuka halaman terkunci, scan yang sama berlanjut dengan jatah halaman dan waktu tambahan.
 - Sesi habis: scan dijeda untuk login ulang. Halaman yang memang tertutup untuk akun itu dicatat sebagai akses ditolak.
 - SSO, MFA, CAPTCHA, form tidak standar, form ke domain lain, atau tiga kali gagal: **Perlu login manual**.
+- `begin` yang diulang untuk scan yang sama mengembalikan state berjalan (bukan error), dan retry dengan signature identik dalam 65 detik memakai respons tersimpan tanpa menjalankan ulang.
 
 | Batas | Nilai |
 |---|---|
@@ -38,6 +39,7 @@ memakai pemindaian cepat dan menandai hasilnya parsial.
 | Waktu kerja | 120 detik + 120 detik setelah login (waktu mengisi form tidak dihitung) |
 | Menunggu login | 5 menit |
 | Laju | 1 halaman per 250 ms, 600 permintaan, 60 MB |
+| Scan aktif per pengguna | 2 sesi (pembatas per instance, TTL ±11 menit) |
 | Dashboard ditutup | sesi berakhir setelah 90 detik tanpa polling |
 
 ## Keamanan
@@ -46,7 +48,7 @@ memakai pemindaian cepat dan menandai hasilnya parsial.
 - **Sesi** hanya ada di browser context terisolasi. Context ditutup sebelum hasil tersedia, juga saat gagal atau dibatalkan.
 - **Hasil** tidak memuat label atau URL yang berisi username, password, isi cookie/storage, email, atau pola token; namanya diganti "Bagian N".
 - **Jaringan**: Chrome tidak punya jaringan sendiri. Setiap permintaan dicegat dan dikirim oleh `transport.ts` ke satu origin dan satu alamat IPv4 publik yang diperiksa di awal.
-- **Read-only**: hanya GET. Satu-satunya POST adalah form login yang tervalidasi, satu kali per percobaan, dan hanya bila isinya memuat password yang diketik worker. GET yang URL-nya menyerupai aksi (logout, hapus, update, dan lain-lain) tidak dikirim.
+- **Read-only**: hanya GET, termasuk stylesheet dan script; URL aset yang menyerupai aksi (misalnya `/logout` atau `/delete/1`) tidak diambil. Satu-satunya POST adalah form login yang tervalidasi, satu kali per percobaan, hanya ke action form itu (path dan query sama) atau XHR/fetch dengan path login-like, dan hanya bila isinya memuat password yang diketik worker. POST lain diabaikan tanpa memakai jatah percobaan.
 
 ## Keterbatasan
 

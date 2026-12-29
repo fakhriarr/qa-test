@@ -8,7 +8,7 @@ import { Tab, type View } from "./render";
 import { type Connection, Limit, loginLike, pageUrl, parseUrl, PinnedSite, readable, Secrets, tokenLike } from "./transport";
 
 const credentials = z.strictObject({ user: z.string().min(1).max(160), password: z.string().min(1).max(192) });
-export const limits = { pages: 25, depth: 4, urls: 300, childrenPerType: 8, targets: 100, duration: 120_000, loginWait: 300_000, attempts: 3 };
+export const limits = { pages: 25, depth: 4, urls: 300, childrenPerType: 8, targets: 100, duration: 120_000, loginWait: 300_000, attempts: 3, requests: 600 };
 export type Limits = typeof limits;
 
 type Item = { url: URL; depth: number };
@@ -76,7 +76,7 @@ export class Crawl {
     this.startHref = new URL(input.url).href;
     this.state = { scanId: input.command.scanId, revision: input.command.revision, status: "running",
       stats: { discovered: 0, visited: 0, skipped: 0 }, reasons: [], targets: [] };
-    this.site = new PinnedSite(this.origin, context, connection, this.stop.signal);
+    this.site = new PinnedSite(this.origin, context, connection, this.stop.signal, max.requests);
     this.tab = new Tab(context, this.site, this.secrets);
     this.pagesLeft = max.pages;
     this.budget = new Budget(max.duration, () => void this.end("duration"));
@@ -120,6 +120,12 @@ export class Crawl {
     if (isUrl) try { clear = decodeURIComponent(text); } catch { return true; }
     return tokenLike(clear) || this.secrets.has(clear, isUrl) || this.held.cookies.some(value => clear.includes(value)) ||
       !isUrl && this.held.storage.some(value => clear.includes(value));
+  }
+
+  /** A label naming an account or a secret is replaced, never reported, in both full scans and peek(). */
+  private neutralLabel(label: string, fallback: string, index: number, seen?: Set<string>) {
+    const shown = label.trim();
+    return !shown || /\S@\S/.test(shown) || this.sensitive(shown) || seen?.has(shown) ? `${fallback} ${index + 1}` : shown;
   }
 
   /** Session values change while scanning, so they are looked up right before anything is written down. */
@@ -199,9 +205,7 @@ export class Crawl {
       if (list.length > this.max.childrenPerType) this.warn("inventory");
       const labels = new Set<string>();
       list.slice(0, this.max.childrenPerType).forEach(({ label, locator }, index) => {
-        // Headings help to choose a candidate, unless they show an account or anything secret.
-        let shown = label.trim();
-        if (!shown || /\S@\S/.test(shown) || this.sensitive(shown) || labels.has(shown)) shown = `${fallback} ${index + 1}`;
+        const shown = this.neutralLabel(label, fallback, index, labels);
         labels.add(shown);
         children.push({ kind, label: shown, locator: locator && !this.sensitive(locator) ? locator : null });
       });
@@ -295,8 +299,12 @@ export class Crawl {
     this.state.status = "running";
     this.wait.stop();
     this.budget.run();
-    const verdict = await this.signIn(key, envelope);
+    const verdict = await this.signIn(key, envelope).catch(error => {
+      if (error instanceof Limit) return this.end("requests").then(() => null);
+      throw error;
+    });
     if (this.closed) return;
+    if (verdict === null) return;
     if (verdict === "manual") {
       this.entrance = undefined;
       return this.pause("required");
@@ -462,12 +470,16 @@ export class Crawl {
       if (result.mode === "skip" || !result.view) return null;
       const url = new URL(result.url.href);
       url.search = "";
+      const sections = result.view.sections.filter(section => section.locator).slice(0, 9);
+      const dialogs = result.view.dialogs.slice(0, 9);
       return {
         finalUrl: url.href, hasPasswordField: result.mode === "login",
         links: result.view.links.filter(raw => "url" in pageUrl(raw, url.href, this.origin)).slice(0, 100),
-        sections: result.view.sections.flatMap(({ label, locator }) => locator ? [{ label: label || "section", locator, url: url.href }] : []),
-        popups: result.view.dialogs.map(({ label, locator }) =>
-          ({ label: label || "Dialog", parentUrl: url.href, triggerLabel: null, triggerSelector: null, locator })),
+        // Same neutral naming as record(): an email or token must not reach Generate Test Case.
+        sections: sections.map(({ label, locator }, index) =>
+          ({ label: this.neutralLabel(label, "Bagian", index), locator: locator!, url: url.href })),
+        popups: dialogs.map(({ label, locator }, index) =>
+          ({ label: this.neutralLabel(label, "Dialog", index), parentUrl: url.href, triggerLabel: null, triggerSelector: null, locator })),
         warnings: [],
       };
     } finally {

@@ -8,6 +8,7 @@ import type { BugHuntScan, BugHuntTarget } from "../src/contracts/bug-hunt";
 import type { BugHuntPersistentStore } from "../src/server/bug-hunt-persistence";
 import { callDeepScanWorker, readDeepScanConfig } from "../src/server/discovery";
 import { deepScan, mergeImported } from "../src/server/hunt-scan";
+import { Fault } from "../src/server/errors";
 import type { Limits } from "../scripts/deep-scan/crawl";
 import { ScanJobs } from "../scripts/deep-scan/jobs";
 import { createWorkerServer, launchBrowser } from "../scripts/deep-scan/server";
@@ -78,10 +79,31 @@ test("api: an unreachable worker falls back to the quick scan and says so", asyn
   }
 });
 
+test("deep scan quota: two active sessions per owner, then 429 SCAN_BUSY; other owners still begin", async t => {
+  const saved = { ...process.env };
+  Object.assign(process.env, { QA_DEEP_SCAN_URL: "http://127.0.0.1:9", QA_DEEP_SCAN_SECRET: "s".repeat(32) });
+  t.after(() => { process.env = saved; });
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    const { command } = JSON.parse(String(init?.body)) as { command: { scanId: string; revision: number } };
+    return Response.json({ scanId: command.scanId, revision: command.revision, status: "running",
+      stats: { discovered: 0, visited: 0, skipped: 0 }, reasons: [], targets: [] });
+  });
+  const store = { scanScope: async () => ({ revision: 1, origin, startUrl: origin + "/" }) } as unknown as BugHuntPersistentStore;
+  const owner = "quota-" + randomUUID(), other = "quota-" + randomUUID();
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  const begin = (who: string, scanId: string) => deepScan(store, who, "draft", { action: "begin", revision: 1, scanId });
+  await begin(owner, ids[0]);
+  await begin(owner, ids[1]);
+  await assert.rejects(begin(owner, ids[2]), (error: Fault) => error.status === 429 && error.code === "SCAN_BUSY");
+  await begin(other, ids[2]);
+  await deepScan(store, owner, "draft", { action: "cancel", revision: 1, scanId: ids[0] });
+  await begin(owner, ids[2]);
+});
+
 describe("Deep Scan in real Chrome against a local HTTPS site", chrome, () => {
   let browser: Browser, site: Awaited<ReturnType<typeof startSite>>;
   const open: ScanJobs[] = [];
-  before(async () => { [browser, site] = await Promise.all([launchBrowser(), startSite()]); });
+  before(async () => { [browser, site] = await Promise.all([launchBrowser(process.env.QA_TEST_CHROME_PATH), startSite()]); });
   after(async () => {
     await Promise.all(open.map(jobs => jobs.shutdown()));
     assert.equal(browser.contexts().length, 0, "every isolated context is closed");
@@ -249,6 +271,46 @@ describe("Deep Scan in real Chrome against a local HTTPS site", chrome, () => {
     assert.ok((await waited.plain("poll")).reasons.includes("waited"));
   });
 
+  test("assets whose URL looks like an action are never fetched, real assets still load", async () => {
+    const done = await scan("/assets").begin();
+    assert.equal(done.status, "finished");
+    assert.ok(site.log.includes("GET /app.css") && site.log.includes("GET /app.js"), "real assets still load");
+    assert.ok(!site.log.some(line => /GET \/(?:logout|delete\/1)/.test(line)), site.log.join("|"));
+  });
+
+  test("a script POST that carries the password is not the login; the validated form still is", async () => {
+    const job = scan("/leak");
+    const wall = await job.begin();
+    assert.equal(wall.status, "login");
+    const done = await job.login(wall);
+    assert.equal(done.status, "finished");
+    assert.ok(pages(done).includes("/private"));
+    assert.ok(site.log.includes("POST /session"), "the form action is submitted");
+    assert.ok(!site.log.some(line => /^POST \/(?:collect|leak)/.test(line)), site.log.join("|"));
+    clean(job.seen);
+  });
+
+  test("peek hides headings that show an email or a token", async () => {
+    const deep = await worker().peek(origin + "/peek");
+    assert.ok(deep);
+    assert.deepEqual(deep.sections.map(section => section.label), ["Publik", "Bagian 2", "Bagian 3", "Normal"]);
+  });
+
+  test("the request cap ends the scan with the requests reason", async () => {
+    const limited = await scan("/", worker({ requests: 2 })).begin();
+    assert.equal(limited.status, "finished");
+    assert.ok(limited.reasons.includes("requests"), limited.reasons.join("|"));
+  });
+
+  test("a repeated begin returns the same session instead of 409", async () => {
+    const job = scan("/private");
+    const first = await job.plain("begin");
+    const again = await job.plain("begin");
+    assert.deepEqual([again.scanId, again.revision], [first.scanId, 1]);
+    assert.ok(!["finished", "cancelled"].includes(again.status), again.status);
+    await job.plain("cancel");
+  });
+
   test("signed HTTP worker: the dashboard code path, replay protection and the older request shape", async t => {
     const secret = "k".repeat(40), saved = { ...process.env };
     const output: string[] = [];
@@ -297,6 +359,28 @@ describe("Deep Scan in real Chrome against a local HTTPS site", chrome, () => {
     };
     assert.equal((await send("{}", "wrong-secret")).status, 401);
     assert.equal((await send("{}")).status, 400);
+    // Content-Type may carry parameters; another type is refused.
+    const signed = (body: string, ts: string, type = "application/json") => fetch(url + "/v1/deep-scan", { method: "POST",
+      headers: { "content-type": type, "x-qa-deepscan-timestamp": ts,
+        "x-qa-deepscan-signature": "sha256=" + createHmac("sha256", secret).update(ts + "." + body).digest("hex") }, body });
+    const now = String(Math.floor(Date.now() / 1000)), legacyBody = JSON.stringify({ url: origin + "/docs" });
+    assert.equal((await signed(legacyBody, now, "application/json; charset=utf-8")).status, 200);
+    assert.equal((await signed(legacyBody, now, "text/plain")).status, 404);
+
+    // A begin retried byte-for-byte and once with a fresh timestamp both return a usable state, never 409.
+    const scanId = randomUUID(), scope = "e".repeat(64);
+    const begin = JSON.stringify({ scope, url: origin + "/about", command: { action: "begin", scanId, revision: 1 } });
+    const first = await signed(begin, now), replay = await signed(begin, now);
+    assert.equal(first.status, 200);
+    const firstText = await first.text();
+    assert.equal(await replay.text(), firstText);
+    const retried = await signed(begin, String(Number(now) + 1));
+    assert.equal(retried.status, 200);
+    const state = scanUpdate.parse(await retried.json());
+    assert.deepEqual([state.scanId, state.revision], [scanId, 1]);
+    const cancel = JSON.stringify({ scope, url: origin + "/about", command: { action: "cancel", scanId, revision: 1 } });
+    assert.equal((await signed(cancel, String(Number(now) + 2))).status, 200);
+
     const older = await callDeepScanWorker(origin + "/");
     assert.ok(older?.links.includes(origin + "/docs"), JSON.stringify(older));
   });

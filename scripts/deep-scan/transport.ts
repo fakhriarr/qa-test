@@ -108,7 +108,7 @@ export class PinnedSite {
     const post = kind === "login";
     if (url.origin !== this.origin || url.username || url.password) throw new Error("origin");
     if (post ? !this.granted || init.body === undefined : init.body !== undefined) throw new Error("method");
-    if (!post && kind !== "asset" && !readable(url)) throw new Error("action");
+    if (!post && !readable(url)) throw new Error("action");
     if (Object.keys(init.headers ?? {}).some(name => /^x-(?:http-)?method/i.test(name))) throw new Error("method");
     if (post) this.granted = false;
     const cached = kind === "asset" ? this.cache.get(url.href) : undefined;

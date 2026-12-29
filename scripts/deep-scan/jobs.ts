@@ -49,7 +49,14 @@ export class ScanJobs {
     const { command, scope, url } = input;
     const id = command.scanId;
     if (command.action === "begin") {
-      if (this.jobs.has(id)) throw new Rejected(409);
+      const current = this.jobs.get(id);
+      if (current) {
+        // A retried begin (same scan, same scope/address/revision) must hand back the running state, not fail.
+        if (current.crawl.input.scope !== scope || current.crawl.input.url !== url ||
+            current.crawl.input.command.revision !== command.revision) throw new Rejected(409);
+        current.touched = Date.now();
+        return structuredClone(current.crawl.state);
+      }
       for (const [other, job] of this.jobs) {
         if (job.crawl.input.scope !== scope) continue;
         this.jobs.delete(other);

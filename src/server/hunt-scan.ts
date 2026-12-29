@@ -15,6 +15,31 @@ const refusals: Record<number, [number, string, string]> = {
   429: [429, "SCAN_BUSY", "Worker sedang penuh. Coba lagi beberapa saat."],
 };
 
+// In-process quota, best effort: the dashboard runs as one instance today, so a restart or a second
+// instance forgets these entries and the worker's own session limit still applies. Entries live in
+// memory only, never in a row or a log.
+const activeScans = new Map<string, Map<string, number>>();
+const scanQuota = { max: 2, ttl: 11 * 60_000 };
+function claimScan(ownerId: string, scanId: string) {
+  const now = Date.now(), sessions = activeScans.get(ownerId) ?? new Map<string, number>();
+  for (const [id, expires] of sessions) if (expires <= now) sessions.delete(id);
+  if (!sessions.has(scanId) && sessions.size >= scanQuota.max) {
+    throw new Fault(429, "SCAN_BUSY", "Terlalu banyak scan aktif. Tunggu salah satu selesai.");
+  }
+  sessions.set(scanId, now + scanQuota.ttl);
+  activeScans.set(ownerId, sessions);
+}
+function touchScan(ownerId: string, scanId: string) {
+  const sessions = activeScans.get(ownerId);
+  if (sessions?.has(scanId)) sessions.set(scanId, Date.now() + scanQuota.ttl);
+}
+function releaseScan(ownerId: string, scanId: string) {
+  const sessions = activeScans.get(ownerId);
+  if (!sessions) return;
+  sessions.delete(scanId);
+  if (!sessions.size) activeScans.delete(ownerId);
+}
+
 export async function advanceScan(owner: string, draft: string, startUrl: string, command: ScanCommand): Promise<ScanUpdate> {
   const url = new URL(startUrl).href;
   const config = readDeepScanConfig();
@@ -71,23 +96,35 @@ export function mergeImported(update: ScanUpdate, imported: BugHuntScan | null):
 export async function deepScan(store: BugHuntPersistentStore, ownerId: string, draftId: string, command: ScanCommand): Promise<ScanUpdate> {
   const { revision, scanId } = command;
   const { startUrl } = await store.scanScope(draftId, revision);
+  // Only a fresh begin reserves a slot; later steps refresh the same one. The quick fallback is not a session.
+  if (command.action === "begin") claimScan(ownerId, scanId);
+  else touchScan(ownerId, scanId);
   let update: ScanUpdate;
   try {
     update = await advanceScan(ownerId, draftId, startUrl, command);
   } catch (error) {
-    if (command.action !== "begin" || !(error instanceof Fault) || error.code !== "SCAN_UNAVAILABLE") throw error;
+    if (command.action !== "begin" || !(error instanceof Fault) || error.code !== "SCAN_UNAVAILABLE") {
+      releaseScan(ownerId, scanId);
+      throw error;
+    }
     // Without a worker the earlier quick scan still gives the user something to start from.
+    releaseScan(ownerId, scanId);
     const quick = await store.scan(ownerId, draftId, revision);
     const visited = quick.targets.length ? 1 : 0;
     const discovered = Math.max(visited, quick.targets.filter(item => item.kind === "page").length);
     return { scanId, revision, status: "finished", targets: quick.targets, reasons: ["fallback"],
       stats: { discovered, visited, skipped: discovered - visited } };
   }
-  if (command.action === "cancel") return update;
+  if (update.status === "finished" || update.status === "cancelled") releaseScan(ownerId, scanId);
+  if (command.action === "cancel") {
+    releaseScan(ownerId, scanId);
+    return update;
+  }
   try {
     assert((await store.scanScope(draftId, revision)).startUrl === startUrl, 409, "REVISION_CONFLICT", "Draf berubah saat scan berlangsung.");
   } catch (error) {
     await advanceScan(ownerId, draftId, startUrl, { action: "cancel", revision, scanId }).catch(() => {});
+    releaseScan(ownerId, scanId);
     throw error;
   }
   return update.status === "finished" ? mergeImported(update, await store.importedInventory(startUrl, revision)) : update;

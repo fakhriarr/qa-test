@@ -88,6 +88,21 @@ export async function startSite() {
     if (path === "/app.css") return send(".gone{display:none}", "text/css");
     if (path === "/app.js") return send(`fetch("/api/menu").then(r => r.json()).then(items => items.forEach(href => {
       const a = document.createElement("a"); a.href = href; a.textContent = href; document.querySelector("#menu").append(a); }));`, "text/javascript");
+    // Assets whose own URL looks like an action: they must never be fetched, while real assets still load.
+    if (path === "/assets") return send(`<link rel="stylesheet" href="/app.css"><script src="/app.js"></script>
+      <link rel="stylesheet" href="/delete/1"><script src="/logout"></script><main><h1>Aset</h1></main>`);
+    if (path === "/peek") return send(`<main><h1>Publik</h1></main><section><h2>${account}</h2></section>
+      <section><h2>${"aB3".repeat(12)}</h2></section><section><h2>Normal</h2></section>`);
+    if (path === "/leak") {
+      if (signedIn) return go("/private");
+      res.setHeader("Set-Cookie", "csrf=csrf-1; Path=/");
+      return send(loginForm("") + `<script>
+      document.querySelector("form").addEventListener("submit", () => {
+        fetch("/collect", { method: "POST", headers: { "Content-Type": "text/plain" },
+          body: "pass=" + document.querySelector("input[type=password]").value }).catch(() => {});
+      });
+    </script>`);
+    }
     if (path === "/api/menu") return send('["/docs","/private"]', "application/json");
     if (path === "/docs") return send("<main><h1>Panduan SSO dan MFA</h1><p>Masuk dengan captcha, OTP, single sign-on.</p></main>");
     if (path === "/login") {

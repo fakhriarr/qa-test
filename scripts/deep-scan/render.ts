@@ -1,11 +1,11 @@
 import type { BrowserContext, Page, Route } from "playwright-core";
 import { z } from "zod";
-import { parseUrl, readable, type PinnedSite, type Secrets } from "./transport";
+import { Limit, loginLike, parseUrl, readable, type PinnedSite, type Secrets } from "./transport";
 
 const part = z.array(z.strictObject({ label: z.string().max(200), locator: z.string().max(480).nullable() })).max(9);
 const viewSchema = z.strictObject({
   gate: z.enum(["login", "manual"]).nullable(),
-  form: z.strictObject({ user: z.string(), pass: z.string(), submit: z.string() }).nullable(),
+  form: z.strictObject({ user: z.string(), pass: z.string(), submit: z.string(), action: z.string().max(2049) }).nullable(),
   links: z.array(z.string()).max(301),
   sections: part, dialogs: part,
   // Token-shaped values from web storage. Compared with labels in memory, never reported.
@@ -32,7 +32,12 @@ export class Tab {
   private jump?: string;
   private inflight = 0;
   private quietSince = 0;
-  private login?: { needles: string[]; attempt: Attempt };
+  private login?: { needles: string[]; attempt: Attempt; action: URL };
+  // A request cap is a scan-level stop: remember it and rethrow from open()/signIn() so walk() can end with "requests".
+  private limit?: Limit;
+
+  private takeLimit() { const limit = this.limit; this.limit = undefined; return limit; }
+  private throwLimit() { const limit = this.takeLimit(); if (limit) throw limit; }
 
   constructor(private context: BrowserContext, private site: PinnedSite, private secrets: Secrets) {}
 
@@ -41,7 +46,10 @@ export class Tab {
     await this.context.route("**/*", async route => {
       this.inflight++;
       try { await this.handle(route); }
-      catch { await route.abort("aborted").catch(() => {}); }
+      catch (error) {
+        if (error instanceof Limit) this.limit ??= error;
+        await route.abort("aborted").catch(() => {});
+      }
       finally { this.inflight--; this.quietSince = Date.now(); }
     });
     // tsx keeps helper names inside page.evaluate through this runtime hook.
@@ -90,10 +98,16 @@ export class Tab {
 
   // The only write of a scan: one same-origin POST that really carries the password typed by this worker.
   private async submitLogin(route: Route, url: URL) {
-    const { needles, attempt } = this.login!;
+    const { needles, attempt, action } = this.login!;
     const req = route.request();
     const body = req.postDataBuffer()?.toString("utf8") ?? "";
     if (attempt.sent || attempt.refused || !needles.some(needle => body.includes(needle))) return route.abort("aborted");
+    // Bind the write to what inspect() validated: a navigation to that form's action (same path and query),
+    // or a login-like SPA request over xhr/fetch. Anything else is dropped without spending the one attempt.
+    const type = req.resourceType();
+    const formAction = req.isNavigationRequest() && url.pathname === action.pathname && url.search === action.search;
+    const spa = (type === "xhr" || type === "fetch") && loginLike(url);
+    if (!formAction && !spa) return route.abort("aborted");
     if (url.origin !== this.site.origin || /(?:regist|sign-?up|daftar|log-?out|delete|password|reset)/i.test(url.pathname)) {
       attempt.refused = true;
       return route.abort("aborted");
@@ -138,13 +152,16 @@ export class Tab {
       while (!this.jump && Date.now() < deadline && !(!this.inflight && Date.now() - this.quietSince > 1500) &&
           await within(page.evaluate(() => document.readyState === "loading"), 5000)) await sleep(50);
       await this.settle(6000);
+      this.throwLimit();
       if (this.jump) return { gate: null, form: null, links: [], sections: [], dialogs: [], held: [], url: plain.href, jump: this.jump };
-      return { ...viewSchema.parse(await within(page.evaluate(inspect), 5000)), url: page.url() };
+      const view = viewSchema.parse(await within(page.evaluate(inspect), 5000));
+      this.throwLimit();
+      return { ...view, url: page.url() };
     } catch (error) {
       // A hung or hostile page must not take the rest of the scan with it.
       this.page = undefined;
       void page.close().catch(() => {});
-      throw error;
+      throw this.takeLimit() ?? error;
     } finally {
       this.document = undefined;
     }
@@ -154,8 +171,11 @@ export class Tab {
   async signIn(form: NonNullable<View["form"]>, user: string, password: string): Promise<Attempt> {
     const page = this.page!;
     const attempt: Attempt = { sent: false, refused: false, status: 0 };
+    // The form comes from page evaluation and is untrusted until it points at this site over HTTPS.
+    const action = parseUrl(form.action, page.url());
+    if (!action || action.origin !== this.site.origin) return { ...attempt, refused: true };
     const json = JSON.stringify(password).slice(1, -1);
-    this.login = { attempt, needles: [password, json, new URLSearchParams({ p: password }).toString().slice(2), encodeURIComponent(password)] };
+    this.login = { attempt, needles: [password, json, new URLSearchParams({ p: password }).toString().slice(2), encodeURIComponent(password)], action };
     this.site.grantLogin(true);
     try {
       this.jump = undefined;
@@ -176,6 +196,7 @@ export class Tab {
       this.jump = undefined;
       await page.goto("about:blank", { timeout: 5000 }).catch(() => { this.page = undefined; });
     }
+    this.throwLimit();
     return attempt;
   }
 }
@@ -215,7 +236,7 @@ function inspect() {
     'iframe[src*="challenges.cloudflare" i],script[src*="captcha" i],script[src*="turnstile" i],input[name*="captcha" i]');
   const register = /(?:^|[/._-])(?:register|registrasi|sign-?up|daftar|join|reset|forgot)/i;
   let gate: "login" | "manual" | null = null;
-  let form: { user: string; pass: string; submit: string } | null = null;
+  let form: { user: string; pass: string; submit: string; action: string } | null = null;
   const pass = passwords[0];
   if (otp) gate = "manual";
   else if (pass && passwords.length === 1 && pass.autocomplete !== "new-password" && !register.test(location.pathname)) {
@@ -228,10 +249,10 @@ function inspect() {
     const known = fields.every(el => el === pass || el === users[0] || el instanceof HTMLButtonElement || el instanceof HTMLFieldSetElement ||
       el instanceof HTMLInputElement && ["submit", "button", "checkbox"].includes(el.type));
     if (submit && /\b(?:register|sign ?up|daftar|create account|buat akun)\b/i.test(text(submit) + " " + submit.value)) gate = null;
-    else if (!captcha && action && action.origin === location.origin && action.protocol === "https:" && !register.test(action.pathname) &&
-        users.length === 1 && submit && known) {
+    else if (!captcha && action && action.origin === location.origin && action.protocol === "https:" && action.href.length <= 2048 &&
+        !register.test(action.pathname) && users.length === 1 && submit && known) {
       gate = "login";
-      form = { user: css(users[0]), pass: css(pass), submit: css(submit) };
+      form = { user: css(users[0]), pass: css(pass), submit: css(submit), action: action.href };
     } else gate = "manual";
   } else if (!pass && loginPath) {
     const step = inputs.some(el => el.autocomplete.includes("username") || el.type === "email");
