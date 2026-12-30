@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/affect/button";
 import { Spinner } from "@/components/affect/spinner";
 import { TextField } from "@/components/affect/text-field";
@@ -28,8 +28,9 @@ async function seal(publicKey: string, clear: Uint8Array<ArrayBuffer>) {
   return btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.encrypt({ name: "RSA-OAEP" }, key, clear))));
 }
 
-function LoginForm({ publicKey, origin, reason, decide }: {
+function LoginForm({ publicKey, origin, reason, decide, children }: {
   publicKey: string; origin: string; reason: ScanUpdate["reason"]; decide: (choice: ScanDecision) => void;
+  children: ReactNode;
 }) {
   // Uncontrolled on purpose: the values never enter the draft, a request body or a form submission.
   const user = useRef<HTMLInputElement>(null);
@@ -79,8 +80,9 @@ function LoginForm({ publicKey, origin, reason, decide }: {
         <TextField ref={pass} label="Password" type="password" autoComplete="off"
           required maxLength={192} disabled={busy} onKeyDown={onKeyDown} />
       </div>
-      <div className="mt-[14px]">
-        <Button type="button" variant="primary" disabled={busy} onClick={() => void submit()}>Login dan lanjutkan scan</Button>
+      <div className="mt-[14px] flex flex-wrap gap-[8px]">
+        <Button type="button" variant="primary" disabled={busy} onClick={() => void submit()}>Login dan Lanjutkan Scan</Button>
+        {children}
       </div>
     </div>
   );
@@ -94,8 +96,18 @@ export function ScanProgressPanel({ update, origin, decide, cancel }: {
 }) {
   const login = update?.status === "login" && update.publicKey;
   const manual = update?.status === "manual";
+  const actions = (
+    <>
+      {(login || manual) && (
+        <Button type="button" variant="secondary" onClick={() => decide({ action: "finish" })}>
+          {login ? "Lewati login" : "Pakai hasil saat ini"}
+        </Button>
+      )}
+      <Button type="button" variant="destructive" className="scan-cancel" onClick={cancel}>Batalkan Scan</Button>
+    </>
+  );
   return (
-    <section className={`banner ${login || manual ? "banner-warn" : "banner-info"}`} aria-label="Progres Deep Scan">
+    <section className={`banner transition-colors has-[.scan-cancel:hover]:border-danger-border has-[.scan-cancel:hover]:bg-danger-soft ${login || manual ? "banner-warn" : "banner-info"}`} aria-label="Progres Deep Scan">
       <div role="status">
         <strong className="inline-flex items-center gap-[8px]">
           {!login && !manual && <Spinner size={14} />}
@@ -111,15 +123,13 @@ export function ScanProgressPanel({ update, origin, decide, cancel }: {
           Pakai hasil yang sudah ada, lalu tambahkan target manual atau gunakan QA Scan Import dari browser yang sudah login.
         </p>
       )}
-      {login && <LoginForm key={login} publicKey={login} origin={origin} reason={update.reason} decide={decide} />}
-      <div className="flex flex-wrap gap-[8px] mt-[12px]">
-        {(login || manual) && (
-          <Button type="button" variant="secondary" onClick={() => decide({ action: "finish" })}>
-            {login ? "Lewati login, pakai hasil saat ini" : "Pakai hasil saat ini"}
-          </Button>
-        )}
-        <Button type="button" variant="secondary" onClick={cancel}>Batalkan scan</Button>
-      </div>
+      {login ? (
+        <LoginForm key={login} publicKey={login} origin={origin} reason={update.reason} decide={decide}>
+          {actions}
+        </LoginForm>
+      ) : (
+        <div className="mt-[12px] flex flex-wrap gap-[8px]">{actions}</div>
+      )}
     </section>
   );
 }

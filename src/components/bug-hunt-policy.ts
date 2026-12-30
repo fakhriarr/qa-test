@@ -23,9 +23,7 @@ export const focusDescription: Record<BugHuntFocus, string> = {
 };
 
 export const LOGIN_GATED_COPY =
-  "Halaman di balik login: jika formulir login muncul saat scan, isi di sana; sesi ditutup saat scan selesai. " +
-  "Jika tidak, tambahkan target manual atau gunakan QA Scan Import. " +
-  "Jangan masukkan username, password, token, atau cookie ke draf atau target manual.";
+  "Jika formulir login muncul saat scan, isi di sana. Jangan masukkan username, password, token, atau cookie ke draf atau target manual."
 
 export { BUG_HUNT_CREDENTIALS_MESSAGE };
 

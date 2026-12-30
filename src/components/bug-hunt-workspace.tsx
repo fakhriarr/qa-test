@@ -698,11 +698,6 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                   </div>
                 </div>
 
-                <Button type="button" variant="primary" size="lg" onClick={scan}
-                  disabled={editorLocked || !brief.startUrl.trim()}>
-                  Scan target
-                </Button>
-
                 {targets.length > 0 && (
                   <p className="banner banner-info mb-0">
                     Saat ini ada <strong>{targets.length} target</strong> tersimpan untuk URL ini. Mengubah URL awal atau environment akan mereset daftar target.
