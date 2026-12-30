@@ -21,9 +21,14 @@ import { TextArea } from "@/components/affect/text-area";
 import { Badge } from "@/components/affect/badge";
 import { apiRequest, errorText, HttpError } from "@/components/api-client";
 import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-import";
+import {
+  addManualScopeItem, draftScopeItems, editScopeItem, MAX_SCOPE_URLS, mergeScopeItems, RESET_PENDING_MESSAGE,
+  scopeResetPending, scopeSourceLabel, selectedScopeUrls, toggleScopeItem, type ScopeItem,
+} from "@/components/request-scope";
 import DashboardShell from "@/components/dashboard-shell";
 import {
   IconClock,
+  IconPlus,
   IconSpreadsheet,
 } from "@/components/icons";
 import type { SessionContext } from "@/components/session-gate";
@@ -67,34 +72,14 @@ function accessNotesIssue(value: string): string | null {
   return null;
 }
 
-function canonicalHref(value: string): string | null {
-  try {
-    return new URL(value).href;
-  } catch {
-    return null;
-  }
-}
-
-function resolveManualScopeUrl(raw: string, target: string): { url?: string; error?: string } {
-  const value = raw.trim();
-  if (!value) return {};
-  let candidate = value;
-  if (value.startsWith("#")) {
-    const base = target.trim();
-    if (!requestUrl.safeParse(base).success) {
-      return { error: "Isi URL target yang valid di langkah pertama sebelum menambah anchor seperti #fitur." };
-    }
-    candidate = `${new URL(base).href}${value}`;
-  }
-  if (!scopeUrl.safeParse(candidate).success) {
-    return { error: "URL cakupan harus HTTP(S) lengkap (boleh memakai #anchor nonkosong tanpa kredensial), atau tulis #anchor bila URL target sudah valid." };
-  }
-  return { url: new URL(candidate).href };
-}
-
 type PendingDraft = { key: string; data: DraftData };
 type PendingSubmit = { draftId: string; revision: number };
 type Notice = { kind: "info" | "error"; text: string } | null;
+
+function stepTargetFor(field: string) {
+  if (field === "targetUrl" || field === "environment" || field === "accessRequiresLogin" || field === "accessNotes") return 0;
+  return field === "scopeUrls" ? 1 : 2;
+}
 
 export default function RequestWizard({ draftId: initialDraftId, context }: { draftId?: string; context: SessionContext }) {
   const router = useRouter();
@@ -107,7 +92,12 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
   const [targetUrl, setTargetUrl] = useState("");
   const [environment, setEnvironment] = useState<Submission["environment"]>("staging");
-  const [scopeUrls, setScopeUrls] = useState<string[]>([]);
+  const [scopeItems, setScopeItems] = useState<ScopeItem[]>([]);
+  const [scopeContext, setScopeContext] = useState<{ targetUrl: string; environment: Submission["environment"] } | null>(null);
+  const [scopeError, setScopeError] = useState("");
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editValue, setEditValue] = useState("");
+  const [editError, setEditError] = useState("");
   const [criteria, setCriteria] = useState<string[]>([""]);
   const [suggestions, setSuggestions] = useState("");
   const [prohibitions, setProhibitions] = useState("");
@@ -116,6 +106,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
   const [showExtraDeliverables, setShowExtraDeliverables] = useState(false);
   const [accessRequiresLogin, setAccessRequiresLogin] = useState(false);
   const [accessNotes, setAccessNotes] = useState("");
+  const [showAccess, setShowAccess] = useState(false);
 
   const [draftId, setDraftId] = useState<string | undefined>(initialDraftId);
   const [revision, setRevision] = useState<number | null>(null);
@@ -128,12 +119,15 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
   const [loadError, setLoadError] = useState("");
   const [submittedJobId, setSubmittedJobId] = useState<string | null>(null);
 
-  const [candidates, setCandidates] = useState<string[]>([]);
   const [scanState, setScanState] = useState<"idle" | "running" | "done" | "error">("idle");
   const [scanMessage, setScanMessage] = useState("");
   const bookmarkHref = useBookmarkletHref();
   const [manualUrl, setManualUrl] = useState("");
   const [manualError, setManualError] = useState("");
+  const [showManual, setShowManual] = useState(false);
+  const scanGeneration = useRef(0);
+  const scopeFields = useRef({ targetUrl, environment });
+  scopeFields.current = { targetUrl, environment };
 
   const [busy, setBusy] = useState<"submit" | "confirm" | null>(null);
   const [submitError, setSubmitError] = useState("");
@@ -152,7 +146,14 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     setSavedAt(draft.updatedAt);
     setTargetUrl(data.targetUrl ?? "");
     setEnvironment(data.environment ?? "staging");
-    setScopeUrls(data.scopeUrls ?? []);
+    const savedScope = [...(data.scopeUrls ?? [])];
+    setScopeItems(draftScopeItems(savedScope));
+    setScopeContext(savedScope.length > 0 ? { targetUrl: (data.targetUrl ?? "").trim(), environment: data.environment ?? "staging" } : null);
+    setScopeError("");
+    setEditingIndex(null);
+    setScanState("idle");
+    setScanMessage("");
+    setShowManual(false);
     setCriteria(data.acceptanceCriteria && data.acceptanceCriteria.length > 0 ? [...data.acceptanceCriteria] : [""]);
     setSuggestions(data.suggestions ?? "");
     setProhibitions(data.prohibitions ?? "");
@@ -163,6 +164,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     }
     setAccessRequiresLogin(data.accessRequiresLogin ?? false);
     setAccessNotes(data.accessNotes ?? "");
+    setShowAccess(Boolean(data.accessRequiresLogin) || Boolean((data.accessNotes ?? "").trim()));
     setConflict(false);
     setSaveError("");
   }, []);
@@ -210,6 +212,8 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     } catch { /* penyimpanan sesi tidak tersedia; lanjut tanpa pemulihan */ }
   }, [pendingKey, submitKey]);
 
+  const scopeUrls = selectedScopeUrls(scopeItems);
+  const resetPending = scopeResetPending(scopeItems.length > 0, scopeContext, { targetUrl, environment });
   const cleanScope = () => scopeUrls.map(value => value.trim()).filter(Boolean);
   const cleanCriteria = () => criteria.map(value => value.trim()).filter(Boolean);
 
@@ -245,7 +249,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
   function stepIssue(index: number): string | null {
     if (index === 0) {
-      if (!requestUrl.safeParse(targetUrl.trim()).success) return "Masukkan URL target HTTP(S) lengkap, tanpa kredensial atau fragmen.";
+      if (!requestUrl.safeParse(targetUrl.trim()).success) return "Masukkan URL awal HTTP(S) lengkap, tanpa kredensial atau fragmen.";
       const accessIssue = accessNotesIssue(accessNotes);
       if (accessIssue) return accessIssue;
       return null;
@@ -253,7 +257,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     if (index === 1) {
       const urls = cleanScope();
       if (urls.length === 0) return "Pilih minimal satu URL cakupan, atau tambahkan URL manual.";
-      if (urls.length > 12) return "Cakupan maksimal 12 URL.";
+      if (urls.length > MAX_SCOPE_URLS) return `Cakupan maksimal ${MAX_SCOPE_URLS} URL.`;
       for (const url of urls) {
         if (!scopeUrl.safeParse(url).success) return `URL cakupan belum valid: ${url}`;
       }
@@ -281,10 +285,17 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
   }
 
   function goTo(index: number, skipValidation = false) {
+    if (index > 0 && resetPending) {
+      setStep(0);
+      setStepError(RESET_PENDING_MESSAGE);
+      focusHeading();
+      return;
+    }
     if (!skipValidation) {
       for (let cursor = 0; cursor < index; cursor++) {
         const issue = stepIssue(cursor);
         if (issue) {
+          if (cursor === 0) setShowAccess(true);
           setStep(cursor);
           setStepError(issue);
           focusHeading();
@@ -301,6 +312,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     if (saving) return null;
     const accessIssue = accessNotesIssue(accessNotes);
     if (accessIssue) {
+      setShowAccess(true);
       setSaveError(accessIssue);
       return null;
     }
@@ -430,8 +442,15 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
   async function submitRequest() {
     if (busy) return;
+    if (resetPending) {
+      setStep(0);
+      setStepError(RESET_PENDING_MESSAGE);
+      focusHeading();
+      return;
+    }
     const accessIssue = accessNotesIssue(accessNotes);
     if (accessIssue) {
+      setShowAccess(true);
       setStep(0);
       setStepError(accessIssue);
       focusHeading();
@@ -440,11 +459,11 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     const parsed = submissionSchema.safeParse(buildSubmission());
     if (!parsed.success) {
       const field = String(parsed.error.issues[0]?.path[0] ?? "");
-      const target = field === "targetUrl" || field === "environment" || field === "accessRequiresLogin" || field === "accessNotes"
-        ? 0
-        : field === "scopeUrls" ? 1 : 2;
+      const accessField = field === "accessRequiresLogin" || field === "accessNotes";
+      if (stepTargetFor(field) === 0) setShowAccess(true);
+      const target = stepTargetFor(field);
       setStep(target);
-      setStepError("Periksa isian wajib sebelum mengirim permintaan.");
+      setStepError(accessField ? accessNotesIssue(accessNotes) ?? "Periksa kebutuhan akses." : "Periksa isian wajib sebelum mengirim permintaan.");
       focusHeading();
       return;
     }
@@ -509,18 +528,32 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
   async function scan() {
     const target = targetUrl.trim();
-    if (!requestUrl.safeParse(target).success) {
-      setScanState("error");
-      setScanMessage("Isi URL target yang valid di langkah pertama sebelum memindai.");
+    if (resetPending) {
+      setStep(0);
+      setStepError(RESET_PENDING_MESSAGE);
+      focusHeading();
       return;
     }
+    if (!requestUrl.safeParse(target).success) {
+      setScanState("error");
+      setScanMessage("Isi URL awal yang valid di langkah pertama sebelum memindai.");
+      return;
+    }
+    const generation = ++scanGeneration.current;
+    const scannedTarget = target;
+    const scannedEnvironment = environment;
     setScanState("running");
     setScanMessage("");
+    setScopeError("");
     try {
       const result = await call<{ candidates: string[]; source?: string }>("/discovery", {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targetUrl: target }),
       });
-      setCandidates(result.candidates);
+      // A late response for an old URL/environment must not refill the list.
+      if (signal.aborted || generation !== scanGeneration.current) return;
+      if (scopeFields.current.targetUrl.trim() !== scannedTarget || scopeFields.current.environment !== scannedEnvironment) return;
+      setScopeItems(current => mergeScopeItems(current, result.candidates));
+      setScopeContext({ targetUrl: scannedTarget, environment: scannedEnvironment });
       setScanState("done");
       setScanMessage(result.candidates.length > 0
         ? result.source === "scan-import"
@@ -530,8 +563,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
           ? "Inventaris browser (scan import) terbaca, tetapi tidak ada tautan same-origin yang terlihat di halaman tersebut — tambahkan URL manual di bawah."
           : "Tidak ada tautan publik ditemukan pada HTML statis awal. Situs berbasis JavaScript mungkin tidak mengembalikan tautan — tambahkan URL manual di bawah.");
     } catch (caught) {
-      if (signal.aborted || onAuthFailure(caught)) return;
-      setCandidates([]);
+      if (signal.aborted || onAuthFailure(caught) || generation !== scanGeneration.current) return;
       setScanState("error");
       const denied = caught instanceof HttpError && (caught.code === "DISCOVERY_TARGET_DENIED" || caught.code === "DISCOVERY_UNAVAILABLE");
       setScanMessage(denied
@@ -540,52 +572,84 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     }
   }
 
-  function isCandidateSelected(url: string) {
-    const href = canonicalHref(url);
-    return scopeUrls.some(item => item === url || (href !== null && canonicalHref(item.trim()) === href));
+  function markScopeContext() {
+    if (!scopeContext) setScopeContext({ targetUrl: targetUrl.trim(), environment });
   }
 
-  function toggleCandidate(url: string) {
-    const href = canonicalHref(url);
-    if (isCandidateSelected(url)) {
-      setScopeUrls(scopeUrls.filter(item => item !== url && (href === null || canonicalHref(item.trim()) !== href)));
-      setManualError("");
+  function toggleScope(index: number) {
+    const result = toggleScopeItem(scopeItems, index);
+    setScopeItems(result.items);
+    setScopeError(result.error ?? "");
+    setManualError("");
+    markScopeContext();
+  }
+
+  function startEdit(index: number) {
+    const item = scopeItems[index];
+    if (!item) return;
+    setEditingIndex(index);
+    setEditValue(item.url);
+    setEditError("");
+    setScopeError("");
+  }
+
+  function cancelEdit() {
+    setEditingIndex(null);
+    setEditValue("");
+    setEditError("");
+  }
+
+  function saveEdit() {
+    if (editingIndex === null) return;
+    const result = editScopeItem(scopeItems, editingIndex, editValue);
+    if (result.error) {
+      setEditError(result.error);
       return;
     }
-    if (scopeUrls.length >= 12) {
-      setManualError("Cakupan maksimal 12 URL.");
-      return;
-    }
-    setScopeUrls([...scopeUrls, href ?? url]);
+    setScopeItems(result.items);
+    cancelEdit();
+    setManualError("");
+    markScopeContext();
+  }
+
+  function removeScope(index: number) {
+    setScopeItems(current => current.filter((_, position) => position !== index));
+    setEditingIndex(current => current === null ? null : current === index ? null : current > index ? current - 1 : current);
+    setScopeError("");
     setManualError("");
   }
 
   function addManual() {
-    const resolved = resolveManualScopeUrl(manualUrl, targetUrl);
-    if (!resolved.url) {
-      if (resolved.error) setManualError(resolved.error);
+    const result = addManualScopeItem(scopeItems, manualUrl, targetUrl);
+    if (result.error) {
+      setManualError(result.error);
       return;
     }
-    if (scopeUrls.length >= 12) {
-      setManualError("Cakupan maksimal 12 URL.");
-      return;
-    }
-    const href = resolved.url;
-    if (scopeUrls.some(item => canonicalHref(item.trim()) === href)) {
-      setManualError("URL ini sudah ada di cakupan.");
-      return;
-    }
-    setScopeUrls([...scopeUrls, href]);
+    setScopeItems(result.items);
+    markScopeContext();
     setManualUrl("");
     setManualError("");
+    setScopeError("");
   }
 
-  function updateScope(index: number, value: string) {
-    setScopeUrls(current => current.map((item, position) => position === index ? value : item));
+  function confirmScopeReset() {
+    scanGeneration.current += 1;
+    setScopeItems([]);
+    setScopeContext({ targetUrl: targetUrl.trim(), environment });
+    setScanState("idle");
+    setScanMessage("");
+    setScopeError("");
+    setManualError("");
+    setEditingIndex(null);
+    setManualUrl("");
+    setNotice({ kind: "info", text: "Cakupan URL lama dikosongkan karena URL awal atau environment berubah." });
   }
 
-  function removeScope(index: number) {
-    setScopeUrls(current => current.filter((_, position) => position !== index));
+  function cancelScopeReset() {
+    if (!scopeContext) return;
+    setTargetUrl(scopeContext.targetUrl);
+    setEnvironment(scopeContext.environment);
+    setStepError("");
   }
 
   function updateCriterion(index: number, value: string) {
@@ -681,10 +745,12 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
         <Card as="section" ref={element => { formPanelRef.current = element; }} className="min-h-0 min-w-0 overflow-y-auto overscroll-y-contain panel p-[26px] max-md:p-[16px]" aria-labelledby="step-title" tabIndex={0}>
           <div className="pb-[18px] mb-[20px] border-b border-border">
-            <p className="eyebrow">Langkah {step + 1} dari {stepList.length}</p>
-            <h2 className="text-[18px] font-medium tracking-[-0.02em] focus:outline-none" id="step-title" ref={headingRef} tabIndex={-1}>{stepList[step].title}</h2>
+            <div className="flex flex-wrap items-baseline justify-between gap-[10px]">
+              <h2 className="text-[18px] font-medium tracking-[-0.02em] focus:outline-none" id="step-title" ref={headingRef} tabIndex={-1}>{stepList[step].title}</h2>
+              <span className="text-[12px] font-medium text-muted tabular-nums">Langkah {step + 1} dari {stepList.length}</span>
+            </div>
             <p className="mt-[6px] mb-0 text-muted text-[13px]">{
-              step === 0 ? "Tentukan URL target dan konteks environment. Kredensial tidak pernah disimpan di draf."
+              step === 0 ? "Tentukan URL awal dan konteks environment. Kredensial tidak pernah disimpan di draf."
                 : step === 1 ? "Pindai halaman publik dari HTML awal untuk menemukan kandidat, lalu tambah URL manual bila ada yang terlewat."
                   : step === 2 ? "Atur fokus dan larangan pengujian, isi kriteria penerimaan, serta pilih format output."
                     : "Periksa ringkasan per bagian. Setelah dikirim, permintaan dibekukan dan langsung dikirim ke agent QA."
@@ -722,17 +788,29 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
           {stepError && <p className="banner banner-error" role="alert">{stepError}</p>}
 
+          {resetPending && (
+            <div className="banner banner-warn" role="alert">
+              <p><strong>URL awal atau environment berubah.</strong> Hasil scan dan URL terpilih yang lama akan direset agar cocok dengan konteks baru.</p>
+              <div className="actions">
+                <Button type="button" onClick={confirmScopeReset}>Setujui reset cakupan</Button>
+                <Button type="button" variant="secondary" onClick={cancelScopeReset}>Batalkan perubahan</Button>
+              </div>
+            </div>
+          )}
+
           {step === 0 && (
             <div>
-              <div className="two-col-fields grid-cols-1 md:grid-cols-[minmax(0,1fr)_12rem]">
+              <div className="two-col-fields grid-cols-1 md:grid-cols-[minmax(0,1fr)_14rem]">
                 <div className="field">
-                  <label className="field-label" htmlFor="target">URL target <span className="required">*</span></label>
+                  <label className="field-label" htmlFor="target">URL awal <span className="required">*</span></label>
                   <TextField
                     id="target" inputClassName="!font-mono" type="url" inputMode="url" maxLength={2048}
                     value={targetUrl} onChange={event => setTargetUrl(event.target.value)}
-                    placeholder="https://contoh.internal/aplikasi"
+                    placeholder="https://aplikasi.contoh.id/halaman"
                     aria-invalid={stepError ? true : undefined}
+                    aria-describedby="target-help"
                   />
+                  <p className="help" id="target-help">Gunakan URL HTTP(S) lengkap tanpa kredensial atau fragmen. Contoh: https://aplikasi.contoh.id/halaman.</p>
                 </div>
 
                 <div className="field">
@@ -746,81 +824,155 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                 </div>
               </div>
 
-              <fieldset className="field border border-border rounded-lg p-[16px] bg-surface-subtle">
-                <legend className="field-label px-[4px]">Kebutuhan akses</legend>
-                <Checkbox className="mb-[14px]" label="Sebagian halaman perlu login untuk diuji" checked={accessRequiresLogin} onChange={event => setAccessRequiresLogin(event.target.checked)} />
-                <label className="field-label" htmlFor="access-notes">Petunjuk akses nonrahasia</label>
-                <TextArea
-                  id="access-notes" minRows={3} maxLength={1000}
-                  value={accessNotes} onChange={event => setAccessNotes(event.target.value)}
-                  placeholder="Contoh: minta akun uji pembeli lewat kanal internal; jangan ubah data pelanggan."
-                  aria-describedby={accessNotesIssue(accessNotes) ? "access-notes-help access-notes-error" : "access-notes-help"}
-                  aria-invalid={accessNotesIssue(accessNotes) ? true : undefined}
-                />
-                <p className="help" id="access-notes-help">
-                  Tersimpan di draf dan ikut dikirim ke agent QA. Jangan tulis kata sandi, token, atau kunci API di sini; isian seperti itu ditolak.
-                </p>
-                {accessNotesIssue(accessNotes) && <p className="error-text" id="access-notes-error" role="alert">{accessNotesIssue(accessNotes)}</p>}
-                <p className="help text-right tabular-nums">{accessNotes.trim().length} dari 1.000 karakter</p>
-              </fieldset>
+              <section className="field border border-border rounded-lg bg-surface-subtle p-[16px]" aria-labelledby="access-title">
+                <div className="flex flex-wrap items-center justify-between gap-[10px]">
+                  <div className="min-w-0">
+                    <span className="field-label" id="access-title">Kebutuhan akses</span>
+                    <p className="help mt-[2px] mb-0">Opsional. Isian tetap tersimpan saat bagian ini ditutup.</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-[8px]">
+                    <Badge size="md">{accessRequiresLogin ? "Perlu login" : "Tanpa login"}</Badge>
+                    <Button type="button" variant="ghost" size="sm" aria-expanded={showAccess} aria-controls="access-body"
+                      onClick={() => setShowAccess(current => !current)}>
+                      {showAccess ? "Tutup" : "Buka"}
+                    </Button>
+                  </div>
+                </div>
+
+                {showAccess && (
+                  <div id="access-body" className="mt-[14px] border-t border-border pt-[14px]">
+                    <Checkbox className="mb-[14px]" label="Sebagian halaman perlu login untuk diuji" checked={accessRequiresLogin} onChange={event => setAccessRequiresLogin(event.target.checked)} />
+                    <label className="field-label" htmlFor="access-notes">Petunjuk akses nonrahasia</label>
+                    <TextArea
+                      id="access-notes" minRows={3} maxLength={1000}
+                      value={accessNotes} onChange={event => setAccessNotes(event.target.value)}
+                      placeholder="Contoh: minta akun uji pembeli lewat kanal internal; jangan ubah data pelanggan."
+                      aria-describedby={accessNotesIssue(accessNotes) ? "access-notes-help access-notes-error" : "access-notes-help"}
+                      aria-invalid={accessNotesIssue(accessNotes) ? true : undefined}
+                    />
+                    <p className="help" id="access-notes-help">
+                      Tersimpan di draf dan ikut dikirim ke agent QA. Jangan tulis kata sandi, token, atau kunci API di sini; isian seperti itu ditolak.
+                    </p>
+                    {accessNotesIssue(accessNotes) && <p className="error-text" id="access-notes-error" role="alert">{accessNotesIssue(accessNotes)}</p>}
+                    <p className="help text-right tabular-nums">{accessNotes.trim().length} dari 1.000 karakter</p>
+                  </div>
+                )}
+              </section>
             </div>
           )}
 
           {step === 1 && (
             <div>
-              <div className="flex items-center gap-[14px] flex-wrap m-0 mb-[20px] px-[16px] py-[14px] border border-border rounded-lg bg-surface-subtle">
+              <div className="flex items-center gap-[14px] flex-wrap m-0 mb-[14px] px-[16px] py-[14px] border border-border rounded-lg bg-surface-subtle">
                 <Button type="button" onClick={() => void scan()} disabled={scanState === "running"}>
-                  {scanState === "running" ? "Memindai…" : "Pindai halaman publik"}
+                  {scanState === "running" ? "Memindai…" : "Scan target"}
                 </Button>
                 {bookmarkHref && <ScanImportHint href={bookmarkHref} />}
               </div>
 
-              {candidates.length > 0 && (
-                <fieldset className="field">
-                  <legend className="field-label">Kandidat dari pemindaian ({candidates.length})</legend>
-                  <ul className="list-none m-0 p-0 border border-border rounded-md bg-surface">
-                    {candidates.map(url => (
-                      <li key={url} className="px-[12px] py-[9px] border-b border-border last:border-b-0">
-                        <Checkbox label={<span className="mono">{url}</span>} checked={isCandidateSelected(url)} onChange={() => toggleCandidate(url)} />
-                      </li>
-                    ))}
-                  </ul>
-                </fieldset>
+              {scanMessage && (
+                <div className={`banner ${scanState === "error" ? "banner-error" : "banner-info"}`} role={scanState === "error" ? "alert" : "status"}>
+                  {scanMessage}
+                </div>
               )}
 
               <div className="field">
-                <label className="field-label" htmlFor="manual-url">Tambah URL manual</label>
-                <div className="inline-row">
-                  <TextField
-                    id="manual-url" inputClassName="!font-mono" type="text" inputMode="url" maxLength={2048}
-                    value={manualUrl} onChange={event => setManualUrl(event.target.value)}
-                    onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addManual(); } }}
-                    placeholder="https://contoh.internal/halaman#fitur atau #fitur"
-                    aria-invalid={manualError ? true : undefined}
-                    aria-describedby={manualError ? "manual-help manual-error" : "manual-help"}
-                  />
-                  <Button type="button" variant="secondary" size="lg" onClick={addManual}>Tambah</Button>
+                <div className="field-label-row">
+                  <span className="field-label">Daftar URL ({scopeUrls.length} dipilih dari {scopeItems.length})</span>
+                  <span className="text-[12px] text-muted tabular-nums">Maks. {MAX_SCOPE_URLS} URL</span>
                 </div>
-                {manualError && <p className="error-text" id="manual-error" role="alert">{manualError}</p>}
-              </div>
 
-              <fieldset className="field">
-                <legend className="field-label">URL cakupan terpilih ({scopeUrls.length}/12)</legend>
-                {scopeUrls.length === 0 ? (
-                  <p className="empty-inline">Belum ada URL. Centang kandidat hasil scan atau tambahkan URL manual.</p>
+                {scopeItems.length === 0 ? (
+                  <p className="empty-inline-box text-[13px] text-muted">
+                    Belum ada URL. Klik <strong>Scan target</strong> di atas untuk memindai halaman awal, atau tambahkan URL manual di bawah.
+                  </p>
                 ) : (
-                  <ul className="list-none m-0 mb-[10px] p-0 flex flex-col gap-[8px]">
-                    {scopeUrls.map((url, index) => (
-                      <li className="flex items-center gap-[8px] min-w-0 max-[460px]:flex-wrap" key={`${url}-${index}`}>
-                        <label className="visually-hidden" htmlFor={`scope-${index}`}>URL cakupan {index + 1}</label>
-                        <TextField id={`scope-${index}`} className="flex-1 min-w-0" inputClassName="!font-mono" value={url} onChange={event => updateScope(index, event.target.value)} maxLength={2048} />
-                        <Button type="button" variant="secondary" className="max-[460px]:w-full" onClick={() => removeScope(index)}>Hapus</Button>
+                  <ul className="m-0 list-none divide-y divide-border rounded-lg border border-border bg-surface p-0">
+                    {scopeItems.map((item, index) => (
+                      <li key={`${item.url}-${index}`} className="px-[14px] py-[10px]">
+                        {editingIndex === index ? (
+                          <div>
+                            <div className="flex flex-wrap items-center gap-[8px]">
+                              <TextField
+                                className="min-w-0 flex-1"
+                                inputClassName="!font-mono"
+                                value={editValue}
+                                onChange={event => setEditValue(event.target.value)}
+                                maxLength={2048}
+                                aria-invalid={editError ? true : undefined}
+                                onKeyDown={event => {
+                                  if (event.key === "Enter") { event.preventDefault(); saveEdit(); }
+                                  else if (event.key === "Escape") { event.preventDefault(); cancelEdit(); }
+                                }}
+                              />
+                              <Button type="button" onClick={saveEdit}>Simpan</Button>
+                              <Button type="button" variant="secondary" onClick={cancelEdit}>Batal</Button>
+                            </div>
+                            {editError && <p className="error-text mt-[6px]" role="alert">{editError}</p>}
+                          </div>
+                        ) : (
+                          <div className="flex items-start justify-between gap-[10px]">
+                            <Checkbox
+                              className="flex-1 min-w-0"
+                              checked={item.selected}
+                              onChange={() => toggleScope(index)}
+                              label={
+                                <span className="flex flex-wrap items-center gap-[6px]">
+                                  <span className="mono text-[13px] [overflow-wrap:anywhere]">{item.url}</span>
+                                  <Badge size="md">{scopeSourceLabel[item.source]}</Badge>
+                                </span>
+                              }
+                            />
+                            <div className="flex shrink-0 flex-wrap gap-[6px]">
+                              <Button type="button" variant="secondary" size="sm" onClick={() => startEdit(index)}>Edit</Button>
+                              <Button type="button" variant="secondary" size="sm" onClick={() => removeScope(index)}>Hapus</Button>
+                            </div>
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>
                 )}
-                <p className="help">URL dapat diubah langsung sebelum menyimpan atau mengirim.</p>
-              </fieldset>
+                {scopeError && <p className="error-text mt-[8px]" role="alert">{scopeError}</p>}
+              </div>
+
+              <div className="rounded-lg border border-border bg-surface-subtle p-[16px]">
+                <div className="flex flex-wrap items-center justify-between gap-[10px]">
+                  <div>
+                    <strong className="block text-[13px] text-ink">Tambah URL manual</strong>
+                    <span className="block text-[12px] text-muted">Tambahkan URL yang tidak tertangkap scan, termasuk fragmen #fitur.</span>
+                  </div>
+                  <Button
+                    type="button" variant="secondary" icon={<IconPlus size={14} />}
+                    aria-expanded={showManual} aria-controls="manual-form"
+                    onClick={() => setShowManual(current => !current)}
+                  >
+                    {showManual ? "Tutup form" : "Tambah manual"}
+                  </Button>
+                </div>
+
+                {showManual && (
+                  <form id="manual-form" className="mt-[16px] border-t border-border pt-[16px]" onSubmit={event => { event.preventDefault(); addManual(); }}>
+                    <div className="field">
+                      <label className="field-label" htmlFor="manual-url">URL cakupan</label>
+                      <div className="inline-row">
+                        <TextField
+                          id="manual-url" inputClassName="!font-mono" type="text" inputMode="url" maxLength={2048}
+                          value={manualUrl} onChange={event => setManualUrl(event.target.value)}
+                          placeholder="https://aplikasi.contoh.id/halaman#fitur atau #fitur"
+                          aria-invalid={manualError ? true : undefined}
+                          aria-describedby={manualError ? "manual-help manual-error" : "manual-help"}
+                        />
+                        <Button type="submit" variant="secondary" size="lg">Tambahkan URL</Button>
+                      </div>
+                      <p className="help" id="manual-help">
+                        URL HTTP(S) lengkap, fragmen #fitur, atau #fitur bila URL awal sudah valid. Tekan Enter untuk menambah.
+                      </p>
+                      {manualError && <p className="error-text" id="manual-error" role="alert">{manualError}</p>}
+                    </div>
+                  </form>
+                )}
+              </div>
             </div>
           )}
 
@@ -929,7 +1081,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                     <Button type="button" variant="ghost" size="sm" onClick={() => goTo(0, true)}>Ubah</Button>
                   </div>
                   <dl className="m-0 grid gap-[10px] [&>div]:grid [&>div]:grid-cols-[150px_minmax(0,1fr)] [&>div]:gap-[12px] [&>div]:items-start max-md:[&>div]:grid-cols-1 max-md:[&>div]:gap-[3px] [&_dt]:text-muted [&_dt]:text-[12px] [&_dt]:font-medium [&_dd]:m-0 [&_dd]:text-[13px] [&_dd]:text-ink [&_dd]:min-w-0">
-                    <div><dt>URL target</dt><dd className="mono">{targetUrl.trim() || "Belum diisi"}</dd></div>
+                    <div><dt>URL awal</dt><dd className="mono">{targetUrl.trim() || "Belum diisi"}</dd></div>
                     <div><dt>Environment</dt><dd>{environmentLabel(environment)}</dd></div>
                     <div><dt>Kebutuhan akses</dt><dd><Badge size="md">{accessRequiresLogin ? "Perlu login" : "Tanpa login"}</Badge></dd></div>
                     <div><dt>Petunjuk akses</dt><dd className="preserve-lines">{accessNotes.trim() || <span className="empty-inline">Tidak ada petunjuk tambahan.</span>}</dd></div>
