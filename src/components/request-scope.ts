@@ -1,14 +1,26 @@
+import { HttpError } from "@/components/api-client";
+import { scanReasons, type RequestScanSource, type RequestScanUpdate } from "@/contracts/hunt-scan";
 import { requestUrl, scopeUrl } from "@/contracts/requests";
 
 // Shared scope helpers for the Generate Test Case wizard (Steps 1-2). Pure so tests can cover them.
 export type ScopeSource = "scan" | "manual" | "saved";
 export type ScopeItem = { url: string; selected: boolean; source: ScopeSource };
 
+export type { RequestScanSource, RequestScanUpdate };
+
 export const MAX_SCOPE_URLS = 12;
+export const MAX_SCOPE_ITEMS = 100;
 export const MAX_SCOPE_MESSAGE = "Maksimal 12 URL dipilih. Lepas centang URL lain sebelum memilih yang ini.";
 export const RESET_PENDING_MESSAGE = "Setujui reset cakupan atau batalkan perubahan URL awal/environment sebelum melanjutkan.";
 
 export const scopeSourceLabel: Record<ScopeSource, string> = { scan: "Scan", manual: "Manual", saved: "Tersimpan" };
+
+// Client fallback to /discovery is only for a missing/broken endpoint, never for draft/auth/domain errors.
+export function shouldFallbackScan(error: unknown) {
+  if (!(error instanceof HttpError)) return true;
+  if (["DRAFT_NOT_FOUND", "DRAFT_LOCKED", "REVISION_CONFLICT", "SCAN_TARGET", "SCAN_BUSY", "INVALID_REQUEST"].includes(error.code)) return false;
+  return error.status === 404 || error.status === 405 || error.status >= 500;
+}
 
 export function canonicalHref(value: string): string | null {
   try {
@@ -37,16 +49,27 @@ export function resolveManualScopeUrl(raw: string, target: string): { url?: stri
   return { url: new URL(candidate).href };
 }
 
-// Scan results merge into the one visible list: an existing manual/saved row stays a single row.
-export function mergeScopeItems(items: ScopeItem[], candidates: string[]): ScopeItem[] {
+export type ScopeMergeResult = { items: ScopeItem[]; added: number; truncated: number };
+
+// Scan results merge into the one visible list. An existing row keeps its selected state and source
+// (Manual/Tersimpan stay as they are); rows missing from the new result are kept; new URLs are unselected.
+export function mergeScopeItems(items: ScopeItem[], candidates: string[]): ScopeMergeResult {
   const next = items.map(item => ({ ...item }));
+  const seen = new Set(next.map(item => hrefOf(item.url)));
+  let added = 0;
+  let truncated = 0;
   for (const raw of candidates) {
     const href = hrefOf(raw);
-    const index = next.findIndex(item => hrefOf(item.url) === href);
-    if (index >= 0) next[index] = { ...next[index], source: "scan" };
-    else next.push({ url: href, selected: false, source: "scan" });
+    if (seen.has(href)) continue;
+    seen.add(href);
+    if (next.length >= MAX_SCOPE_ITEMS) {
+      truncated++;
+      continue;
+    }
+    next.push({ url: href, selected: false, source: "scan" });
+    added++;
   }
-  return next;
+  return { items: next, added, truncated };
 }
 
 export const selectedScopeUrls = (items: ScopeItem[]) => items.filter(item => item.selected).map(item => item.url);
@@ -97,4 +120,29 @@ export function scopeResetPending(
 ) {
   return hasCoverage && Boolean(context) &&
     (current.targetUrl.trim() !== context!.targetUrl || current.environment !== context!.environment);
+}
+
+// Result copy distinguishes Deep Scan from the scan-import and fast-discovery fallbacks.
+export function scanResultMessage(result: Pick<RequestScanUpdate, "source" | "candidates" | "reasons">, truncated = 0): string {
+  const count = result.candidates.length;
+  let message: string;
+  if (result.source === "deep-scan") {
+    message = count > 0
+      ? `${count} URL dari Deep Scan (crawl multi-halaman). Centang yang ingin diuji.`
+      : "Deep Scan selesai, tetapi tidak ada URL same-origin yang ditemukan. Tambahkan URL manual di bawah.";
+  } else if (result.source === "scan-import") {
+    message = count > 0
+      ? `${count} URL dari inventaris browser (scan import). Centang yang ingin diuji.`
+      : "Inventaris browser (scan import) terbaca, tetapi tidak ada tautan same-origin yang terlihat di halaman tersebut — tambahkan URL manual di bawah.";
+  } else {
+    message = count > 0
+      ? `Deep Scan tidak tersedia; ${count} tautan dari HTML awal. Centang yang ingin diuji.`
+      : "Deep Scan tidak tersedia; tidak ada tautan publik ditemukan pada HTML statis awal. Situs berbasis JavaScript mungkin tidak mengembalikan tautan — tambahkan URL manual di bawah.";
+  }
+  const notes: string[] = result.reasons
+    .filter(reason => reason !== "fallback" && reason !== "imported")
+    .map(reason => scanReasons[reason] as string | undefined)
+    .filter((note): note is string => Boolean(note));
+  if (truncated > 0) notes.push(`Sebanyak ${truncated} kandidat tidak ditambahkan karena daftar sudah mencapai ${MAX_SCOPE_ITEMS} URL.`);
+  return notes.length > 0 ? `${message} ${notes.join(" ")}` : message;
 }

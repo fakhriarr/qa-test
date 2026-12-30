@@ -21,9 +21,11 @@ import { TextArea } from "@/components/affect/text-area";
 import { Badge } from "@/components/affect/badge";
 import { apiRequest, errorText, HttpError } from "@/components/api-client";
 import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-import";
+import { ScanProgressPanel, type ScanDecision } from "@/components/hunt-scan-progress";
 import {
   addManualScopeItem, draftScopeItems, editScopeItem, MAX_SCOPE_URLS, mergeScopeItems, RESET_PENDING_MESSAGE,
-  scopeResetPending, scopeSourceLabel, selectedScopeUrls, toggleScopeItem, type ScopeItem,
+  scanResultMessage, scopeResetPending, scopeSourceLabel, selectedScopeUrls, shouldFallbackScan, toggleScopeItem,
+  type RequestScanUpdate, type ScopeItem,
 } from "@/components/request-scope";
 import DashboardShell from "@/components/dashboard-shell";
 import {
@@ -81,6 +83,38 @@ function stepTargetFor(field: string) {
   return field === "scopeUrls" ? 1 : 2;
 }
 
+type ScanJob = { draftId: string; revision: number; scanId: string };
+
+// Best-effort cancel when the user cancels, edits the URL/environment, or leaves the page.
+function cancelRequestScan(active: ScanJob) {
+  void apiRequest(`/drafts/${encodeURIComponent(active.draftId)}/scans`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ revision: active.revision, scanId: active.scanId, action: "cancel" }),
+    signal: AbortSignal.timeout(5000),
+  }).catch(() => {});
+}
+
+// Client fallback to /discovery is only for a missing/broken endpoint, never for draft/auth/domain errors.
+function requestScanUpdate(draftId: string, command: Record<string, unknown>, scanSignal: AbortSignal) {
+  return apiRequest<RequestScanUpdate>(`/drafts/${encodeURIComponent(draftId)}/scans`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command), signal: scanSignal,
+  });
+}
+
+async function fallbackDiscoveryScan(target: string, job: { scanId: string; revision: number }, scanSignal: AbortSignal): Promise<RequestScanUpdate> {
+  const result = await apiRequest<{ candidates: string[]; source?: string }>("/discovery", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targetUrl: target }), signal: scanSignal,
+  });
+  const source: RequestScanUpdate["source"] = result.source === "scan-import" ? "scan-import" : "discovery";
+  return {
+    scanId: job.scanId, revision: job.revision, status: "finished",
+    stats: { discovered: result.candidates.length, visited: 1, skipped: 0 },
+    reasons: source === "scan-import" ? ["fallback", "imported"] : ["fallback"],
+    source, candidates: result.candidates,
+  };
+}
+
 export default function RequestWizard({ draftId: initialDraftId, context }: { draftId?: string; context: SessionContext }) {
   const router = useRouter();
   const { user, signal, onAuthFailure, onLogout } = context;
@@ -121,6 +155,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
   const [scanState, setScanState] = useState<"idle" | "running" | "done" | "error">("idle");
   const [scanMessage, setScanMessage] = useState("");
+  const [progress, setProgress] = useState<RequestScanUpdate | null>(null);
   const bookmarkHref = useBookmarkletHref();
   const [manualUrl, setManualUrl] = useState("");
   const [manualError, setManualError] = useState("");
@@ -128,6 +163,11 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
   const scanGeneration = useRef(0);
   const scopeFields = useRef({ targetUrl, environment });
   scopeFields.current = { targetUrl, environment };
+  const decision = useRef<((choice: ScanDecision | { action: "poll" } | null) => void) | null>(null);
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const activeScanRef = useRef<ScanJob | null>(null);
+  const scopeItemsRef = useRef(scopeItems);
+  scopeItemsRef.current = scopeItems;
 
   const [busy, setBusy] = useState<"submit" | "confirm" | null>(null);
   const [submitError, setSubmitError] = useState("");
@@ -153,6 +193,7 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     setEditingIndex(null);
     setScanState("idle");
     setScanMessage("");
+    setProgress(null);
     setShowManual(false);
     setCriteria(data.acceptanceCriteria && data.acceptanceCriteria.length > 0 ? [...data.acceptanceCriteria] : [""]);
     setSuggestions(data.suggestions ?? "");
@@ -211,6 +252,26 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
       }
     } catch { /* penyimpanan sesi tidak tersedia; lanjut tanpa pemulihan */ }
   }, [pendingKey, submitKey]);
+
+  // Cancel an active scan when the wizard unmounts.
+  useEffect(() => () => {
+    decision.current?.(null);
+    scanAbortRef.current?.abort();
+    if (activeScanRef.current) cancelRequestScan(activeScanRef.current);
+    activeScanRef.current = null;
+  }, []);
+
+  // URL or environment changed while a scan runs: abort polling and cancel the worker scan.
+  useEffect(() => {
+    if (!activeScanRef.current) return;
+    scanGeneration.current += 1;
+    decision.current?.(null);
+    scanAbortRef.current?.abort();
+    cancelRequestScan(activeScanRef.current);
+    activeScanRef.current = null;
+    setProgress(null);
+    setScanState("idle");
+  }, [targetUrl, environment]);
 
   const scopeUrls = selectedScopeUrls(scopeItems);
   const resetPending = scopeResetPending(scopeItems.length > 0, scopeContext, { targetUrl, environment });
@@ -526,6 +587,33 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
     }
   }
 
+  function waitForScan(update: RequestScanUpdate, scanSignal: AbortSignal) {
+    type Next = ScanDecision | { action: "poll" } | null;
+    return new Promise<Next>(resolve => {
+      function complete(choice: Next) {
+        clearTimeout(timer);
+        decision.current = null;
+        scanSignal.removeEventListener("abort", abort);
+        resolve(choice);
+      }
+      const abort = () => complete(null);
+      const timer = setTimeout(() => complete({ action: "poll" }), update.status === "running" ? 700 : 20_000);
+      scanSignal.addEventListener("abort", abort, { once: true });
+      decision.current = complete;
+    });
+  }
+
+  function cancelScan() {
+    scanGeneration.current += 1;
+    decision.current?.(null);
+    scanAbortRef.current?.abort();
+    if (activeScanRef.current) cancelRequestScan(activeScanRef.current);
+    activeScanRef.current = null;
+    setProgress(null);
+    setScanState("done");
+    setScanMessage("Scan dibatalkan. Daftar URL yang ada tidak berubah.");
+  }
+
   async function scan() {
     const target = targetUrl.trim();
     if (resetPending) {
@@ -539,37 +627,117 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
       setScanMessage("Isi URL awal yang valid di langkah pertama sebelum memindai.");
       return;
     }
+    if (scanState === "running") return;
     const generation = ++scanGeneration.current;
     const scannedTarget = target;
     const scannedEnvironment = environment;
     setScanState("running");
     setScanMessage("");
     setScopeError("");
-    try {
-      const result = await call<{ candidates: string[]; source?: string }>("/discovery", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targetUrl: target }),
-      });
-      // A late response for an old URL/environment must not refill the list.
+
+    // The scan endpoint binds to draftId + revision, so save the current form first.
+    const saved = await saveDraft(buildDraftData(), true);
+    if (!saved) {
       if (signal.aborted || generation !== scanGeneration.current) return;
-      if (scopeFields.current.targetUrl.trim() !== scannedTarget || scopeFields.current.environment !== scannedEnvironment) return;
-      setScopeItems(current => mergeScopeItems(current, result.candidates));
-      setScopeContext({ targetUrl: scannedTarget, environment: scannedEnvironment });
-      setScanState("done");
-      setScanMessage(result.candidates.length > 0
-        ? result.source === "scan-import"
-          ? `${result.candidates.length} URL dari inventaris browser (scan import). Centang yang ingin diuji.`
-          : `${result.candidates.length} tautan publik ditemukan dari HTML awal. Centang yang ingin diuji.`
-        : result.source === "scan-import"
-          ? "Inventaris browser (scan import) terbaca, tetapi tidak ada tautan same-origin yang terlihat di halaman tersebut — tambahkan URL manual di bawah."
-          : "Tidak ada tautan publik ditemukan pada HTML statis awal. Situs berbasis JavaScript mungkin tidak mengembalikan tautan — tambahkan URL manual di bawah.");
-    } catch (caught) {
-      if (signal.aborted || onAuthFailure(caught) || generation !== scanGeneration.current) return;
       setScanState("error");
-      const denied = caught instanceof HttpError && (caught.code === "DISCOVERY_TARGET_DENIED" || caught.code === "DISCOVERY_UNAVAILABLE");
-      setScanMessage(denied
-        ? "Halaman publik tidak dapat dipindai. Lanjutkan dengan URL manual di bawah."
-        : `Pemindaian gagal. ${errorText(caught)} Kamu tetap bisa menambah URL manual.`);
+      setScanMessage("Draf belum dapat disimpan. Perbaiki isian atau muat versi server terbaru sebelum memindai.");
+      return;
     }
+    if (generation !== scanGeneration.current || signal.aborted) {
+      if (!signal.aborted && generation === scanGeneration.current) setScanState("idle");
+      return;
+    }
+    if (scopeFields.current.targetUrl.trim() !== scannedTarget || scopeFields.current.environment !== scannedEnvironment) {
+      setScanState("idle");
+      return;
+    }
+    if (step !== 1) {
+      setStep(1);
+      focusHeading();
+    }
+
+    const job: ScanJob = { draftId: saved.draftId, revision: saved.revision, scanId: crypto.randomUUID() };
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+    activeScanRef.current = job;
+    const scanSignal = AbortSignal.any([controller.signal, signal]);
+    let done = false;
+    let result: RequestScanUpdate | undefined;
+    try {
+      let update: RequestScanUpdate;
+      try {
+        update = await requestScanUpdate(job.draftId, { revision: job.revision, scanId: job.scanId, action: "begin" }, scanSignal);
+      } catch (caught) {
+        if (scanSignal.aborted || onAuthFailure(caught) || generation !== scanGeneration.current) return;
+        if (!shouldFallbackScan(caught)) throw caught;
+        update = await fallbackDiscoveryScan(scannedTarget, job, scanSignal);
+      }
+      while (true) {
+        if (scanSignal.aborted || generation !== scanGeneration.current) return;
+        if (scopeFields.current.targetUrl.trim() !== scannedTarget || scopeFields.current.environment !== scannedEnvironment) return;
+        if (update.status === "cancelled") {
+          done = true;
+          setScanState("idle");
+          setScanMessage("Scan dibatalkan. Daftar URL yang ada tidak berubah.");
+          return;
+        }
+        if (update.status === "finished") {
+          done = true;
+          result = update;
+          break;
+        }
+        setProgress(update);
+        const choice = await waitForScan(update, scanSignal);
+        if (!choice || scanSignal.aborted || generation !== scanGeneration.current) return;
+        // Keep the login form mounted while polling, or typed values would be lost.
+        if (choice.action !== "poll") setProgress({ ...update, status: "running", publicKey: undefined });
+        const command = choice.action === "resume"
+          ? { revision: job.revision, scanId: job.scanId, action: "resume", envelope: choice.envelope }
+          : { revision: job.revision, scanId: job.scanId, action: choice.action };
+        try {
+          update = await requestScanUpdate(job.draftId, command, scanSignal);
+        } catch (caught) {
+          if (scanSignal.aborted || onAuthFailure(caught) || generation !== scanGeneration.current) return;
+          // Never send a login envelope anywhere else: no discovery fallback for resume.
+          if (choice.action === "resume") {
+            setScanState("error");
+            setScanMessage("Login tidak dapat dikirim karena layanan Deep Scan tidak tersedia. Pakai hasil saat ini atau tambahkan URL manual di bawah.");
+            return;
+          }
+          if (!shouldFallbackScan(caught)) throw caught;
+          update = await fallbackDiscoveryScan(scannedTarget, job, scanSignal);
+        }
+      }
+    } catch (caught) {
+      if (scanSignal.aborted || onAuthFailure(caught) || generation !== scanGeneration.current) return;
+      setScanState("error");
+      if (caught instanceof HttpError && caught.code === "SCAN_BUSY") {
+        setScanMessage("Scan lain masih berjalan. Tunggu sebentar, lalu coba Scan target lagi, atau tambahkan URL manual.");
+      } else if (caught instanceof HttpError && caught.code === "REVISION_CONFLICT") {
+        setConflict(true);
+        setScanMessage("Draf sudah berubah di server. Muat versi server terbaru sebelum memindai lagi.");
+      } else if (caught instanceof HttpError && (caught.code === "DISCOVERY_TARGET_DENIED" || caught.code === "DISCOVERY_UNAVAILABLE")) {
+        setScanMessage("Halaman publik tidak dapat dipindai. Lanjutkan dengan URL manual di bawah.");
+      } else {
+        setScanMessage(`Pemindaian gagal. ${errorText(caught)} Kamu tetap bisa menambah URL manual.`);
+      }
+      return;
+    } finally {
+      setProgress(null);
+      if (activeScanRef.current?.scanId === job.scanId) {
+        activeScanRef.current = null;
+        if (!done) cancelRequestScan(job);
+      }
+      if (scanAbortRef.current === controller) scanAbortRef.current = null;
+    }
+    if (!result || scanSignal.aborted || generation !== scanGeneration.current) return;
+    if (scopeFields.current.targetUrl.trim() !== scannedTarget || scopeFields.current.environment !== scannedEnvironment) return;
+    const mergeResult = mergeScopeItems(scopeItemsRef.current, result.candidates);
+    scopeItemsRef.current = mergeResult.items;
+    setScopeItems(mergeResult.items);
+    setScopeContext({ targetUrl: scannedTarget, environment: scannedEnvironment });
+    setScanState("done");
+    setScanMessage(scanResultMessage(result, mergeResult.truncated));
   }
 
   function markScopeContext() {
@@ -634,6 +802,10 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
 
   function confirmScopeReset() {
     scanGeneration.current += 1;
+    scanAbortRef.current?.abort();
+    if (activeScanRef.current) cancelRequestScan(activeScanRef.current);
+    activeScanRef.current = null;
+    setProgress(null);
     setScopeItems([]);
     setScopeContext({ targetUrl: targetUrl.trim(), environment });
     setScanState("idle");
@@ -722,6 +894,8 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
   }
 
   const testCaseSelected = picked.includes("test_case");
+  let scanOrigin = targetUrl.trim();
+  try { scanOrigin = new URL(scanOrigin).origin; } catch { /* keep raw value for the panel */ }
 
   return (
     <DashboardShell active="generate" userEmail={user.email} onLogout={onLogout} containContentScroll>
@@ -869,6 +1043,15 @@ export default function RequestWizard({ draftId: initialDraftId, context }: { dr
                 </Button>
                 {bookmarkHref && <ScanImportHint href={bookmarkHref} />}
               </div>
+
+              {scanState === "running" && (
+                <ScanProgressPanel
+                  update={progress}
+                  origin={scanOrigin}
+                  decide={choice => decision.current?.(choice)}
+                  cancel={cancelScan}
+                />
+              )}
 
               {scanMessage && (
                 <div className={`banner ${scanState === "error" ? "banner-error" : "banner-info"}`} role={scanState === "error" ? "alert" : "status"}>

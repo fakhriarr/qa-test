@@ -19,7 +19,10 @@ export function ScanCounts({ stats }: Pick<ScanUpdate, "stats">) {
 
 export type ScanDecision = { action: "finish" } | { action: "resume"; envelope: string };
 
-const reasonText: Partial<Record<NonNullable<ScanUpdate["reason"]>, string>> = {
+// The panel only needs progress fields, so both Bug Hunt and Generate Test Case scan updates fit.
+export type ScanPanelUpdate = Pick<ScanUpdate, "stats" | "status" | "reason" | "publicKey">;
+
+const reasonText: Partial<Record<NonNullable<ScanPanelUpdate["reason"]>, string>> = {
   invalid: "Login belum berhasil. Periksa username dan password, lalu coba lagi.",
   expired: "Sesi login habis. Login ulang untuk melanjutkan scan yang sama.",
 };
@@ -32,7 +35,7 @@ async function seal(publicKey: string, clear: Uint8Array<ArrayBuffer>) {
 }
 
 function LoginForm({ publicKey, origin, reason, decide, handoff, onHandoff, children }: {
-  publicKey: string; origin: string; reason: ScanUpdate["reason"]; decide: (choice: ScanDecision) => void;
+  publicKey: string; origin: string; reason: ScanPanelUpdate["reason"]; decide: (choice: ScanDecision) => void;
   handoff?: CredentialHandoffConfig | null; onHandoff?: (envelope: CredentialEnvelope) => void;
   children: ReactNode;
 }) {
@@ -108,7 +111,7 @@ function LoginForm({ publicKey, origin, reason, decide, handoff, onHandoff, chil
 }
 
 export function ScanProgressPanel({ update, origin, decide, cancel, handoff, onHandoff }: {
-  update: ScanUpdate | null;
+  update: ScanPanelUpdate | null;
   origin: string;
   decide: (choice: ScanDecision) => void;
   cancel: () => void;

@@ -2,26 +2,66 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  addManualScopeItem, draftScopeItems, editScopeItem, MAX_SCOPE_MESSAGE, MAX_SCOPE_URLS, mergeScopeItems,
-  resolveManualScopeUrl, scopeResetPending, selectedScopeUrls, toggleScopeItem, type ScopeItem,
+  addManualScopeItem, draftScopeItems, editScopeItem, MAX_SCOPE_ITEMS, MAX_SCOPE_MESSAGE, MAX_SCOPE_URLS,
+  mergeScopeItems, resolveManualScopeUrl, scanResultMessage, scopeResetPending, selectedScopeUrls, toggleScopeItem,
+  type ScopeItem,
 } from "../src/components/request-scope";
 
 const target = "https://shop.example/";
 const item = (url: string, selected = true, source: ScopeItem["source"] = "scan"): ScopeItem => ({ url, selected, source });
 
 test("hasil scan bergabung ke satu daftar tanpa duplikasi dan mempertahankan pilihan/manual", () => {
-  const initial = [item("https://shop.example/cart", false, "manual"), item("https://shop.example/", true, "scan")];
+  const initial = [item("https://shop.example/cart", false, "manual"), item("https://shop.example/", true, "saved")];
   const merged = mergeScopeItems(initial, [
-    "https://shop.example/cart", // already manual: one row, re-labelled Scan
-    "https://shop.example/cart#total", // distinct anchor
-    "https://shop.example/", // existing
+    "https://shop.example/cart", // already manual: one row, stays Manual and unchecked
+    "https://shop.example/cart#total", // distinct anchor: new unselected scan row
+    "https://shop.example/", // existing: stays saved and checked
   ]);
-  assert.equal(merged.length, 3);
-  assert.deepEqual(merged[0], { url: "https://shop.example/cart", selected: false, source: "scan" });
-  assert.equal(merged.filter(entry => entry.url === "https://shop.example/").length, 1);
-  assert.ok(merged.some(entry => entry.url.endsWith("#total") && !entry.selected));
-  // Scan ulang tidak menggandakan baris.
-  assert.equal(mergeScopeItems(merged, ["https://shop.example/cart#total"]).length, 3);
+  assert.equal(merged.items.length, 3);
+  assert.equal(merged.added, 1);
+  assert.equal(merged.truncated, 0);
+  assert.deepEqual(merged.items[0], { url: "https://shop.example/cart", selected: false, source: "manual" });
+  assert.deepEqual(merged.items[1], { url: "https://shop.example/", selected: true, source: "saved" });
+  assert.deepEqual(merged.items[2], { url: "https://shop.example/cart#total", selected: false, source: "scan" });
+  assert.equal(merged.items.filter(entry => entry.url === "https://shop.example/").length, 1);
+  // Scan ulang tidak menggandakan baris dan mempertahankan pilihan/sumber.
+  const again = mergeScopeItems(merged.items, ["https://shop.example/cart#total", "https://shop.example/cart"]);
+  assert.equal(again.items.length, 3);
+  assert.equal(again.added, 0);
+  assert.deepEqual(again.items, merged.items);
+});
+
+test("scan ulang mempertahankan baris yang tidak muncul lagi dan membatasi total daftar", () => {
+  const initial = [item("https://shop.example/lama", true, "manual"), item("https://shop.example/pilihan", true, "scan")];
+  const merged = mergeScopeItems(initial, ["https://shop.example/baru"]);
+  assert.equal(merged.items.length, 3);
+  assert.ok(merged.items.some(entry => entry.url.endsWith("/lama") && entry.selected && entry.source === "manual"));
+  assert.ok(merged.items.some(entry => entry.url.endsWith("/pilihan") && entry.selected));
+  assert.deepEqual(merged.items.at(-1), { url: "https://shop.example/baru", selected: false, source: "scan" });
+
+  const full = Array.from({ length: MAX_SCOPE_ITEMS }, (_, index) => item(`https://shop.example/x${index}`, false));
+  const capped = mergeScopeItems(full, ["https://shop.example/lebih-1", "https://shop.example/lebih-2"]);
+  assert.equal(capped.items.length, MAX_SCOPE_ITEMS);
+  assert.equal(capped.added, 0);
+  assert.equal(capped.truncated, 2);
+});
+
+test("pesan hasil scan membedakan Deep Scan, scan-import, dan fallback discovery", () => {
+  const stats = { discovered: 2, visited: 2, skipped: 0 };
+  const deep = scanResultMessage({ source: "deep-scan", candidates: ["https://shop.example/a", "https://shop.example/b"], reasons: [] });
+  assert.match(deep, /^2 URL dari Deep Scan \(crawl multi-halaman\)\./);
+  const imported = scanResultMessage({ source: "scan-import", candidates: ["https://shop.example/a"], reasons: ["imported"] });
+  assert.match(imported, /^1 URL dari inventaris browser \(scan import\)\./);
+  const fallback = scanResultMessage({ source: "discovery", candidates: ["https://shop.example/a"], reasons: ["fallback"] });
+  assert.match(fallback, /^Deep Scan tidak tersedia; 1 tautan dari HTML awal\./);
+  assert.doesNotMatch(fallback, /crawl multi-halaman/);
+  assert.doesNotMatch(fallback, /Worker Deep Scan tidak dapat dihubungi/);
+  const emptyFallback = scanResultMessage({ source: "discovery", candidates: [], reasons: ["fallback"] });
+  assert.match(emptyFallback, /^Deep Scan tidak tersedia; tidak ada tautan publik ditemukan/);
+  const noted = scanResultMessage({ source: "deep-scan", candidates: ["https://shop.example/a"], reasons: ["pages"] }, 3);
+  assert.match(noted, /Batas jumlah halaman tercapai\./);
+  assert.match(noted, /Sebanyak 3 kandidat tidak ditambahkan/);
+  assert.equal(stats.visited, 2);
 });
 
 test("centang/lepas mempertahankan baris; batas 12 hanya untuk URL terpilih", () => {
