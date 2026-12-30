@@ -52,3 +52,16 @@ export const scanUpdate = z.strictObject({
   targets: z.array(bugHuntTarget).max(100),
 });
 export type ScanUpdate = z.infer<typeof scanUpdate>;
+
+// Generate Test Case scan response (POST /api/v1/drafts/{draftId}/scans):
+// the scan view without targets, plus the result origin and flat candidate URLs.
+export const requestScanSource = z.enum(["deep-scan", "scan-import", "discovery"]);
+export const requestScanUpdate = scanUpdate.omit({ targets: true }).extend({
+  source: requestScanSource,
+  candidates: z.array(z.string().max(2048)).max(100),
+});
+export type RequestScanSource = z.infer<typeof requestScanSource>;
+export type RequestScanUpdate = z.infer<typeof requestScanUpdate>;
+
+// Scope URL validators shared with Generate Test Case (fragments allowed for scope, not for targets).
+export { requestUrl, scopeUrl } from "./requests";

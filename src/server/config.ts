@@ -49,11 +49,12 @@ export function readBugHuntWebhookConfig(env: Record<string, string | undefined>
   return config;
 }
 
-// Shared secret for the bookmarklet scan-import endpoint; null when unconfigured (endpoint 503).
+// Bookmarklet scan-import token; feature flag for Deep Scan on Generate Test Case, independent of Bug Hunt.
 export function readScanImportToken(env: Record<string, string | undefined> = process.env): string | null {
   const token = env.QA_SCAN_IMPORT_TOKEN?.trim();
   return token && /^[A-Za-z0-9_-]{16,128}$/.test(token) ? token : null;
 }
+export const requestScanDeepScanEnabled = (env: Record<string, string | undefined> = process.env) => env.QA_REQUEST_SCAN_DEEP_SCAN === "1";
 
 // Public half of Jess's credential key. Anything invalid, missing or disabled degrades to null (fail closed):
 // the handoff is then refused with CREDENTIAL_HANDOFF_DISABLED instead of breaking the page or dispatch.

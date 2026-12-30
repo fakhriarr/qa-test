@@ -2,6 +2,7 @@ import "./only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createJobSchema, loginSchema, passwordSchema, uuidSchema } from "../contracts";
+import { scanCommand } from "../contracts/hunt-scan";
 import { createPublicClient, createSession, type Session } from "./auth";
 import { readConfig, readWebhookConfig } from "./config";
 import { body, boundedBytes, parse, rawJsonBody, trustedHost, trustedRequest } from "./boundary";
@@ -18,6 +19,7 @@ import {
   readActiveArtifactSource, readVerifiedArtifactVersionBytes, uploadArtifact, uploadArtifactRevision,
 } from "./artifacts";
 import { discoverLinks } from "./discovery";
+import { requestScan } from "./request-scan";
 import { readScanImportLinks, readScanImportSnapshot } from "./scan-import";
 import { uploadPrivateRequirement } from "./requirements";
 import { previewXlsx } from "./testing-xlsx";
@@ -419,6 +421,13 @@ export async function handleRequest(request: Request): Promise<Response> {
         return send(await getBugReportDraft(session.client, draftId));
       }
       return send(await listBugReportDrafts(session.client));
+    }
+    const draftScanMatch = url.pathname.match(/^\/api\/v1\/drafts\/([^/]+)\/scans$/);
+    if (draftScanMatch) {
+      assert(request.method === "POST", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      const draftId = parse(uuidSchema, draftScanMatch[1]);
+      const input = await body(request, scanCommand);
+      return send(await requestScan(session.client, user.id, draftId, input));
     }
     const draftMatch = url.pathname.match(/^\/api\/v1\/drafts(?:\/([^/]+)(?:\/(submit))?)?$/);
     if (draftMatch) {

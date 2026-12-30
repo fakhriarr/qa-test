@@ -5,8 +5,10 @@ import { type ScanCommand, scanUpdate, type ScanUpdate } from "../contracts/hunt
 import type { BugHuntPersistentStore } from "./bug-hunt-persistence";
 import { postDeepScan, readDeepScanConfig } from "./discovery";
 import { assert, Fault } from "./errors";
+import { claimScan, releaseScan, touchScan } from "./scan-quota";
 
 const offline = () => new Fault(503, "SCAN_UNAVAILABLE", "Worker Deep Scan tidak dapat dihubungi. Coba lagi atau tambahkan target manual.");
+export const scanOfflineFault = offline;
 const refusals: Record<number, [number, string, string]> = {
   403: [422, "SCAN_SCOPE", "URL awal ini tidak bisa dipindai. Gunakan halaman HTTPS publik yang bukan aksi seperti logout atau hapus."],
   409: [409, "SCAN_EXPIRED", "Langkah scan ini sudah diproses. Pindai ulang URL yang sama."],
@@ -14,30 +16,9 @@ const refusals: Record<number, [number, string, string]> = {
   422: [422, "SCAN_TARGET", "Situs tidak ditemukan atau bukan host publik. Periksa URL awal."],
   429: [429, "SCAN_BUSY", "Worker sedang penuh. Coba lagi beberapa saat."],
 };
-
-// In-process quota, best effort: the dashboard runs as one instance today, so a restart or a second
-// instance forgets these entries and the worker's own session limit still applies. Entries live in
-// memory only, never in a row or a log.
-const activeScans = new Map<string, Map<string, number>>();
-const scanQuota = { max: 2, ttl: 11 * 60_000 };
-function claimScan(ownerId: string, scanId: string) {
-  const now = Date.now(), sessions = activeScans.get(ownerId) ?? new Map<string, number>();
-  for (const [id, expires] of sessions) if (expires <= now) sessions.delete(id);
-  if (!sessions.has(scanId) && sessions.size >= scanQuota.max) {
-    throw new Fault(429, "SCAN_BUSY", "Terlalu banyak scan aktif. Tunggu salah satu selesai.");
-  }
-  sessions.set(scanId, now + scanQuota.ttl);
-  activeScans.set(ownerId, sessions);
-}
-function touchScan(ownerId: string, scanId: string) {
-  const sessions = activeScans.get(ownerId);
-  if (sessions?.has(scanId)) sessions.set(scanId, Date.now() + scanQuota.ttl);
-}
-function releaseScan(ownerId: string, scanId: string) {
-  const sessions = activeScans.get(ownerId);
-  if (!sessions) return;
-  sessions.delete(scanId);
-  if (!sessions.size) activeScans.delete(ownerId);
+export function scanRefusalFault(status: number): Fault {
+  const refusal = refusals[status];
+  return refusal ? new Fault(...refusal) : offline();
 }
 
 export async function advanceScan(owner: string, draft: string, startUrl: string, command: ScanCommand): Promise<ScanUpdate> {
@@ -48,10 +29,7 @@ export async function advanceScan(owner: string, draft: string, startUrl: string
   const scope = createHmac("sha256", config.secret)
     .update(JSON.stringify(["bug-hunt-v2", owner, draft, command.revision, url])).digest("hex");
   const response = await postDeepScan(config, { scope, url, command }).catch(() => { throw offline(); });
-  if (!response.ok) {
-    const refusal = refusals[response.status];
-    throw refusal ? new Fault(...refusal) : offline();
-  }
+  if (!response.ok) throw scanRefusalFault(response.status);
   const parsed = scanUpdate.safeParse(await response.json().catch(() => null));
   if (!parsed.success || !consistent(parsed.data, command, new URL(url).origin)) throw offline();
   return parsed.data;

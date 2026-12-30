@@ -23,6 +23,15 @@ async function getDraft(client: SupabaseClient, id: string): Promise<Draft> {
   return draftDto(data);
 }
 
+/** Minimal draft read used by scans: not yet submitted, and whatever target URL the draft holds. */
+export async function readDraftForScan(client: SupabaseClient, id: string): Promise<{ revision: number; data: DraftData }> {
+  const { data, error } = await client.from("qa_request_drafts").select("revision,data,job_id").eq("draft_id", id).maybeSingle();
+  if (error) throw databaseFault(error);
+  assert(data, 404, "DRAFT_NOT_FOUND", "Draf tidak ditemukan.");
+  assert(!data.job_id, 409, "DRAFT_LOCKED", "Draf sudah dikirim; pemindaian tidak bisa dilanjutkan.");
+  return { revision: data.revision, data: data.data };
+}
+
 export async function submittedRequest(client: SupabaseClient, jobId: string): Promise<ValidatedSubmission | null> {
   const { data, error } = await client.from("qa_request_drafts").select("data").eq("job_id", jobId).maybeSingle();
   if (error) throw databaseFault(error);
