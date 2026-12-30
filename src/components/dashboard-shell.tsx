@@ -73,7 +73,7 @@ export default function DashboardShell({
         Lewati ke konten utama
       </a>
 
-      <header className="workspace-bar sticky top-0 z-40 shrink-0 h-[var(--topbar-h)] px-[24px] max-md:px-[14px] flex items-center justify-between gap-6 max-lg:gap-3 bg-surface border-b border-border">
+      <header className="workspace-bar sticky top-0 z-40 shrink-0 h-[var(--topbar-h)] px-[24px] max-md:px-[14px] flex items-center justify-between gap-6 max-lg:gap-3 bg-surface border-b border-border transition-colors has-[.logout-button:hover]:border-danger-border has-[.logout-button:hover]:bg-danger-soft">
         <div className="flex items-center gap-3 min-w-0">
           <IconButton
             ref={menuButtonRef}
@@ -195,7 +195,7 @@ export default function DashboardShell({
           )}
           <ThemeSelect />
           {onLogout ? (
-            <Button type="button" variant="secondary" icon={<IconLogout size={15} />} onClick={onLogout}>
+            <Button type="button" variant="primary" className="button-danger logout-button" icon={<IconLogout size={15} />} onClick={onLogout}>
               Keluar
             </Button>
           ) : (

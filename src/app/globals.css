@@ -679,6 +679,12 @@
   margin: revert-layer;
 }
 
+:root .ui-buttonc.button-danger {
+  --ui-btnc-solid: linear-gradient(180deg, #e43b34, #ce2520 52%, #ac1511);
+  --ui-btnc-solid-hover: linear-gradient(180deg, #ce2520, #b91d18 52%, #95110e);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 24%), 0 0 0 1px #a41611, 0 2px 3px rgb(112 12 0 / 16%);
+}
+
 /* Text buttons read as blue actions and line up with the text around them */
 :root .ui-buttonc[data-variant="ghost"] {
   margin-inline: -8px;

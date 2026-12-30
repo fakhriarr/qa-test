@@ -101,7 +101,7 @@ function LoginForm({ publicKey, origin, reason, decide, handoff, onHandoff, chil
       </div>
       <div className="mt-[14px] flex flex-wrap gap-[8px]">
         <Button type="button" variant="primary" disabled={busy} onClick={() => void submit()}>Login dan Lanjutkan Scan</Button>
-        {children}
+        <div className="ml-auto flex flex-wrap justify-end gap-[8px]">{children}</div>
       </div>
     </div>
   );
@@ -124,11 +124,11 @@ export function ScanProgressPanel({ update, origin, decide, cancel, handoff, onH
           {login ? "Lewati login" : "Pakai hasil saat ini"}
         </Button>
       )}
-      <Button type="button" variant="destructive" className="scan-cancel" onClick={cancel}>Batalkan Scan</Button>
+      <Button type="button" variant="primary" className="button-danger scan-cancel" onClick={cancel}>Batalkan Scan</Button>
     </>
   );
   return (
-    <section className={`banner transition-colors has-[.scan-cancel:hover]:border-danger-border has-[.scan-cancel:hover]:bg-danger-soft ${login || manual ? "banner-warn" : "banner-info"}`} aria-label="Progres Deep Scan">
+    <section className={`banner transition-colors has-[.scan-cancel:hover]:border-danger-border ${login || manual ? "banner-warn" : "banner-info"}`} aria-label="Progres Deep Scan">
       <div role="status">
         <strong className="inline-flex items-center gap-[8px]">
           {!login && !manual && <Spinner size={14} />}
