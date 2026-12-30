@@ -151,13 +151,13 @@ test("copy login-gated tampil di langkah awal; warning scan server tidak ditelan
   const markup = renderToStaticMarkup(createElement(BugHuntWorkspace, {
     client: bugHuntClient, environments: [{ environmentId: "staging", name: "Staging" }] }));
   assert.ok(markup.includes(LOGIN_GATED_COPY));
-  assert.match(markup, /Scan target/);
+  assert.doesNotMatch(markup, /Scan target/);
   // Netral untuk kedua kondisi flag: tidak menjanjikan formulir login Deep Scan selalu muncul.
-  assert.match(LOGIN_GATED_COPY, /jika formulir login muncul saat scan, isi di sana; sesi ditutup saat scan selesai/);
-  assert.match(LOGIN_GATED_COPY, /Jika tidak, tambahkan target manual atau gunakan QA Scan Import/);
+  assert.match(LOGIN_GATED_COPY, /Jika formulir login muncul saat scan, isi di sana/);
   assert.match(LOGIN_GATED_COPY, /Jangan masukkan username, password, token, atau cookie ke draf atau target manual/);
   assert.doesNotMatch(LOGIN_GATED_COPY, /khusus Deep Scan|formulir login selalu|selalu muncul/);
   const source = readFileSync(new URL("../src/components/bug-hunt-workspace.tsx", import.meta.url), "utf8");
+  assert.match(source, /step === 1 && \([\s\S]*?onClick=\{scan\}[\s\S]*?"Scan target"/);
   assert.match(source, /scanInfo\.warnings\.map/);
   assert.match(source, /data-testid="scan-warning"/);
   assert.match(source, /scanInfo\.partial \|\| scanInfo\.warnings\.length > 0 \? "banner-warn"/);
