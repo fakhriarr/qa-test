@@ -11,6 +11,7 @@ import { scanOfflineFault, scanRefusalFault } from "./hunt-scan";
 import { readDraftForScan } from "./requests";
 import { readScanImportLinks } from "./scan-import";
 import { claimScan, releaseScan, touchScan } from "./scan-quota";
+import { postScanWithRetry } from "./scan-retry";
 
 export type RequestScanDeps = {
   enabled: () => boolean;
@@ -18,6 +19,7 @@ export type RequestScanDeps = {
   post: typeof postDeepScan;
   discover: typeof discoverLinks;
   imported: typeof readScanImportLinks;
+  retryDelayMs: number;
 };
 const defaults: RequestScanDeps = {
   enabled: () => requestScanDeepScanEnabled(),
@@ -25,6 +27,7 @@ const defaults: RequestScanDeps = {
   post: postDeepScan,
   discover: discoverLinks,
   imported: readScanImportLinks,
+  retryDelayMs: 1000,
 };
 
 export async function requestScan(client: SupabaseClient, ownerId: string, draftId: string, command: ScanCommand,
@@ -84,7 +87,9 @@ async function advance(owner: string, draft: string, url: string, command: ScanC
   deps: RequestScanDeps): Promise<ScanUpdate> {
   const scope = createHmac("sha256", config.secret)
     .update(JSON.stringify(["qa-request-scan-v1", owner, draft, command.revision, url])).digest("hex");
-  const response = await deps.post(config, { scope, url, command }).catch(() => { throw scanOfflineFault(); });
+  const payload = { scope, url, command };
+  const response = await postScanWithRetry(request => deps.post(config, request), payload, deps.retryDelayMs)
+    .catch(() => { throw scanOfflineFault(); });
   if (!response.ok) throw scanRefusalFault(response.status);
   const parsed = scanUpdate.safeParse(await response.json().catch(() => null));
   if (!parsed.success || !consistent(parsed.data, command, new URL(url).origin)) throw scanOfflineFault();

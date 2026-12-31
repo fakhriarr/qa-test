@@ -8,6 +8,7 @@ import type { BugHuntScan, BugHuntTarget } from "../src/contracts/bug-hunt";
 import type { BugHuntPersistentStore } from "../src/server/bug-hunt-persistence";
 import { callDeepScanWorker, readDeepScanConfig } from "../src/server/discovery";
 import { deepScan, mergeImported } from "../src/server/hunt-scan";
+import { postScanWithRetry } from "../src/server/scan-retry";
 import { Fault } from "../src/server/errors";
 import type { Limits } from "../scripts/deep-scan/crawl";
 import { ScanJobs } from "../scripts/deep-scan/jobs";
@@ -77,6 +78,37 @@ test("api: an unreachable worker falls back to the quick scan and says so", asyn
   } finally {
     process.env = saved;
   }
+});
+
+test("scan retry: one retry for transient 5xx/network, never for resume or 4xx", async () => {
+  let calls = 0;
+  const recovered = await postScanWithRetry(async () => {
+    calls++;
+    return calls === 1 ? new Response("", { status: 503 }) : Response.json({ ok: true });
+  }, { command: { action: "begin" } }, 0);
+  assert.equal(recovered.status, 200);
+  assert.equal(calls, 2, "first failure is retried once");
+
+  calls = 0;
+  const twice = await postScanWithRetry(async () => { calls++; return new Response("", { status: 502 }); }, { command: { action: "poll" } }, 0);
+  assert.equal(twice.status, 502);
+  assert.equal(calls, 2, "two failures return the last 5xx");
+
+  calls = 0;
+  for (const status of [400, 403, 409, 410, 422, 429]) {
+    const response = await postScanWithRetry(async () => { calls++; return new Response("", { status }); }, { command: { action: "finish" } }, 0);
+    assert.equal(response.status, status);
+  }
+  assert.equal(calls, 6, "4xx answers are never retried");
+
+  calls = 0;
+  await assert.rejects(postScanWithRetry(async () => { calls++; throw new Error("network"); }, { command: { action: "begin" } }, 0));
+  assert.equal(calls, 2, "network error is retried once then surfaced");
+
+  calls = 0;
+  const resume = await postScanWithRetry(async () => { calls++; return new Response("", { status: 503 }); }, { command: { action: "resume" } }, 0);
+  assert.equal(resume.status, 503);
+  assert.equal(calls, 1, "resume (credential envelope) is never retried");
 });
 
 test("deep scan quota: two active sessions per owner, then 429 SCAN_BUSY; other owners still begin", async t => {

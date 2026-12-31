@@ -6,6 +6,7 @@ import type { BugHuntPersistentStore } from "./bug-hunt-persistence";
 import { postDeepScan, readDeepScanConfig } from "./discovery";
 import { assert, Fault } from "./errors";
 import { claimScan, releaseScan, touchScan } from "./scan-quota";
+import { postScanWithRetry } from "./scan-retry";
 
 const offline = () => new Fault(503, "SCAN_UNAVAILABLE", "Worker Deep Scan tidak dapat dihubungi. Coba lagi atau tambahkan target manual.");
 export const scanOfflineFault = offline;
@@ -28,7 +29,8 @@ export async function advanceScan(owner: string, draft: string, startUrl: string
   // Ties the job to this owner, draft, revision and address without telling the worker who they are.
   const scope = createHmac("sha256", config.secret)
     .update(JSON.stringify(["bug-hunt-v2", owner, draft, command.revision, url])).digest("hex");
-  const response = await postDeepScan(config, { scope, url, command }).catch(() => { throw offline(); });
+  const response = await postScanWithRetry(payload => postDeepScan(config, payload), { scope, url, command })
+    .catch(() => { throw offline(); });
   if (!response.ok) throw scanRefusalFault(response.status);
   const parsed = scanUpdate.safeParse(await response.json().catch(() => null));
   if (!parsed.success || !consistent(parsed.data, command, new URL(url).origin)) throw offline();

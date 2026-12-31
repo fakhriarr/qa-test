@@ -45,6 +45,7 @@ function harness(options: { draft?: Partial<Draft> | null; deps?: Partial<Reques
     },
     discover: async url => { calls.discover.push(url); return [targetUrl, targetUrl + "cart"]; },
     imported: async () => null,
+    retryDelayMs: 0,
     ...options.deps,
   };
   return { client, draft, calls, deps };
@@ -154,31 +155,59 @@ test("flag off or missing worker config falls back to discovery without calling 
   assert.equal(requestScanDeepScanEnabled({}), false);
 });
 
-test("worker outage: begin/poll/finish fall back, resume returns 503 without fallback, cancel settles", async () => {
+test("worker outage: begin/poll/finish fall back after one retry, resume returns 503 without retry, cancel settles", async () => {
   const draftId = randomUUID();
   for (const action of ["begin", "poll", "finish"] as const) {
     const owner = "owner-" + randomUUID();
     for (const failure of ["503", "network"]) {
+      let attempts = 0;
       const run = harness({ deps: { post: async () => {
+        attempts++;
         if (failure === "503") return workerResponse({}, 503);
         throw new Error("network down");
       } } });
       const result = await requestScan(run.client, owner, draftId, commandFor(action), run.deps);
       assert.deepEqual([result.status, result.source, result.reasons], ["finished", "discovery", ["fallback"]], `${action} ${failure}`);
       assert.deepEqual(run.calls.discover, [targetUrl]);
+      assert.equal(attempts, 2, `${action} ${failure}: exactly one retry`);
     }
   }
   const owner = "owner-" + randomUUID();
-  const resume = harness({ deps: { post: async () => workerResponse({}, 503) } });
+  let resumeAttempts = 0;
+  const resume = harness({ deps: { post: async () => { resumeAttempts++; return workerResponse({}, 503); } } });
   await assert.rejects(requestScan(resume.client, owner, draftId,
     { action: "resume", scanId: randomUUID(), revision: 3, envelope: "A".repeat(512) }, resume.deps),
     (error: Fault) => error.status === 503 && error.code === "SCAN_UNAVAILABLE");
   assert.deepEqual(resume.calls.discover, [], "credentials never fall back to discovery");
+  assert.equal(resumeAttempts, 1, "resume is never retried");
 
   const cancel = harness({ deps: { post: async () => workerResponse({}, 503) } });
   const cancelled = await requestScan(cancel.client, owner, draftId, commandFor("cancel"), cancel.deps);
   assert.deepEqual([cancelled.status, cancelled.candidates], ["cancelled", []]);
   assert.deepEqual(cancel.calls.discover, []);
+});
+
+test("a single transient worker failure is retried and still returns Deep Scan; 4xx is never retried", async () => {
+  const owner = "owner-" + randomUUID(), draftId = randomUUID();
+  const scanId = randomUUID();
+  let calls = 0;
+  const run = harness({ deps: { post: async (_c, payload) => {
+    calls++;
+    const command = (payload as { command: { scanId: string; revision: number } }).command;
+    if (calls === 1) return workerResponse({}, 503);
+    return workerResponse(update(command, { targets: [page(targetUrl), page(targetUrl + "cart")] }));
+  } } });
+  const result = await requestScan(run.client, owner, draftId, { action: "begin", scanId, revision: 3 }, run.deps);
+  assert.deepEqual([result.source, result.candidates], ["deep-scan", [targetUrl, targetUrl + "cart"]]);
+  assert.equal(calls, 2);
+
+  for (const [status, code] of [[403, "SCAN_SCOPE"], [429, "SCAN_BUSY"], [409, "SCAN_EXPIRED"]] as const) {
+    let attempts = 0;
+    const refused = harness({ deps: { post: async () => { attempts++; return workerResponse({}, status); } } });
+    await assert.rejects(requestScan(refused.client, owner, draftId, commandFor("begin"), refused.deps),
+      (error: Fault) => error.code === code, String(status));
+    assert.equal(attempts, 1, `${status} is not retried`);
+  }
 });
 
 test("scan-import wins for begin before the worker; discovery fallback also prefers it", async () => {
