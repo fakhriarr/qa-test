@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { test, type TestContext } from "node:test";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { scanCommand, requestScanUpdate, type ScanUpdate } from "../src/contracts/hunt-scan";
@@ -253,6 +254,19 @@ test("quota is shared with Bug Hunt: two active scans per owner, third begin is 
   releaseScan(owner, bugHuntScan);
   const third = await requestScan(hold.client, owner, draftId, commandFor("begin"), hold.deps);
   assert.equal(third.status, "running");
+});
+
+test("Next route file exists for POST /api/v1/drafts/[draftId]/scans", async () => {
+  const file = new URL("../src/app/api/v1/drafts/[draftId]/scans/route.ts", import.meta.url);
+  const source = await readFile(file, "utf8");
+  assert.match(source, /export const runtime = "nodejs";/);
+  assert.match(source, /export const dynamic = "force-dynamic";/);
+  assert.match(source, /export const POST = handle;/);
+  assert.doesNotMatch(source, /export const (GET|PUT|PATCH|DELETE)\b/, "only POST is exported");
+  const route = await import(file.href) as { POST?: unknown; runtime?: string; dynamic?: string };
+  assert.equal(typeof route.POST, "function", "the route forwards POST to the shared handler");
+  assert.equal(route.runtime, "nodejs");
+  assert.equal(route.dynamic, "force-dynamic");
 });
 
 test("API: POST /api/v1/drafts/{id}/scans requires a session and rejects unknown fields", async t => {
