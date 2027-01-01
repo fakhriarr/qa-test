@@ -2,6 +2,7 @@ import "./only";
 import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import { BUG_HUNT_REPORT_TEMPLATE, bugHuntCallback, type BugHuntAuthorization, type BugHuntCredential,
   type BugHuntProductionRun } from "../contracts/bug-hunt";
+import { BUG_HUNT_PROOF_MAX_BYTES, BUG_HUNT_PROOF_MIME_TYPES } from "../contracts/bug-hunt-proofs";
 import { parse } from "./boundary";
 import type { WebhookConfig } from "./config";
 import { assert } from "./errors";
@@ -66,6 +67,8 @@ export function buildBugHuntDispatch(origin: string, config: WebhookConfig, run:
     callback: { url: origin + "/api/v1/callbacks/bug-hunt", token: callbackToken },
     reportUpload: { url: `${origin}/api/v1/callbacks/bug-hunt/runs/${run.runId}/report`, method: "PUT",
       token: bugHuntReportToken(callbackToken, run.runId) },
+    proofUpload: { urlTemplate: `${origin}/api/v1/callbacks/bug-hunt/runs/${run.runId}/proofs/{bugId}`,
+      method: "PUT", maxBytes: BUG_HUNT_PROOF_MAX_BYTES, mimeTypes: BUG_HUNT_PROOF_MIME_TYPES },
   } };
   const bytes = Buffer.from(JSON.stringify(payload));
   return { bytes, payload, headers: { "content-type": "application/json", "x-openbot-timestamp": timestamp,

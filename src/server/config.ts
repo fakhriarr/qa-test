@@ -72,3 +72,12 @@ export function readBugHuntCredentialConfig(env: Record<string, string | undefin
     return keyId === wanted ? { publicKey, keyId } : null;
   } catch { return null; }
 }
+
+export function readBugHuntProofKey(env: Record<string, string | undefined> = process.env): Buffer {
+  const value = env.QA_BUG_HUNT_PROOF_CAPABILITY_SECRET;
+  if (value && /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(value)) {
+    const key = Buffer.from(value, "base64url");
+    if (key.length === 32 && key.toString("base64url") === value) return key;
+  }
+  throw new Fault(503, "PROOF_STORAGE_UNAVAILABLE", "Layanan gambar bukti belum tersedia.");
+}

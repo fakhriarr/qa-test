@@ -10,6 +10,7 @@ import { createSession } from "./auth";
 import { boundedBytes, parse, rawJsonBody, trustedRequest } from "./boundary";
 import { BugHuntFixtureStore } from "./bug-hunt";
 import { assertBugHuntCredential, BugHuntPersistentStore, handleBugHuntMachine } from "./bug-hunt-persistence";
+import { BugHuntProofDeleteFault, bugHuntProofId, deleteBugHuntProofs, listBugHuntProofs } from "./bug-hunt-proofs";
 import { bugHuntSha } from "./bug-hunt-xlsx";
 import { readConfig } from "./config";
 import { assert, Fault } from "./errors";
@@ -177,12 +178,33 @@ export async function handleBugHunt(request: Request): Promise<Response> {
     trustedRequest(request, config.origin);
     session = createSession(request, config);
     const user = await session.requireUser();
+    const url = new URL(request.url);
+    const proofs = url.pathname.match(/^\/api\/v1\/bug-hunts\/runs\/([^/]+)\/proofs(?:\/([^/]+))?$/);
+    if (proofs && !fixture) {
+      assert(!url.search, 400, "INVALID_REQUEST", "Parameter query tidak didukung.");
+      const runId = parse(uuid, proofs[1]).toLowerCase();
+      const publicId = proofs[2] ?? null;
+      assert(publicId === null || bugHuntProofId.test(publicId), 422, "INVALID_PROOF_ID", "ID gambar bukti tidak valid.");
+      if (request.method === "GET" && publicId === null) {
+        return session.apply(reply(await listBugHuntProofs(session.client, config, runId)));
+      }
+      assert(request.method === "DELETE", 405, "METHOD_NOT_ALLOWED", "Method tidak diizinkan.");
+      await boundedBytes(request, 0).catch(() => {
+        throw new Fault(400, "INVALID_REQUEST", "Body tidak didukung.");
+      });
+      const { data } = await session.client.auth.getSession();
+      assert(data.session?.access_token, 401, "AUTH_REQUIRED", "Sesi berakhir. Silakan login kembali.");
+      const result = await deleteBugHuntProofs(config, data.session.access_token, runId, publicId);
+      return session.apply(publicId === null ? reply(result, result.failed.length ? 207 : 200) :
+        reply({ deleted: result.deletedCount > 0 }));
+    }
     const store = fixture ? fixtureStore : new BugHuntPersistentStore(session.client);
-    return session.apply(await handleOwnedRequest(request, new URL(request.url), user.id, store, reply));
+    return session.apply(await handleOwnedRequest(request, url, user.id, store, reply));
   } catch (error) {
     const fault = error instanceof Fault ? error : new Fault(503, "SERVICE_UNAVAILABLE", "Layanan Bug Hunt belum tersedia.");
     const fields = error instanceof InvalidFields ? error.fields : undefined;
-    const response = reply({ error: { code: fault.code, message: fault.message, requestId: randomUUID(), fields } }, fault.status);
+    const details = error instanceof BugHuntProofDeleteFault ? error.details : undefined;
+    const response = reply({ error: { code: fault.code, message: fault.message, requestId: randomUUID(), fields, details } }, fault.status);
     return session ? session.apply(response) : response;
   }
 }

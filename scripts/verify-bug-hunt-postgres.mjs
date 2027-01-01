@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -18,7 +18,7 @@ const hash = value => createHash("sha256").update(value).digest("hex");
 const as = (db, id, callback, capability, operation = "object.upload") => db.transaction(async tx => {
   await tx.exec(id ? "SET LOCAL ROLE authenticated" : "SET LOCAL ROLE anon");
   await tx.query("SELECT set_config('request.jwt.claim.sub',$1,true),set_config('request.headers',$2,true),set_config('request.operation',$3,true)",
-    [id || "", JSON.stringify(capability ? { "x-qa-storage-capability": capability } : {}), operation]);
+    [id || "", JSON.stringify(typeof capability === "string" ? { "x-qa-storage-capability": capability } : capability ?? {}), operation]);
   return callback(tx);
 });
 const rpc = async (tx, sql, args = []) => (await tx.query(sql, args)).rows[0].value;
@@ -37,10 +37,12 @@ try {
     GRANT USAGE ON SCHEMA auth TO authenticated,anon;
     CREATE SCHEMA storage;
     CREATE TABLE storage.buckets(id text PRIMARY KEY,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
-    CREATE TABLE storage.objects(id uuid DEFAULT gen_random_uuid() PRIMARY KEY,bucket_id text REFERENCES storage.buckets(id),name text,metadata jsonb,UNIQUE(bucket_id,name));
+    CREATE TABLE storage.objects(id uuid DEFAULT gen_random_uuid() PRIMARY KEY,bucket_id text REFERENCES storage.buckets(id),name text,metadata jsonb,version text,UNIQUE(bucket_id,name));
     ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE storage.buckets ENABLE ROW LEVEL SECURITY;
     GRANT USAGE ON SCHEMA storage TO anon,authenticated;
     GRANT SELECT,INSERT,UPDATE,DELETE ON storage.objects TO anon,authenticated;
+    GRANT SELECT ON storage.buckets TO anon,authenticated;
     CREATE FUNCTION storage.allow_only_operation(op text) RETURNS boolean LANGUAGE sql STABLE
       AS 'SELECT current_setting(''request.operation'',true)=op';
     CREATE FUNCTION storage.allow_any_operation(ops text[]) RETURNS boolean LANGUAGE sql STABLE
@@ -48,7 +50,7 @@ try {
     CREATE FUNCTION storage.foldername(name text) RETURNS text[] LANGUAGE sql IMMUTABLE
       AS 'SELECT (string_to_array(name,''/''))[1:array_length(string_to_array(name,''/''),1)-1]';
   `);
-  const migrations = (await readdir(new URL("../supabase/migrations/", import.meta.url))).filter(f => /^(00[1-9]|01[0-8]|022|023)_.*\.sql$/.test(f)).sort();
+  const migrations = (await readdir(new URL("../supabase/migrations/", import.meta.url))).filter(f => /^(00[1-9]|01[0-8]|020|022|023|024)_.*\.sql$/.test(f)).sort();
   const legacyOwner = randomUUID(), legacyDraft = randomUUID(), legacySnapshot = randomUUID(), legacyRun = randomUUID();
   const legacyOptionsDraft = randomUUID(), legacyOptionsSnapshot = randomUUID(), legacyRunOptions = randomUUID();
   for (const file of migrations) {
@@ -70,7 +72,7 @@ try {
   const legacy = (await db.query("SELECT * FROM public.qa_bug_hunt_artifacts WHERE run_id=$1", [legacyRun])).rows[0];
   assert.equal(legacy.sha256, "1".repeat(64)); assert.equal(legacy.ready_at, null);
   assert.equal(legacy.object_name, `${legacyOwner}/${legacyRun}/report.xlsx`);
-  console.log("PASS migrations 001–018 + 022 + 023 on isolated embedded PostgreSQL; Storage catalog/operation functions simulated, actual migration RLS policies");
+  console.log("PASS migrations 001–018, 020, 022–024 on isolated embedded PostgreSQL; Storage catalog/operation functions simulated, actual migration RLS policies");
   for (const user of [owner, other, inactive]) {
     await db.query("INSERT INTO auth.users VALUES($1)", [user]);
     await db.query("INSERT INTO public.qa_members VALUES($1,$2)", [user, user !== inactive]);
@@ -295,6 +297,110 @@ try {
   console.log("PASS 023: deprecated origin table closed, options stripped from old rows and rejected on new briefs,");
   console.log("     start/claim matrix development/staging/other -> dummy_submit and production/legacy -> readonly,");
   console.log("     no origin refusal, no permission fields beyond {mode, origin}, replay unchanged");
+
+  const publicId = () => randomBytes(32).toString("base64url");
+  const readCap = "c".repeat(64), deleteCap = "f".repeat(64);
+  const deleteHeaders = { "x-qa-proof-delete-run": started.runId, "x-qa-proof-delete-capability": deleteCap };
+  const machineHeaders = id => ({ "x-qa-proof-id": id, "x-qa-storage-capability": cap });
+  const readHeaders = id => ({ "x-qa-proof-id": id, "x-qa-proof-read-capability": readCap });
+  const reserveProof = (bug, id = publicId(), sha = checksum, machineKey = cap) => as(db, null, tx => rpc(tx,
+    "SELECT public.qa_bug_hunt_reserve_proof($1,$2,$3,'image/png',1024,$4,$5,$6) value",
+    [started.runId, bug, id, sha, hash(readCap), hash(deleteCap)]), machineKey);
+  const claimProof = (bug, id) => as(db, null, tx => rpc(tx,
+    "SELECT public.qa_bug_hunt_claim_proof_upload($1,$2,$3,$4) value", [started.runId, bug, id, checksum]), cap);
+  const finishProof = (bug, id) => as(db, null, tx => rpc(tx,
+    "SELECT public.qa_bug_hunt_finish_proof($1,$2,$3,$4) value", [started.runId, bug, id, checksum]), cap);
+  const resolveProof = (id, headers) => as(db, null, tx => rpc(tx,
+    "SELECT public.qa_bug_hunt_resolve_proof($1) value", [id]), headers);
+  const listProofs = id => as(db, id, tx => rpc(tx, "SELECT public.qa_bug_hunt_list_proofs($1) value", [started.runId]));
+  const beginDelete = (actor, id, headers = deleteHeaders) => as(db, actor, tx => rpc(tx,
+    "SELECT public.qa_bug_hunt_begin_proof_delete($1,$2) value", [started.runId, id]), headers);
+  const finishDelete = (actor, ids) => as(db, actor, tx => rpc(tx,
+    "SELECT public.qa_bug_hunt_finish_proof_delete($1,$2) value", [started.runId, ids]), deleteHeaders);
+  const putProof = (tx, name) => tx.query(
+    "INSERT INTO storage.objects(bucket_id,name,metadata,version) VALUES('qa-bug-hunt-proofs',$1,$2,'test-version')",
+    [name, JSON.stringify({ size: 1024, mimetype: "image/png" })]);
+  const selectProofs = tx => tx.query("SELECT name FROM storage.objects WHERE bucket_id='qa-bug-hunt-proofs'");
+  const removeProof = (actor, name) => as(db, actor, tx => tx.query(
+    "DELETE FROM storage.objects WHERE bucket_id='qa-bug-hunt-proofs' AND name=$1 RETURNING name",
+    [name]), deleteHeaders, "object.delete_many");
+  await db.exec("CREATE POLICY test_permissive_bucket ON storage.buckets FOR SELECT TO anon,authenticated USING(true)");
+  for (const actor of [null, owner]) {
+    assert.equal((await as(db, actor, tx => tx.query("SELECT id FROM storage.buckets WHERE id='qa-bug-hunt-proofs'"))).rows.length, 0);
+    await assert.rejects(as(db, actor, tx => count(tx, "qa_bug_hunt_proof_public_ids")), { code: "42501" });
+  }
+  assert.deepEqual(await listProofs(owner), []);
+  await assert.rejects(listProofs(other), { code: "PT404" });
+  await assert.rejects(listProofs(inactive), { code: "PT404" });
+  await assert.rejects(reserveProof("BH-001", publicId(), checksum, token), { code: "PT401" });
+  const a = await reserveProof("BH-001");
+  assert.deepEqual(await reserveProof("BH-001"), a);
+  await assert.rejects(reserveProof("BH-001", publicId(), "e".repeat(64)), { code: "PT409", message: "PROOF_CONFLICT" });
+  await assert.rejects(reserveProof("BH-002", a.publicId), { code: "PT409", message: "PROOF_ID_COLLISION" });
+  assert.equal((await listProofs(owner))[0].state, "pending");
+  assert.equal(await resolveProof(a.publicId, readHeaders(a.publicId)), null);
+  assert.equal(await claimProof("BH-001", a.publicId), true);
+  await assert.rejects(finishProof("BH-001", a.publicId), { code: "PT503" });
+  await assert.rejects(as(db, null, tx => putProof(tx, a.objectName), machineHeaders(publicId())), { code: "42501" });
+  await as(db, null, tx => putProof(tx, a.objectName), machineHeaders(a.publicId));
+  assert.equal((await as(db, null, selectProofs, machineHeaders(a.publicId), "object.get_authenticated")).rows.length, 1);
+  assert.equal((await finishProof("BH-001", a.publicId)).replay, false);
+  assert.equal((await finishProof("BH-001", a.publicId)).replay, true);
+  assert.equal((await listProofs(owner))[0].state, "ready");
+  assert.equal(await resolveProof(a.publicId, {}), null);
+  assert.equal(await resolveProof(a.publicId, readHeaders(publicId())), null);
+  assert.equal((await resolveProof(a.publicId, readHeaders(a.publicId))).objectName, a.objectName);
+  for (const op of ["object.get_authenticated","object.get_authenticated_info","object.head_authenticated_info","object.info_authenticated"]) {
+    assert.equal((await as(db, null, selectProofs, readHeaders(a.publicId), op)).rows.length, 1);
+  }
+  for (const op of ["object.list","object.get_public","object.sign","object.copy","object.move","render.image_authenticated"]) {
+    assert.equal((await as(db, null, selectProofs, readHeaders(a.publicId), op)).rows.length, 0);
+  }
+  await assert.rejects(as(db, owner, tx => tx.query("SELECT read_cap_hash FROM public.qa_bug_hunt_proofs")), { code: "42501" });
+  await assert.rejects(as(db, null, tx => count(tx, "qa_bug_hunt_proofs")), { code: "42501" });
+  await assert.rejects(as(db, null, tx => putProof(tx, a.objectName), machineHeaders(a.publicId)), { code: "23514" });
+  await assert.rejects(beginDelete(other, a.publicId), { code: "PT404" });
+  await assert.rejects(beginDelete(owner, a.publicId, {}), { code: "PT503" });
+  assert.equal((await removeProof(owner, a.objectName)).rowCount, 0);
+  assert.equal((await beginDelete(owner, a.publicId))[0].hadObject, true);
+  assert.equal((await listProofs(owner))[0].state, "deleting");
+  assert.equal(await resolveProof(a.publicId, readHeaders(a.publicId)), null);
+  await assert.rejects(reserveProof("BH-001"), { code: "PT409", message: "PROOF_DELETING" });
+  assert.deepEqual(await finishDelete(owner, [a.publicId]), []);
+  assert.equal((await removeProof(other, a.objectName)).rowCount, 0);
+  assert.equal((await removeProof(owner, a.objectName)).rowCount, 1);
+  assert.deepEqual(await finishDelete(owner, [a.publicId]), [a.publicId]);
+  await assert.rejects(reserveProof("BH-001", a.publicId), { code: "PT409", message: "PROOF_ID_COLLISION" });
+  const again = await reserveProof("BH-001");
+  assert.notEqual(again.objectName, a.objectName);
+  assert.equal(await resolveProof(a.publicId, readHeaders(a.publicId)), null);
+
+  // The writer reached Storage only after delete intent. Simulate the privileged final write.
+  assert.equal((await beginDelete(owner, again.publicId))[0].hadObject, false);
+  await assert.rejects(putProof(db, again.objectName), { code: "23514" });
+  assert.deepEqual(await finishDelete(owner, [again.publicId]), [again.publicId]);
+  await assert.rejects(putProof(db, again.objectName), { code: "23514" });
+  await db.exec("ALTER TABLE storage.objects DISABLE TRIGGER qa_bug_hunt_proof_finalize_guard");
+  const pendingWrite = await reserveProof("BH-managed");
+  await assert.rejects(as(db, null, tx => putProof(tx, pendingWrite.objectName), machineHeaders(pendingWrite.publicId)), { code: "42501" });
+  assert.equal(await claimProof("BH-managed", pendingWrite.publicId), true);
+  assert.equal(await claimProof("BH-managed", pendingWrite.publicId), false);
+  assert.equal((await beginDelete(owner, pendingWrite.publicId))[0].hadObject, true);
+  assert.equal((await removeProof(owner, pendingWrite.objectName)).rowCount, 0);
+  await putProof(db, pendingWrite.objectName);
+  assert.equal((await removeProof(owner, pendingWrite.objectName)).rowCount, 1);
+  assert.deepEqual(await finishDelete(owner, [pendingWrite.publicId]), [pendingWrite.publicId]);
+  await db.exec("ALTER TABLE storage.objects ENABLE TRIGGER qa_bug_hunt_proof_finalize_guard");
+
+  for (let index = 0; index < 499; index++) await reserveProof("Limit-" + index);
+  // PGlite serializes its transactions. This checks the last-slot outcomes under contention
+  // on this harness. Production concurrency also relies on the run row lock in PostgreSQL.
+  const finalSlot = await Promise.allSettled([reserveProof("Last-A"), reserveProof("Last-B")]);
+  assert.equal(finalSlot.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(finalSlot.find(result => result.status === "rejected").reason.message, "PROOF_LIMIT_REACHED");
+  assert.equal((await listProofs(owner)).length, 500);
+  assert.equal((await as(db, owner, tx => rpc(tx, "SELECT status value FROM public.qa_bug_hunt_runs WHERE run_id=$1", [started.runId]))), "ready");
+  console.log("PASS 024: owner isolation, Storage operation fences, publish/replay, old-ID retirement, delete/write ordering, triggerless single-writer guard, 500 slots");
 } finally {
   if (db) await db.close();
   await rm(directory, { recursive: true, force: true });

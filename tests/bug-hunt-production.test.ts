@@ -102,6 +102,10 @@ test("dispatch is signed, stable by run and contains canonical template plus iso
   assert.equal(d.headers["x-openbot-signature"], signOpenBotWebhook(webhook.webhookSecret, "123", "qa-bug-hunt:" + runId, d.bytes));
   assert.deepEqual(d.payload.data.reportTemplate.columns, BUG_HUNT_COLUMNS);
   assert.equal(d.payload.data.reportUpload.token, bugHuntReportToken(d.payload.data.callback.token, runId));
+  assert.deepEqual(d.payload.data.proofUpload, {
+    urlTemplate: `https://dashboard.example.com/api/v1/callbacks/bug-hunt/runs/${runId}/proofs/{bugId}`,
+    method: "PUT", maxBytes: 2_097_152, mimeTypes: ["image/png", "image/jpeg", "image/webp"],
+  });
   assert.notEqual(d.payload.data.reportUpload.token, bugHuntStorageCapability(webhook.callbackKeyMaterial, runId));
   assert.notEqual(d.payload.data.callback.token, bugHuntCallbackToken(webhook.callbackKeyMaterial, runId, randomUUID()));
   for (const status of [202, 401, 500]) {
