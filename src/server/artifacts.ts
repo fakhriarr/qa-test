@@ -17,6 +17,7 @@ import { createPublicClient } from "./auth";
 import { readWebhookConfig, type AppConfig } from "./config";
 import { databaseFault } from "./database-errors";
 import { assert, Fault } from "./errors";
+import { timedSupabaseFetch } from "./server-timing";
 import { deriveCallbackToken } from "./webhook";
 
 const bucket = "qa-deliverables";
@@ -431,7 +432,7 @@ export async function readVerifiedArtifactVersionBytes(
     401, "AUTH_REQUIRED", "Sesi berakhir. Silakan masuk kembali.");
   const path = version.object_name.split("/").map(encodeURIComponent).join("/");
   const url = new URL(`/storage/v1/object/authenticated/${bucket}/${path}`, config.supabaseUrl);
-  const stored = await fetch(url, {
+  const stored = await timedSupabaseFetch(url, {
     headers: { apikey: config.publishableKey, Authorization: `Bearer ${auth.session.access_token}` },
     cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
   }).catch(() => null);
@@ -517,7 +518,7 @@ export async function downloadArtifact(
     401, "AUTH_REQUIRED", "Sesi berakhir. Silakan masuk kembali.");
   const path = target.objectPath.split("/").map(encodeURIComponent).join("/");
   const url = new URL(`/storage/v1/object/authenticated/${bucket}/${path}`, config.supabaseUrl);
-  const stored = await fetch(url, {
+  const stored = await timedSupabaseFetch(url, {
     headers: { apikey: config.publishableKey, Authorization: `Bearer ${auth.session.access_token}` },
     cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
   }).catch(() => null);

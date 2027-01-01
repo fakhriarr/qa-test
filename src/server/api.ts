@@ -6,9 +6,11 @@ import { scanCommand } from "../contracts/hunt-scan";
 import { createPublicClient, createSession, type Session } from "./auth";
 import { readConfig, readWebhookConfig } from "./config";
 import { body, boundedBytes, parse, rawJsonBody, trustedHost, trustedRequest } from "./boundary";
+import { overviewBootstrap, testingBootstrap } from "./bootstrap";
 import { Fault, assert } from "./errors";
 import { Store } from "./store";
 import { Service } from "./service";
+import { timeStage, withServerTiming } from "./server-timing";
 import { WebhookDispatcher, deriveCallbackToken, verifyAuthenticatedCallback, type RevisionRequestContext } from "./webhook";
 
 import { requestUrl, revisionGrantRequestSchema, revisionRequestSchema, type RevisionRequestDispatchResult } from "../contracts/requests";
@@ -141,7 +143,11 @@ export async function dispatchDeliverableRevisionRequest(params: {
   };
 }
 
-export async function handleRequest(request: Request): Promise<Response> {
+export const handleRequest = withServerTiming(handleApi, path =>
+  path === "/api/v1/auth/session" || path === "/api/v1/overview/bootstrap" ||
+  path === "/api/v1/drafts" || path.startsWith("/api/v1/drafts/") || path.startsWith("/api/v1/testing/"));
+
+async function handleApi(request: Request): Promise<Response> {
   const requestId = randomUUID(); let session: Session | undefined;
   const headers = { "Cache-Control": "private, no-store", "X-QA-Mode": "simulation", "X-QA-Storage": "supabase",
     "X-QA-Notice": "SIMULASI AGENT - bukan integrasi QA OpenBot; penyimpanan Supabase", "X-Request-Id": requestId };
@@ -248,6 +254,12 @@ export async function handleRequest(request: Request): Promise<Response> {
       return send(await uploadPrivateRequirement(request, session.client, user.id), 201);
     }
     if (url.pathname === "/api/v1/auth/session" && request.method === "GET") return send({ user, mode: "simulation", storage: "supabase" });
+    if (url.pathname === "/api/v1/overview/bootstrap" || url.pathname === "/api/v1/testing/bootstrap") {
+      assert(request.method === "GET", 405, "METHOD_NOT_ALLOWED", "Gunakan GET.");
+      assert(!url.search, 400, "INVALID_REQUEST", "Parameter query tidak didukung.");
+      const bootstrap = url.pathname.endsWith("/overview/bootstrap") ? overviewBootstrap : testingBootstrap;
+      return send(await bootstrap(session.client, user));
+    }
     if (url.pathname === "/api/v1/auth/password" && request.method === "POST") {
       const input = await body(request, passwordSchema);
       const { error } = await session.client.auth.updateUser(input);
@@ -277,7 +289,8 @@ export async function handleRequest(request: Request): Promise<Response> {
       }
       assert(/^multipart\/form-data\s*;/i.test(contentType), 415, "MULTIPART_REQUIRED", "Gunakan multipart/form-data.");
       const raw = await boundedBytes(request, 3 * 1024 * 1024 + 65536);
-      const form = await new Response(new Uint8Array(raw), { headers: { "Content-Type": contentType } }).formData()
+      const form = await timeStage("parse", () =>
+        new Response(new Uint8Array(raw), { headers: { "Content-Type": contentType } }).formData())
         .catch(() => { throw new Fault(400, "INVALID_MULTIPART", "Form multipart tidak valid."); });
       const file = form.get("file");
       assert([...form.keys()].length === 1 && file instanceof File && file.name.toLowerCase().endsWith(".xlsx"), 400, "INVALID_FILE", "Kirim satu file XLSX pada field file.");

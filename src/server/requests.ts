@@ -39,15 +39,19 @@ export async function submittedRequest(client: SupabaseClient, jobId: string): P
 }
 
 type DraftResponse = { drafts: Draft[] } | { draft: Draft } | { job: Job };
+export async function listDrafts(client: SupabaseClient): Promise<Draft[]> {
+  const { data, error } = await client.from("qa_request_drafts").select(draftColumns).is("job_id", null)
+    .order("updated_at", { ascending: false }).order("draft_id", { ascending: false }).limit(100);
+  if (error) throw databaseFault(error);
+  return data.map(draftDto);
+}
+
 export async function handleDrafts(
   request: Request, client: SupabaseClient,
   id: string | undefined, submit: boolean,
 ): Promise<{ payload: DraftResponse; status: number }> {
   if (!id && request.method === "GET") {
-    const { data, error } = await client.from("qa_request_drafts").select(draftColumns).is("job_id", null)
-      .order("updated_at", { ascending: false }).order("draft_id", { ascending: false }).limit(100);
-    if (error) throw databaseFault(error);
-    return { payload: { drafts: data.map(draftDto) }, status: 200 };
+    return { payload: { drafts: await listDrafts(client) }, status: 200 };
   }
 
   if (!id && request.method === "POST") {

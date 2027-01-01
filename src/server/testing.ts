@@ -37,6 +37,7 @@ import { body, boundedBytes, parse } from "./boundary";
 import type { AppConfig } from "./config";
 import { databaseFault } from "./database-errors";
 import { assert, Fault } from "./errors";
+import { timeStage } from "./server-timing";
 import { TESTING_XLSX_MAX_BYTES, workbookReferenceCsv } from "./testing-xlsx";
 import { sourceWorkbookPath, storePrivateTestingWorkbook } from "./testing-xlsx-storage";
 import type { VersionBytesLoader } from "./test-runs";
@@ -696,10 +697,10 @@ async function previewUploadedTestingFile(
 ) {
   const isXlsx = file.name.toLowerCase().endsWith(".xlsx");
   const source = await versionCsv({ fileName: file.name, bytes });
-  const preview = validateAndPreviewCsv(source.csvText, source.fileName, isXlsx ? "uploaded_xlsx" : "uploaded_csv", {
+  const preview = await timeStage("parse", () => validateAndPreviewCsv(source.csvText, source.fileName, isXlsx ? "uploaded_xlsx" : "uploaded_csv", {
     environment: targetEnv,
     environments,
-  });
+  }));
   return {
     csvText: source.csvText,
     preview: isXlsx ? { ...preview, fileName: file.name, fileSha256: sha256Hex(bytes), sizeBytes: bytes.length } : preview,
@@ -731,7 +732,8 @@ export async function previewTestingCsv(
   const contentType = request.headers.get("content-type") ?? "";
   if (/^multipart\/form-data\s*;/i.test(contentType)) {
     const raw = await boundedBytes(request, MULTIPART_TESTING_MAX_BYTES);
-    const form = await new Response(new Uint8Array(raw), { headers: { "Content-Type": contentType } }).formData()
+    const form = await timeStage("parse", () =>
+      new Response(new Uint8Array(raw), { headers: { "Content-Type": contentType } }).formData())
       .catch(() => { throw new Fault(400, "INVALID_MULTIPART", "Form multipart tidak valid."); });
     const file = form.get("file");
     const envRaw = form.get("environmentId");
@@ -753,10 +755,10 @@ export async function previewTestingCsv(
   const artifact = await loadVersionBytes(client, config, ownerId, input.jobId, input.deliverableId, input.versionId);
   assert(artifact.kind === "test_case", 400, "INVALID_REQUEST", "Preview hanya mendukung deliverable Test Case (CSV/XLSX).");
   const source = await versionCsv(artifact);
-  return validateAndPreviewCsv(source.csvText, source.fileName, "job_version", {
+  return timeStage("parse", () => validateAndPreviewCsv(source.csvText, source.fileName, "job_version", {
     environment: targetEnv,
     environments,
-  });
+  }));
 }
 
 function resolveCasesForRun(
@@ -1073,21 +1075,26 @@ export async function createAndRunTestingSession(
   };
 }
 
+export async function listTestingRunRows(client: SupabaseClient): Promise<TestingRun[]> {
+  const { data, error } = await client.from("qa_test_runs")
+    .select(runColumns)
+    .order("created_at", { ascending: false })
+    .order("run_id", { ascending: false })
+    .limit(50);
+  if (error) throw databaseFault(error);
+  return ((data ?? []) as unknown as TestingRunRow[]).map(row => testingRunDto(row));
+}
+
 export async function listTestingRuns(
   client: SupabaseClient,
   runtime?: StagingRuntimeOptions,
 ) {
-  const [envList, { data, error }] = await Promise.all([
+  const [envList, runs] = await Promise.all([
     listTestingEnvironments(client, runtime),
-    client.from("qa_test_runs")
-      .select(runColumns)
-      .order("created_at", { ascending: false })
-      .order("run_id", { ascending: false })
-      .limit(50),
+    listTestingRunRows(client),
   ]);
-  if (error) throw databaseFault(error);
   return {
-    runs: ((data ?? []) as unknown as TestingRunRow[]).map(row => testingRunDto(row)),
+    runs,
     selectedEnvironmentId: envList.selectedEnvironmentId,
     environments: envList.environments,
     scenarios: listApprovedScenarios(),

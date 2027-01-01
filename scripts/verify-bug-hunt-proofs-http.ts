@@ -9,11 +9,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { proofForm, proofTestEnv, proofUpstream, samplePng } from "../tests/support/bug-hunt-proof-upstream";
+import {
+  assertTiming, perfOverview, perfRunBootstrap, perfRuns, perfSummary, perfTesting, perfUpstream, perfUser,
+} from "../tests/support/backend-perf-upstream";
 
 const temp = await mkdtemp(join(tmpdir(), "bug-hunt-proofs-http-"));
 const certPath = join(temp, "certificate.pem"), keyPath = join(temp, "key.pem");
 const host = "127.0.0.1";
 const upstream = proofUpstream();
+let fetchUpstream = upstream.fetchUpstream;
 let child: ChildProcess | undefined;
 let nextLog = "";
 let mock: ReturnType<typeof createServer> | undefined;
@@ -36,7 +40,7 @@ try {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = chunks.length ? new Uint8Array(Buffer.concat(chunks)) : undefined;
-      const result = await upstream.fetchUpstream(new Request("https://" + request.headers.host + request.url,
+      const result = await fetchUpstream(new Request("https://" + request.headers.host + request.url,
         { method: request.method, headers: request.headers as HeadersInit, body }));
       response.writeHead(result.status, Object.fromEntries(result.headers));
       response.end(Buffer.from(await result.arrayBuffer()));
@@ -110,6 +114,7 @@ try {
     assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8");
     assert.equal(response.headers.get("location"), null);
     assert.equal(response.headers.get("set-cookie"), null);
+    assert.equal(response.headers.get("server-timing"), null);
     return Object.fromEntries([...response.headers].filter(([name]) => ["content-type", "content-disposition",
       "x-content-type-options", "content-security-policy", "x-robots-tag", "referrer-policy", "cache-control"].includes(name)));
   }
@@ -137,6 +142,7 @@ try {
     for (const [header, value] of Object.entries(required)) assert.equal(result.headers.get(header), value);
     assert.equal(result.headers.get("location"), null);
     assert.equal(result.headers.get("set-cookie"), null);
+    assert.equal(result.headers.get("server-timing"), null);
     assert.deepEqual(Buffer.from(await result.arrayBuffer()), method === "GET" ? samplePng : Buffer.alloc(0));
   }
   await picture("GET");
@@ -158,6 +164,26 @@ try {
   assert.deepEqual(await verify404(proofPath), invalidHeaders);
   assert.deepEqual(mockErrors, []);
   console.log("PASS next start + TLS mock: upload JSON 401/403/422/503/200/replay; public GET/HEAD 200 and uniform 404; callback key rotation; owner isolation, Origin check and delete");
+
+  const perf = perfUpstream(upstreamOrigin);
+  fetchUpstream = perf.fetchUpstream;
+  for (const [path, expectedKeys] of [
+    [perfOverview, ["bugHuntRuns", "drafts", "jobs", "runs", "user"]],
+    [perfTesting, ["bugDrafts", "catalog", "environments", "runs", "user"]],
+    [perfRunBootstrap, ["proofs", "run", "user"]],
+    [perfRuns + "?view=summary", ["nextCursor", "runs"]],
+  ] as const) {
+    const response = await fetch(http + path, { headers: { cookie: perf.cookie() } });
+    assert.match(response.headers.get("content-type") ?? "", /^application\/json/);
+    assert.equal(response.status, 200, await response.clone().text());
+    assertTiming(response);
+    const payload = await response.json();
+    assert.deepEqual(Object.keys(payload).sort(), [...expectedKeys]);
+    if ("user" in payload) assert.deepEqual(payload.user, perfUser);
+    if (path.includes("view=summary")) assert.deepEqual(payload.runs[0], perfSummary);
+    console.log("PASS next start GET", path, "200 JSON");
+  }
+  assert.deepEqual(mockErrors, []);
 } catch (error) {
   if (nextLog) console.error(nextLog.trim());
   throw error;

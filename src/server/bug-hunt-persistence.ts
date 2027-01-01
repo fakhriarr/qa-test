@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { bugHuntPublicUrl, bugHuntProductionBrief, scanImportSchema, type BugHuntBrief, type BugHuntDraft, type BugHuntScan,
   type BugHuntTarget, type BugHuntProductionRun, type BugHuntDispatchResponse, type BugHuntProductionStart,
+  type BugHuntRunSummary, type BugHuntRunSummaryList,
   type BugHuntRunList, type BugHuntAuthorization, type BugHuntCredential } from "../contracts/bug-hunt";
 import { createPublicClient } from "./auth";
 import { boundedBytes, parse, rawJsonBody, trustedHost } from "./boundary";
@@ -14,6 +15,7 @@ import { bugHuntCallbackToken, bugHuntReportToken, bugHuntStorageCapability, req
 import { databaseFault } from "./database-errors";
 import { callDeepScanWorker, discoverSitemapLinks, readPublicHtml, staticHtmlElements, visibleLinkCandidates, type DeepScanResult } from "./discovery";
 import { assert, Fault } from "./errors";
+import { timedSupabaseFetch } from "./server-timing";
 
 const scopeSchema = z.strictObject({ revision: z.number().int().positive(), origin: z.url(), startUrl: bugHuntPublicUrl });
 
@@ -170,6 +172,27 @@ type RunRow = {
 const unwrapRelation = <T>(raw: T | T[] | null | undefined): T | null =>
   Array.isArray(raw) ? (raw[0] ?? null) : (raw ?? null);
 const runColumns = "run_id,status,delivery_status,result,last_error,version,created_at,updated_at,snapshot:qa_bug_hunt_snapshots!inner(snapshot,sha256),artifact:qa_bug_hunt_artifacts(file_name,sha256,size_bytes,ready_at,object_name)";
+const summaryColumns = "run_id,status,created_at,updated_at,snapshot:qa_bug_hunt_snapshots!inner(start_url:snapshot->brief->>startUrl,environment_id:snapshot->brief->>environmentId,policy_version:snapshot->>policyVersion,targets:snapshot->targets)";
+type SummarySnapshot = {
+  start_url: string;
+  environment_id: BugHuntRunSummary["environmentId"];
+  policy_version: BugHuntRunSummary["policyVersion"];
+  targets: unknown[] | null;
+};
+type SummaryRow = Pick<RunRow, "run_id" | "status" | "created_at" | "updated_at"> & {
+  snapshot: SummarySnapshot | SummarySnapshot[];
+};
+type RunPageInput = { limit: number; before?: string; beforeId?: string };
+
+function runSummaryDto(row: SummaryRow): BugHuntRunSummary {
+  const snapshot = unwrapRelation(row.snapshot);
+  assert(snapshot, 503, "DATABASE_UNAVAILABLE", "Snapshot run tidak ditemukan.");
+  return {
+    runId: row.run_id, status: row.status, createdAt: row.created_at, updatedAt: row.updated_at,
+    startUrl: snapshot.start_url, environmentId: snapshot.environment_id, policyVersion: snapshot.policy_version,
+    targetCount: Array.isArray(snapshot.targets) ? snapshot.targets.length : 0,
+  };
+}
 const artifactDto = (a: ArtifactRow) => ({ fileName: a.file_name, sha256: a.sha256, sizeBytes: a.size_bytes, status: "ready" as const });
 function runDto(r: RunRow): BugHuntProductionRun {
   const snapshot = unwrapRelation(r.snapshot);
@@ -398,15 +421,25 @@ export class BugHuntPersistentStore {
     return runDto(found(data));
   }
 
-  async listRuns(ownerId: string, input: { limit: number; before?: string; beforeId?: string }): Promise<BugHuntRunList> {
-    let query = this.client.from("qa_bug_hunt_runs").select(runColumns).eq("owner_id", ownerId);
+  private async runPage<Row extends Pick<RunRow, "created_at" | "run_id">>(ownerId: string, input: RunPageInput, columns: string) {
+    let query = this.client.from("qa_bug_hunt_runs").select(columns).eq("owner_id", ownerId);
     if (input.before && input.beforeId) query = query.or(`created_at.lt.${input.before},and(created_at.eq.${input.before},run_id.lt.${input.beforeId})`);
     const { data, error } = await query.order("created_at", { ascending: false }).order("run_id", { ascending: false })
-      .limit(input.limit + 1).returns<RunRow[]>();
+      .limit(input.limit + 1).returns<Row[]>();
     if (error) throw bugHuntPersistenceFault(error);
     const rows = found(data), page = rows.slice(0, input.limit), last = page.at(-1);
-    return { runs: page.map(runDto), nextCursor: rows.length > input.limit && last
+    return { page, nextCursor: rows.length > input.limit && last
       ? { before: last.created_at, beforeId: last.run_id } : null };
+  }
+
+  async listRuns(ownerId: string, input: RunPageInput): Promise<BugHuntRunList> {
+    const { page, nextCursor } = await this.runPage<RunRow>(ownerId, input, runColumns);
+    return { runs: page.map(runDto), nextCursor };
+  }
+
+  async listRunSummaries(ownerId: string, input: RunPageInput): Promise<BugHuntRunSummaryList> {
+    const { page, nextCursor } = await this.runPage<SummaryRow>(ownerId, input, summaryColumns);
+    return { runs: page.map(runSummaryDto), nextCursor };
   }
 
   async dispatch(ownerId: string, runId: string, action: "dispatch" | "retry" | "reconcile" = "dispatch",
@@ -436,7 +469,7 @@ export class BugHuntPersistentStore {
     const { data: auth, error } = await this.client.auth.getSession();
     assert(!error && auth.session?.access_token && auth.session.user.id === ownerId, 401, "AUTH_REQUIRED", "Sesi berakhir.");
     const path = `${ownerId}/${runId}/report.xlsx`;
-    let response = await fetch(new URL(`/storage/v1/object/authenticated/${bucket}/${path}`, config.supabaseUrl), {
+    let response = await timedSupabaseFetch(new URL(`/storage/v1/object/authenticated/${bucket}/${path}`, config.supabaseUrl), {
       headers: { apikey: config.publishableKey, Authorization: `Bearer ${auth.session.access_token}` }, cache: "no-store",
       redirect: "error", signal: AbortSignal.timeout(8000),
     }).catch(() => null);

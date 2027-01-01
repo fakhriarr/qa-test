@@ -5,13 +5,14 @@ import type { AppConfig } from "./config";
 import { Fault, assert } from "./errors";
 import { databaseFault } from "./database-errors";
 import type { SessionUser } from "../contracts";
+import { timedSupabaseFetch } from "./server-timing";
 
 export function createPublicClient(config: AppConfig, headers?: Record<string, string>): SupabaseClient {
   return createClient(config.supabaseUrl, config.publishableKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: {
       headers,
-      fetch: (input, init) => fetch(input, {
+      fetch: (input, init) => timedSupabaseFetch(input, {
         ...init, cache: "no-store", ...(headers ? { redirect: "error" } : {}), signal: AbortSignal.timeout(8000),
       }),
     },
@@ -32,7 +33,7 @@ export function createSession(request: Request, config: AppConfig) {
         for (const [name, value] of Object.entries(headers ?? {})) cacheHeaders.set(name, value);
       },
     },
-    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store", signal: AbortSignal.timeout(8000) }) },
+    global: { fetch: (input, init) => timedSupabaseFetch(input, { ...init, cache: "no-store", signal: AbortSignal.timeout(8000) }) },
   });
   return {
     client,

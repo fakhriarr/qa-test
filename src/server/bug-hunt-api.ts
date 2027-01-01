@@ -6,6 +6,7 @@ import {
   bugHuntStartRequest, createBugHuntDraft, replaceBugHuntDraft,
 } from "../contracts/bug-hunt";
 import { scanCommand } from "../contracts/hunt-scan";
+import type { BugHuntRunBootstrap } from "../contracts/bootstrap";
 import { createSession } from "./auth";
 import { boundedBytes, parse, rawJsonBody, trustedRequest } from "./boundary";
 import { BugHuntFixtureStore } from "./bug-hunt";
@@ -15,6 +16,7 @@ import { bugHuntSha } from "./bug-hunt-xlsx";
 import { readConfig } from "./config";
 import { assert, Fault } from "./errors";
 import { deepScan } from "./hunt-scan";
+import { withServerTiming } from "./server-timing";
 import { TESTING_XLSX_MAX_BYTES } from "./testing-xlsx";
 
 const base = "/api/v1/bug-hunts";
@@ -75,7 +77,8 @@ async function handleOwnedRequest(request: Request, url: URL, ownerId: string, s
     assert(request.method === "GET", 405, "METHOD_NOT_ALLOWED", "Gunakan GET.");
     const entries = [...url.searchParams];
     assert(new Set(entries.map(([name]) => name)).size === entries.length, 400, "INVALID_REQUEST", "Parameter query harus unik.");
-    return reply(await store.listRuns(ownerId, parse(bugHuntListRunsQuery, Object.fromEntries(entries))));
+    const query = parse(bugHuntListRunsQuery, Object.fromEntries(entries));
+    return reply(query.view === "summary" ? await store.listRunSummaries(ownerId, query) : await store.listRuns(ownerId, query));
   }
   assert(!url.search, 400, "INVALID_REQUEST", "Parameter query tidak didukung.");
   const { method } = request;
@@ -163,7 +166,10 @@ function requireSupportedRevision(store: HuntStore, revision: number) {
 
 const fixtureStore = new BugHuntFixtureStore();
 
-export async function handleBugHunt(request: Request): Promise<Response> {
+export const handleBugHunt = withServerTiming(handleBugHuntApi, path =>
+  path === base + "/runs" || path.startsWith(base + "/runs/"));
+
+async function handleBugHuntApi(request: Request): Promise<Response> {
   const dev = ["development", "test"].includes(process.env.NODE_ENV ?? "");
   const fixture = dev && process.env.QA_BUG_HUNT_FIXTURE === "1" && process.env.QA_BUG_HUNT_PERSISTENCE_PREVIEW !== "1";
   if ((!fixture && new URL(request.url).pathname.includes("/fixture/")) ||
@@ -179,6 +185,22 @@ export async function handleBugHunt(request: Request): Promise<Response> {
     session = createSession(request, config);
     const user = await session.requireUser();
     const url = new URL(request.url);
+    const store = fixture ? fixtureStore : new BugHuntPersistentStore(session.client);
+    const bootstrap = url.pathname.match(/^\/api\/v1\/bug-hunts\/runs\/([^/]+)\/bootstrap$/);
+    if (bootstrap && store instanceof BugHuntPersistentStore) {
+      assert(request.method === "GET", 405, "METHOD_NOT_ALLOWED", "Gunakan GET.");
+      assert(!url.search, 400, "INVALID_REQUEST", "Parameter query tidak didukung.");
+      const runId = parse(uuid, bootstrap[1]);
+      // Keep getRun's 404 authoritative even if the parallel proof lookup also fails.
+      const proofs = listBugHuntProofs(session.client, config, runId).then(
+        ({ proofs }) => ({ ok: true as const, proofs }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+      const [run, result] = await Promise.all([store.getRun(user.id, runId), proofs]);
+      if (!result.ok) throw result.error;
+      const payload: BugHuntRunBootstrap = { user, run, proofs: result.proofs };
+      return session.apply(reply(payload));
+    }
     const proofs = url.pathname.match(/^\/api\/v1\/bug-hunts\/runs\/([^/]+)\/proofs(?:\/([^/]+))?$/);
     if (proofs && !fixture) {
       assert(!url.search, 400, "INVALID_REQUEST", "Parameter query tidak didukung.");
@@ -198,7 +220,6 @@ export async function handleBugHunt(request: Request): Promise<Response> {
       return session.apply(publicId === null ? reply(result, result.failed.length ? 207 : 200) :
         reply({ deleted: result.deletedCount > 0 }));
     }
-    const store = fixture ? fixtureStore : new BugHuntPersistentStore(session.client);
     return session.apply(await handleOwnedRequest(request, url, user.id, store, reply));
   } catch (error) {
     const fault = error instanceof Fault ? error : new Fault(503, "SERVICE_UNAVAILABLE", "Layanan Bug Hunt belum tersedia.");

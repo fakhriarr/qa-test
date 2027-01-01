@@ -3,6 +3,7 @@ import type { ReviewProposal } from "../contracts/testing-review";
 import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import ExcelJS from "exceljs";
+import { timeStage } from "./server-timing";
 import { WORKBOOK_COLUMNS, applyExecutedWorkbookResults, previewWorkbookModel, type ExecutedWorkbookResult, type WorkbookModel } from "./testing-workbook-model";
 
 export const TESTING_XLSX_MAX_BYTES = 3 * 1024 * 1024;
@@ -135,8 +136,10 @@ async function readWorkbook(bytes: Buffer, maxArchiveBytes = MAX_ARCHIVE): Promi
 }
 
 export async function previewXlsx(bytes: Buffer) {
-  const { model } = await readWorkbook(bytes);
-  return { fileHash: sha(bytes), ...previewWorkbookModel(model) };
+  return timeStage("parse", async () => {
+    const { model } = await readWorkbook(bytes);
+    return { fileHash: sha(bytes), ...previewWorkbookModel(model) };
+  });
 }
 
 // Caller must independently verify owner, persisted source hash and trusted run evidence.
@@ -187,11 +190,13 @@ const csvCell = (value: string) => `"${value.replace(/"/g, '""')}"`;
 // Internal, never-exported projection so XLSX cases reuse the CSV translator and its click/mutation blocking.
 // The case key (sheet+row+title hash) is used as the ID, so blank TC IDs are neither filled nor guessed.
 export async function workbookReferenceCsv(bytes: Buffer, maxArchiveBytes = MAX_ARCHIVE): Promise<{ csvText: string; fileHash: string }> {
-  const { model } = await readWorkbook(bytes, maxArchiveBytes);
-  const { cases } = previewWorkbookModel(model);
-  if (!cases.length) reject("Workbook has no test cases");
-  const lines = ["tc_id,title,steps,expected_result", ...cases.map(c => [c.key, c.title, c.steps, c.expected].map(csvCell).join(","))];
-  return { csvText: lines.join("\r\n") + "\r\n", fileHash: sha(bytes) };
+  return timeStage("parse", async () => {
+    const { model } = await readWorkbook(bytes, maxArchiveBytes);
+    const { cases } = previewWorkbookModel(model);
+    if (!cases.length) reject("Workbook has no test cases");
+    const lines = ["tc_id,title,steps,expected_result", ...cases.map(c => [c.key, c.title, c.steps, c.expected].map(csvCell).join(","))];
+    return { csvText: lines.join("\r\n") + "\r\n", fileHash: sha(bytes) };
+  });
 }
 
 // ExcelJS/JSZip otherwise stamps every entry with the current time, breaking byte-identical retries.

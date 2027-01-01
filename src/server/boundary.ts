@@ -1,6 +1,7 @@
 import "./only";
 import { z } from "zod";
 import { assert, Fault } from "./errors";
+import { timeStage } from "./server-timing";
 export function trustedHost(request: Request, origin: string): URL {
   const configured = new URL(origin);
   // Next may reconstruct request.url using an internal hostname/protocol. Host is the public authority.
@@ -33,7 +34,7 @@ export async function rawJsonBody(request: Request): Promise<{ rawBytes: Buffer;
   assert(request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/json", 415, "JSON_REQUIRED", "Content-Type harus application/json.");
   const rawBytes = await boundedBytes(request, 65536);
   let json: unknown;
-  try { json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(rawBytes)); }
+  try { json = await timeStage("parse", () => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(rawBytes))); }
   catch { throw new Fault(400, "INVALID_JSON", "JSON tidak valid."); }
   return { rawBytes, json };
 }

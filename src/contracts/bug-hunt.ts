@@ -173,9 +173,16 @@ export type BugHuntProductionStart = BugHuntStart<BugHuntStatus> & {
 };
 export const bugHuntListRunsQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(50).default(20), before: z.iso.datetime({ offset: true }).optional(),
-  beforeId: uuid.optional(),
+  beforeId: uuid.optional(), view: z.literal("summary").optional(),
 }).refine(value => Boolean(value.before) === Boolean(value.beforeId));
 export type BugHuntRunList = { runs: BugHuntProductionRun[]; nextCursor: { before: string; beforeId: string } | null };
+export type BugHuntRunSummary = Pick<BugHuntProductionRun, "runId" | "status" | "createdAt" | "updatedAt"> &
+  Pick<BugHuntSnapshot["brief"], "startUrl"> & {
+    environmentId: (typeof BUG_HUNT_ENVIRONMENTS)[number];
+    targetCount: number;
+    policyVersion: BugHuntSnapshot["policyVersion"];
+  };
+export type BugHuntRunSummaryList = { runs: BugHuntRunSummary[]; nextCursor: BugHuntRunList["nextCursor"] };
 export type BugHuntDispatchResponse = { runId: string; status: BugHuntStatus;
   deliveryStatus: z.infer<typeof bugHuntDeliveryStatus>; replay: boolean };
 export const BUG_HUNT_ENDPOINTS = {
