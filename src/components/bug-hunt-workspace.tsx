@@ -16,6 +16,7 @@ import { errorText, HttpError } from "@/components/api-client";
 import { bugHuntClient } from "@/components/bug-hunt-client";
 import type { Brief, BugHuntClient, Draft, HuntEnvironment, HuntRun, RunCursor, Scan, Snapshot, Target } from "@/components/bug-hunt-client";
 import BugHuntRun from "@/components/bug-hunt-run";
+import BugHuntProofs from "@/components/bug-hunt-proofs";
 import {
   briefForRequest, credentialIssue, focusDescription, focusLabel, focuses,
   plannedMode, prohibitionCredentialIssue, runMode,
@@ -597,6 +598,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
 
   const errorBanner = issue && <p className="banner banner-error" role="alert">{issue.message}</p>;
   const snapshot = run?.snapshot ?? started?.snapshot;
+  const proofRunId = started?.runId;
   const environmentName = environments.find(item => item.environmentId === brief.environmentId)?.name ?? (brief.environmentId || "Belum dipilih");
   const isWizardMode = !snapshot && view === "wizard";
   const showHistoryAction = hasHistory && (isWizardMode || Boolean(snapshot));
@@ -643,6 +645,9 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
             download={download}
             downloading={operation === "download"}
             dispatch={client.dispatch && !fixture ? dispatch : undefined}
+            proofs={!fixture && proofRunId && client.proofs && (
+              <BugHuntProofs key={proofRunId} runId={proofRunId} client={client.proofs} sessionSignal={sessionSignal} />
+            )}
           />
         </>
       ) : view === "history" && hasHistory ? (

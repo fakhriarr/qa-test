@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Card } from "@/components/affect/card";
 import { Button } from "@/components/affect/button";
 import type { HuntRun, RunStatus, Snapshot } from "@/components/bug-hunt-client";
@@ -25,7 +26,7 @@ const deliveryLabel = { not_sent: "Belum dikirim", sending: "Sedang dikirim", ac
   failed: "Pengiriman ditolak", unknown: "Hasil pengiriman belum diketahui" };
 const actionLabel = { dispatch: "Kirim tugas", retry: "Ulangi pengiriman", reconcile: "Rekonsiliasi pengiriman" };
 
-export default function BugHuntRun({ run, snapshot, environmentName, refresh, refreshing, download, downloading, dispatch }: {
+export default function BugHuntRun({ run, snapshot, environmentName, refresh, refreshing, download, downloading, dispatch, proofs }: {
   run: HuntRun | null;
   snapshot: Snapshot;
   environmentName: string;
@@ -34,6 +35,7 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
   download: () => void;
   downloading: boolean;
   dispatch?: () => void;
+  proofs?: ReactNode;
 }) {
   const result = run?.result;
   const ready = isReportReady(run);
@@ -73,6 +75,8 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
           ? <p className="banner banner-info">{NO_VERIFIED_BUGS}</p>
           : <p className="banner banner-info">{verifiedBugCount(run)} bug terverifikasi pada cakupan yang diperiksa.</p>)}
       </Card>
+
+      {proofs}
 
       <Card as="section" className="panel" aria-labelledby="hunt-snapshot">
         <h2 id="hunt-snapshot" className="text-[14px] font-medium">Cakupan terkunci</h2>

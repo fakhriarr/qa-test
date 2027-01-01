@@ -5,6 +5,7 @@ import type {
   BugHuntProductionRun, BugHuntProductionStart, BugHuntProductionResult, BugHuntRunList, BugHuntDispatchResponse,
   BugHuntSnapshot,
 } from "@/contracts/bug-hunt";
+import type { BugHuntProofDelete, BugHuntProofDeleteResult, BugHuntProofList } from "@/contracts/bug-hunt-proofs";
 import { apiRequest, downloadDeliverable } from "@/components/api-client";
 import type { CredentialEnvelope } from "@/components/bug-hunt-credential";
 
@@ -35,6 +36,11 @@ export type RunCursor = BugHuntRunList["nextCursor"];
 export type DispatchAction = "dispatch" | "retry" | "reconcile";
 export type ListedHuntRun = Omit<BugHuntProductionRun, "snapshot"> & { snapshot: Snapshot };
 export type RunList = { runs: ListedHuntRun[]; nextCursor: RunCursor };
+export type BugHuntProofClient = {
+  list(runId: string, signal: AbortSignal): Promise<BugHuntProofList>;
+  deleteOne(runId: string, publicId: string, signal: AbortSignal): Promise<BugHuntProofDelete>;
+  deleteAll(runId: string, signal: AbortSignal): Promise<BugHuntProofDeleteResult>;
+};
 
 export interface BugHuntClient {
   createDraft(body: Pick<Draft, "brief" | "targets">, signal: AbortSignal): Promise<Pick<Draft, "draftId" | "revision">>;
@@ -45,6 +51,7 @@ export interface BugHuntClient {
   startRun(id: string, revision: number, key: string, signal: AbortSignal, credential?: CredentialEnvelope): Promise<RunStart>;
   getRun(id: string, signal: AbortSignal): Promise<HuntRun>;
   listRuns?(cursor: RunCursor, signal: AbortSignal, limit?: number): Promise<RunList>;
+  proofs?: BugHuntProofClient;
   dispatch?(id: string, action: DispatchAction, signal: AbortSignal, credential?: CredentialEnvelope): Promise<BugHuntDispatchResponse>;
   download(id: string, signal: AbortSignal): Promise<void>;
 }
@@ -52,11 +59,12 @@ export interface BugHuntClient {
 const root = "/bug-hunts";
 const draftPath = (id: string) => `${root}/drafts/${encodeURIComponent(id)}`;
 const runPath = (id: string) => `${root}/runs/${encodeURIComponent(id)}`;
+const proofsPath = (runId: string) => `${runPath(runId)}/proofs`;
 function displayRun<Run extends BugHuntRun | BugHuntProductionRun>(run: Run): Omit<Run, "snapshot"> & { snapshot: Snapshot } {
   const { brief, targets, policyVersion, authorization } = run.snapshot;
   return { ...run, snapshot: { ...brief, targets, policyVersion, ...(authorization ? { authorization } : {}) } };
 }
-export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRuns">> = {
+export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRuns" | "proofs">> = {
   createDraft: (body, signal) => apiRequest(`${root}/drafts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -95,6 +103,13 @@ export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRu
     const query = new URLSearchParams({ limit: String(limit), ...(cursor ?? {}) });
     const page = await apiRequest<BugHuntRunList>(`${root}/runs?${query}`, { signal });
     return { ...page, runs: page.runs.map(run => displayRun(run)) };
+  },
+  proofs: {
+    list: (runId, signal) => apiRequest(proofsPath(runId), { signal }),
+    deleteOne: (runId, publicId, signal) => apiRequest(`${proofsPath(runId)}/${encodeURIComponent(publicId)}`, {
+      method: "DELETE", signal,
+    }),
+    deleteAll: (runId, signal) => apiRequest(proofsPath(runId), { method: "DELETE", signal }),
   },
   dispatch: (id, action, signal, credential) => apiRequest(`${runPath(id)}/${action}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
