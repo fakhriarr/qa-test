@@ -80,13 +80,16 @@ function ProofRow({ proof, disabled, remove }: { proof: BugHuntProof; disabled: 
   );
 }
 
-export default function BugHuntProofs({ runId, client, sessionSignal }: {
+export default function BugHuntProofs({ runId, client, sessionSignal, initialProofs, onAuthFailure }: {
   runId: string;
   client: BugHuntProofClient;
   sessionSignal?: AbortSignal;
+  initialProofs?: BugHuntProof[];
+  onAuthFailure?: (error: unknown) => boolean;
 }) {
-  const [proofs, setProofs] = useState<BugHuntProof[]>([]);
-  const [loading, setLoading] = useState(true);
+  const hasInitialProofs = initialProofs !== undefined;
+  const [proofs, setProofs] = useState<BugHuntProof[]>(initialProofs ?? []);
+  const [loading, setLoading] = useState(!hasInitialProofs);
   const [loadError, setLoadError] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState<DeleteNotice | null>(null);
@@ -99,21 +102,21 @@ export default function BugHuntProofs({ runId, client, sessionSignal }: {
     try {
       const { proofs } = await client.list(runId, signal);
       if (!signal.aborted) setProofs(proofs);
-    } catch {
-      if (!signal.aborted) setLoadError(true);
+    } catch (error) {
+      if (!signal.aborted && !onAuthFailure?.(error)) setLoadError(true);
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [client, runId]);
+  }, [client, onAuthFailure, runId]);
 
   useEffect(() => {
     const controller = new AbortController();
     const signal = sessionSignal ? AbortSignal.any([controller.signal, sessionSignal]) : controller.signal;
     activeSignal.current = signal;
     setDeleting(false);
-    void load(signal);
+    if (!hasInitialProofs) void load(signal);
     return () => controller.abort();
-  }, [load, sessionSignal]);
+  }, [hasInitialProofs, load, sessionSignal]);
 
   async function remove(proof?: BugHuntProof) {
     const signal = activeSignal.current;
@@ -131,6 +134,7 @@ export default function BugHuntProofs({ runId, client, sessionSignal }: {
         result = deleteSummary(await client.deleteAll(runId, signal));
       }
     } catch (error) {
+      if (signal.aborted || onAuthFailure?.(error)) return;
       result = deleteError(error, proof);
     }
     if (signal.aborted) return;

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Card } from "@/components/affect/card";
 import { Button } from "@/components/affect/button";
+import { Loading, Skeleton } from "@/components/affect/skeleton";
 import type { HuntRun, RunStatus, Snapshot } from "@/components/bug-hunt-client";
 import { focusLabel, runMode } from "@/components/bug-hunt-policy";
 import { ModeBadge } from "@/components/bug-hunt-policy-ui";
@@ -25,6 +26,30 @@ const targetLabel = { checked: "Diperiksa", skipped: "Dilewati", blocked: "Terbl
 const deliveryLabel = { not_sent: "Belum dikirim", sending: "Sedang dikirim", accepted: "Diterima layanan",
   failed: "Pengiriman ditolak", unknown: "Hasil pengiriman belum diketahui" };
 const actionLabel = { dispatch: "Kirim tugas", retry: "Ulangi pengiriman", reconcile: "Rekonsiliasi pengiriman" };
+
+export function BugHuntRunSkeleton() {
+  return (
+    <Loading className="space-y-5" label="Memuat detail Bug Hunt…">
+      <Card className="panel">
+        <div className="panel-head">
+          <div>
+            <h2 className="text-[14px] font-medium">Status hunting</h2>
+            <Skeleton width={132} line={20} />
+            <Skeleton width={156} line={20} />
+          </div>
+          <Skeleton width={110} height={36} radius={8} />
+        </div>
+        <Skeleton width={220} line={34} />
+      </Card>
+      <Card className="panel">
+        <h2 className="text-[14px] font-medium">Cakupan terkunci</h2>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2" aria-hidden="true">
+          {[0, 1, 2, 3, 4].map(field => <div key={field}><Skeleton width={92} line={20} /><Skeleton width="75%" line={20} /></div>)}
+        </div>
+      </Card>
+    </Loading>
+  );
+}
 
 export default function BugHuntRun({ run, snapshot, environmentName, refresh, refreshing, download, downloading, dispatch, proofs }: {
   run: HuntRun | null;
@@ -75,8 +100,6 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
           ? <p className="banner banner-info">{NO_VERIFIED_BUGS}</p>
           : <p className="banner banner-info">{verifiedBugCount(run)} bug terverifikasi pada cakupan yang diperiksa.</p>)}
       </Card>
-
-      {proofs}
 
       <Card as="section" className="panel" aria-labelledby="hunt-snapshot">
         <h2 id="hunt-snapshot" className="text-[14px] font-medium">Cakupan terkunci</h2>
@@ -136,6 +159,7 @@ export default function BugHuntRun({ run, snapshot, environmentName, refresh, re
           </div>}
         </Card>
       )}
+      {proofs}
     </div>
   );
 }

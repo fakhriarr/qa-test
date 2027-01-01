@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Job, JobListResponse } from "@/contracts";
+import { useMemo, useState } from "react";
+import type { OverviewBootstrap } from "@/contracts/bootstrap";
 import { deliverableCatalog, type Draft } from "@/contracts/requests";
 import type { TestingRun } from "@/contracts/testing";
 import { TextField } from "@/components/affect/text-field";
@@ -13,7 +13,6 @@ import { Card } from "@/components/affect/card";
 import { EmptyState } from "@/components/affect/empty-state";
 import { apiRequest, errorText } from "@/components/api-client";
 import ActivitySkeleton from "@/components/activity-skeleton";
-import { bugHuntClient, type ListedHuntRun } from "@/components/bug-hunt-client";
 import { bugHuntToRow, jobToRow, type UnifiedRow } from "@/components/dashboard-activity";
 import DashboardActivityTable from "@/components/dashboard-activity-table";
 import { formatSharePercent } from "@/components/dashboard-metrics";
@@ -27,7 +26,7 @@ import {
   IconSparkles,
   IconSpreadsheet,
 } from "@/components/icons";
-import SessionGate, { type SessionContext } from "@/components/session-gate";
+import { BootstrapSessionGate, type SessionContext } from "@/components/session-gate";
 import { isXlsxFileName } from "@/components/testing-xlsx-client";
 import { KpiCard, type Tone } from "@/components/ui";
 
@@ -107,76 +106,51 @@ function runToRow(run: TestingRun): UnifiedRow {
   };
 }
 
+const loadOverview = (signal: AbortSignal) => apiRequest<OverviewBootstrap>("/overview/bootstrap", { signal });
+
 export default function Page() {
-  return <SessionGate>{context => <DashboardOverview context={context} />}</SessionGate>;
+  return <BootstrapSessionGate load={loadOverview}>{(context, data) => (
+    <DashboardOverview context={context} initialData={data} />
+  )}</BootstrapSessionGate>;
 }
 
-function DashboardOverview({ context }: { context: SessionContext }) {
+function DashboardOverview({ context, initialData }: { context: SessionContext; initialData: OverviewBootstrap }) {
   const { user, signal, onAuthFailure, onLogout } = context;
-  const [drafts, setDrafts] = useState<Draft[]>([]);
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [runs, setRuns] = useState<TestingRun[]>([]);
-  const [huntRuns, setHuntRuns] = useState<ListedHuntRun[]>([]);
-  const [runsUnavailable, setRunsUnavailable] = useState(false);
-  const [huntRunsUnavailable, setHuntRunsUnavailable] = useState(false);
-  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [data, setData] = useState(initialData);
+  const { drafts, jobs, runs, bugHuntRuns } = data;
+  const runsUnavailable = runs === null;
+  const huntRunsUnavailable = bugHuntRuns === null;
+  const [state, setState] = useState<"loading" | "ready" | "error">("ready");
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [flowFilter, setFlowFilter] = useState<FlowFilter>("all");
   const [pageSize, setPageSize] = useState<number>(10);
 
-  const load = useCallback(async () => {
+  async function load() {
     setState("loading");
     setError("");
-    setRunsUnavailable(false);
-    setHuntRunsUnavailable(false);
     try {
-      const [draftResult, jobResult, runOutcome, huntOutcome] = await Promise.all([
-        apiRequest<{ drafts: Draft[] }>("/drafts", { signal }),
-        apiRequest<JobListResponse>("/jobs", { signal }),
-        apiRequest<{ runs: TestingRun[] }>("/testing/runs", { signal })
-          .then(data => ({ ok: true as const, runs: data.runs }))
-          .catch(caught => ({ ok: false as const, error: caught })),
-        bugHuntClient.listRuns(null, signal, 50)
-          .then(data => ({ ok: true as const, runs: data.runs }))
-          .catch(caught => ({ ok: false as const, error: caught })),
-      ]);
+      const refreshed = await loadOverview(signal);
       if (signal.aborted) return;
-      setDrafts(draftResult.drafts);
-      setJobs(jobResult.jobs);
-      if (runOutcome.ok) {
-        setRuns(runOutcome.runs);
-      } else {
-        if (!signal.aborted && !onAuthFailure(runOutcome.error)) {
-          setRuns([]);
-          setRunsUnavailable(true);
-        }
-      }
-      if (huntOutcome.ok) {
-        setHuntRuns(huntOutcome.runs);
-      } else if (!signal.aborted && !onAuthFailure(huntOutcome.error)) {
-        setHuntRunsUnavailable(true);
-      }
+      setData(refreshed);
       setState("ready");
     } catch (caught) {
       if (signal.aborted || onAuthFailure(caught)) return;
       setError(errorText(caught));
       setState("error");
     }
-  }, [signal, onAuthFailure]);
-
-  useEffect(() => { void load(); }, [load]);
+  }
 
   const rows = useMemo(() => {
     const all = [
       ...drafts.map(draftToRow),
       ...jobs.map(jobToRow),
-      ...runs.map(runToRow),
-      ...huntRuns.map(bugHuntToRow),
+      ...(runs ?? []).map(runToRow),
+      ...(bugHuntRuns ?? []).map(bugHuntToRow),
     ];
     return all.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  }, [drafts, jobs, runs, huntRuns]);
+  }, [drafts, jobs, runs, bugHuntRuns]);
 
   const counts = useMemo(() => {
     const summary = {
@@ -228,7 +202,7 @@ function DashboardOverview({ context }: { context: SessionContext }) {
       userEmail={user.email}
       onLogout={onLogout}
       generateBadgeCount={state === "ready" ? drafts.length : undefined}
-      automationBadgeCount={state === "ready" ? runs.length : undefined}
+      automationBadgeCount={state === "ready" ? runs?.length : undefined}
     >
       <div className="overview-intro">
         <section className="page-header" aria-labelledby="page-title">

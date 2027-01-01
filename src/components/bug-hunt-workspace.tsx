@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ScanCounts, ScanProgressPanel, type ScanDecision } from "@/components/hunt-scan-progress";
 import { isPartial, scanReasons, type ScanUpdate } from "@/contracts/hunt-scan";
 import { Checkbox } from "@/components/affect/checkbox";
 import { EmptyState } from "@/components/affect/empty-state";
-import { Spinner } from "@/components/affect/spinner";
+import { ButtonLink } from "@/components/affect/button-link";
 import { Button } from "@/components/affect/button";
 import { WizardSteps } from "@/components/wizard-steps";
 import { Card } from "@/components/affect/card";
@@ -13,9 +13,9 @@ import { TextField } from "@/components/affect/text-field";
 import { Select } from "@/components/affect/select";
 import { Badge } from "@/components/affect/badge";
 import { errorText, HttpError } from "@/components/api-client";
-import { bugHuntClient } from "@/components/bug-hunt-client";
-import type { Brief, BugHuntClient, Draft, HuntEnvironment, HuntRun, RunCursor, Scan, Snapshot, Target } from "@/components/bug-hunt-client";
-import BugHuntRun from "@/components/bug-hunt-run";
+import { bugHuntClient, runListFields } from "@/components/bug-hunt-client";
+import type { Brief, BugHuntClient, Draft, HuntEnvironment, HuntRun, RunCursor, RunDetails, Scan, Snapshot, Target } from "@/components/bug-hunt-client";
+import BugHuntRun, { BugHuntRunSkeleton } from "@/components/bug-hunt-run";
 import BugHuntProofs from "@/components/bug-hunt-proofs";
 import {
   briefForRequest, credentialIssue, focusDescription, focusLabel, focuses,
@@ -30,10 +30,10 @@ import BugHuntListInput from "@/components/bug-hunt-list-input";
 import BugHuntTargets, { kindLabel } from "@/components/bug-hunt-targets";
 import { ScanImportHint, useBookmarkletHref } from "@/components/bug-hunt-scan-import";
 import { dispatchAction, historyStatusLabel, historyStatusTone, isReportReady, mergeScanTargets, validHuntUrl } from "@/components/bug-hunt-scope";
-import { bugHuntPublicUrl } from "@/contracts/bug-hunt";
+import { bugHuntPublicUrl, type BugHuntRunSummary } from "@/contracts/bug-hunt";
 import DashboardShell from "@/components/dashboard-shell";
 import { IconClock, IconPlus, IconRefresh } from "@/components/icons";
-import SessionGate, { type SessionContext } from "@/components/session-gate";
+import SessionGate, { BootstrapSessionGate, type SessionContext } from "@/components/session-gate";
 import { StatusChip } from "@/components/ui";
 
 type Operation = "scan" | "save" | "start" | "status" | "download" | "reload" | "list" | "dispatch";
@@ -77,8 +77,30 @@ export function ConnectedBugHuntWorkspace({ environments, fixture, initialRunId,
   initialRunId?: string;
   credentialHandoff?: CredentialHandoffConfig | null;
 }) {
-  return <SessionGate>{context => <BugHuntWorkspace key={initialRunId} client={bugHuntClient} environments={environments}
-    context={context} fixture={fixture} initialRunId={initialRunId} credentialHandoff={credentialHandoff ?? null} />}</SessionGate>;
+  if (!fixture && initialRunId) {
+    return <LinkedBugHuntRun key={initialRunId} runId={initialRunId} environments={environments} credentialHandoff={credentialHandoff} />;
+  }
+  return <SessionGate>{context => <BugHuntWorkspace client={bugHuntClient} environments={environments}
+    context={context} fixture={fixture} credentialHandoff={credentialHandoff} />}</SessionGate>;
+}
+
+function LinkedBugHuntRun({ runId, environments, credentialHandoff }: {
+  runId: string;
+  environments: HuntEnvironment[];
+  credentialHandoff?: CredentialHandoffConfig | null;
+}) {
+  const load = useCallback((signal: AbortSignal) => bugHuntClient.getRunBootstrap(runId, signal), [runId]);
+  return <BootstrapSessionGate load={load} pending={(error, retry) => (
+    <BugHuntWorkspace key="loading" client={bugHuntClient} environments={environments} initialRunId={runId}
+      bootstrapPending={{ error, retry }} />
+  )}>{(context, data) => (
+    <BugHuntWorkspace key="run" client={bugHuntClient} environments={environments} context={context} initialRunId={runId}
+      initialRun={data} credentialHandoff={credentialHandoff} />
+  )}</BootstrapSessionGate>;
+}
+
+function fetchHistory(client: BugHuntClient, cursor: RunCursor, signal: AbortSignal) {
+  return client.listRunSummaries ? client.listRunSummaries(cursor, signal) : client.listRuns?.(cursor, signal);
 }
 
 function cleanLines(lines: string[]) {
@@ -102,16 +124,18 @@ function scopeFrom(brief: Brief, prohibitions: string[], instructions: string[],
   };
 }
 
-export default function BugHuntWorkspace({ client, environments, context, fixture = false, initialRunId, credentialHandoff = null }: {
+export default function BugHuntWorkspace({ client, environments, context, fixture = false, initialRunId, initialRun, bootstrapPending, credentialHandoff = null }: {
   client: BugHuntClient;
   environments: HuntEnvironment[];
   context?: SessionContext;
   fixture?: boolean;
   initialRunId?: string;
+  initialRun?: RunDetails;
+  bootstrapPending?: { error: unknown; retry: () => void };
   credentialHandoff?: CredentialHandoffConfig | null;
 }) {
   const [view, setView] = useState<WorkspaceView>(initialRunId ? "history" : "wizard");
-  const [openingLinkedRun, setOpeningLinkedRun] = useState(Boolean(initialRunId));
+  const [openingLinkedRun, setOpeningLinkedRun] = useState(Boolean(initialRunId && !initialRun));
   const [linkedRunError, setLinkedRunError] = useState("");
   const [step, setStep] = useState(0);
   const [stepError, setStepError] = useState("");
@@ -131,9 +155,12 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const [conflict, setConflict] = useState(false);
   const [retryStart, setRetryStart] = useState(false);
   const [operation, setOperation] = useState<Operation | null>(null);
-  const [started, setStarted] = useState<{ runId: string; snapshot: Snapshot } | null>(null);
-  const [run, setRun] = useState<HuntRun | null>(null);
-  const [history, setHistory] = useState<HuntRun[]>([]);
+  const [started, setStarted] = useState<{ runId: string; snapshot: Snapshot } | null>(() => initialRun
+    ? { runId: initialRun.run.runId, snapshot: initialRun.run.snapshot } : null);
+  const [run, setRun] = useState<HuntRun | null>(initialRun?.run ?? null);
+  const [history, setHistory] = useState<(BugHuntRunSummary | HuntRun)[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [seedProofs, setSeedProofs] = useState(initialRun?.proofs);
   const [cursor, setCursor] = useState<RunCursor>(null);
   const [savedNotice, setSavedNotice] = useState("");
   const [hasHandoff, setHasHandoff] = useState(false);
@@ -161,7 +188,8 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const selectedTargets = targets.filter(target => target.selected);
   const selectedCount = selectedTargets.length;
   const editorLocked = Boolean(operation || conflict || retryStart);
-  const hasHistory = Boolean(!fixture && client.listRuns);
+  const hasHistory = Boolean(!fixture && (client.listRunSummaries || client.listRuns));
+  const historyVisible = hasHistory && view === "history" && !openingLinkedRun && !run && !started;
   const handoffOffer = !fixture && hasHandoff ? usableHandoff() : null;
   const sessionSignal = context?.signal;
   const onAuthFailure = context?.onAuthFailure;
@@ -179,7 +207,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }, [brief.startUrl, brief.environmentId, credentialHandoff]);
 
   useEffect(() => {
-    if (!initialRunId) return;
+    if (!initialRunId || initialRun || bootstrapPending) return;
     const controller = new AbortController();
     const signal = sessionSignal ? AbortSignal.any([controller.signal, sessionSignal]) : controller.signal;
     void client.getRun(initialRunId, signal).then(loaded => {
@@ -192,19 +220,22 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       if (!signal.aborted) setOpeningLinkedRun(false);
     });
     return () => controller.abort();
-  }, [client, initialRunId, onAuthFailure, sessionSignal]);
+  }, [client, initialRunId, initialRun, bootstrapPending, onAuthFailure, sessionSignal]);
 
   useEffect(() => {
-    if (fixture || !client.listRuns) return;
+    if (!historyVisible) return;
     const controller = new AbortController();
-    const signal = context ? AbortSignal.any([controller.signal, context.signal]) : controller.signal;
-    void client.listRuns(null, signal).then(page => {
+    const signal = sessionSignal ? AbortSignal.any([controller.signal, sessionSignal]) : controller.signal;
+    setHistoryLoading(true);
+    void fetchHistory(client, null, signal)?.then(page => {
       if (!signal.aborted) { setHistory(page.runs); setCursor(page.nextCursor); }
     }).catch(error => {
-      if (!signal.aborted && !context?.onAuthFailure(error)) setIssue({ operation: "list", message: friendlyError(error) });
+      if (!signal.aborted && !onAuthFailure?.(error)) setIssue({ operation: "list", message: friendlyError(error) });
+    }).finally(() => {
+      if (!signal.aborted) setHistoryLoading(false);
     });
     return () => controller.abort();
-  }, [client, fixture, context?.user.id, context?.signal]);
+  }, [client, historyVisible, onAuthFailure, sessionSignal]);
 
   useEffect(() => {
     if (!started || run?.status === "ready" || run?.status === "failed" || operation || issue?.operation === "status") return;
@@ -505,10 +536,10 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   }
 
   function list(more = false) {
-    if (!client.listRuns) return;
+    if (!hasHistory || historyLoading) return;
     void perform("list", async signal => {
-      const page = await client.listRuns!(more ? cursor : null, signal);
-      if (!signal.aborted) {
+      const page = await fetchHistory(client, more ? cursor : null, signal);
+      if (page && !signal.aborted) {
         setHistory(previous => more ? [...previous, ...page.runs.filter(item => !previous.some(old => old.runId === item.runId))] : page.runs);
         setCursor(page.nextCursor);
       }
@@ -558,6 +589,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
     clearLinkedRun();
     clearHandoff();
     setCredentialStatus("");
+    setSeedProofs(undefined);
     setStarted(null); setRun(null); draft.current = null; attempt.current = null;
     setBrief(initialBrief); setProhibitions([]); setInstructions([]); setPending(emptyPending); setTargets([]); setScanInfo(null);
     setConflict(false); setRetryStart(false); setIssue(null); setStepError(""); setSavedNotice("");
@@ -567,8 +599,10 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   function openHistory() {
     if (request.current) return;
     clearLinkedRun();
+    setSeedProofs(undefined);
     setStarted(null);
     setRun(null);
+    setIssue(null);
     setView("history");
   }
 
@@ -601,7 +635,7 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
   const proofRunId = started?.runId;
   const environmentName = environments.find(item => item.environmentId === brief.environmentId)?.name ?? (brief.environmentId || "Belum dipilih");
   const isWizardMode = !snapshot && view === "wizard";
-  const showHistoryAction = hasHistory && (isWizardMode || Boolean(snapshot));
+  const showHistoryAction = hasHistory && (isWizardMode || openingLinkedRun || Boolean(snapshot));
 
   return (
     <DashboardShell active="bug-hunt" userEmail={context?.user.email} onLogout={context?.onLogout} containContentScroll={isWizardMode}>
@@ -612,10 +646,10 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
         {(showHistoryAction || !isWizardMode) && (
           <div className="page-header-actions">
             {showHistoryAction && (
-              <Button variant={isWizardMode ? "primary" : "secondary"} size="lg" icon={<IconClock size={16} />} disabled={Boolean(operation)} onClick={openHistory}>Riwayat Hunting</Button>
+              <Button variant={isWizardMode ? "primary" : "secondary"} size="lg" icon={<IconClock size={16} />} disabled={openingLinkedRun || Boolean(operation)} onClick={openHistory}>Riwayat Hunting</Button>
             )}
-            {!isWizardMode && !openingLinkedRun && (
-              <Button type="button" size="lg" icon={<IconPlus size={15} />} disabled={Boolean(operation)} onClick={newDraft}>
+            {!isWizardMode && (
+              <Button type="button" size="lg" icon={<IconPlus size={15} />} disabled={openingLinkedRun || Boolean(operation)} onClick={newDraft}>
 
                 Draf baru
               </Button>
@@ -631,7 +665,15 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
       )}
 
       {openingLinkedRun ? (
-        <EmptyState bare style={{ padding: "64px 24px" }} role="status" icon={<Spinner size={18} />} title="Memuat detail Bug Hunt…" />
+        bootstrapPending?.error ? (
+          <Card as="section" className="panel">
+            <p className="banner banner-error" role="alert">{friendlyError(bootstrapPending.error)}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={bootstrapPending.retry}>Coba lagi</Button>
+              <ButtonLink href="/bug-hunt" variant="secondary">Kembali ke Bug Hunt</ButtonLink>
+            </div>
+          </Card>
+        ) : <BugHuntRunSkeleton />
       ) : snapshot ? (
         <>
           {errorBanner}
@@ -646,7 +688,8 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
             downloading={operation === "download"}
             dispatch={client.dispatch && !fixture ? dispatch : undefined}
             proofs={!fixture && proofRunId && client.proofs && (
-              <BugHuntProofs key={proofRunId} runId={proofRunId} client={client.proofs} sessionSignal={sessionSignal} />
+              <BugHuntProofs key={proofRunId} runId={proofRunId} client={client.proofs} sessionSignal={sessionSignal}
+                initialProofs={proofRunId === initialRun?.run.runId ? seedProofs : undefined} onAuthFailure={onAuthFailure} />
             )}
           />
         </>
@@ -657,33 +700,35 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
               <h2 className="text-[14px] font-medium">Sesi Bug Hunt tersimpan</h2>
               <p className="panel-lede">Klik salah satu sesi untuk memeriksa progres atau mengunduh laporan XLSX.</p>
             </div>
-            <Button type="button" variant="secondary" icon={<IconRefresh size={14} />} disabled={Boolean(operation)} onClick={() => list()}>
+            <Button type="button" variant="secondary" icon={<IconRefresh size={14} />} disabled={historyLoading || Boolean(operation)} onClick={() => list()}>
 
-              {operation === "list" ? "Memuat…" : "Muat ulang"}
+              {historyLoading || operation === "list" ? "Memuat…" : "Muat ulang"}
             </Button>
           </div>
 
           {linkedRunError && <p className="banner banner-error" role="alert">{linkedRunError}</p>}
           {(issue?.operation === "list" || issue?.operation === "status") && errorBanner}
 
-          {history.length === 0 ? (
+          {historyLoading && history.length === 0 ? <p role="status">Memuat riwayat hunting…</p> : history.length === 0 ? (
             <EmptyState bare style={{ padding: "48px 24px" }} title="Belum ada riwayat hunting" text="Mulai draf Bug Hunt baru untuk mengirim pemeriksaan pertama ke Bug Analyst."
               action={<Button type="button" size="lg" onClick={newDraft}>Buat Bug Hunt</Button>} />
           ) : (
             <ul className="m-0 list-none divide-y divide-border border-y border-border p-0">
-              {history.map(item => (
-                <li key={item.runId} className="flex flex-wrap items-center justify-between gap-[12px] py-[12px]">
+              {history.map(item => {
+                const fields = runListFields(item);
+                const mode = runMode(fields);
+                return <li key={item.runId} className="flex flex-wrap items-center justify-between gap-[12px] py-[12px]">
                   <div className="min-w-0 flex-1">
-                    <p className="mono m-0 text-[13px] font-medium text-ink [overflow-wrap:anywhere]">{item.snapshot.startUrl}</p>
+                    <p className="mono m-0 text-[13px] font-medium text-ink [overflow-wrap:anywhere]">{fields.startUrl}</p>
                     <div className="mt-[6px] flex flex-wrap items-center gap-[8px]">
                       <StatusChip tone={historyStatusTone[item.status]}>{historyStatusLabel[item.status]}</StatusChip>
                       <span className="text-[12px] text-muted">
-                        {environments.find(env => env.environmentId === item.snapshot.environmentId)?.name ?? item.snapshot.environmentId}
+                        {environments.find(env => env.environmentId === fields.environmentId)?.name ?? fields.environmentId}
                       </span>
                       <span className="text-[12px] text-muted tabular-nums">
-                        {item.snapshot.targets.length} target
+                        {fields.targetCount} target
                       </span>
-                      <StatusChip tone={runMode(item.snapshot).kind === "dummy_submit" ? "active" : "neutral"}>{runMode(item.snapshot).label}</StatusChip>
+                      <StatusChip tone={mode.kind === "dummy_submit" ? "active" : "neutral"}>{mode.label}</StatusChip>
                     </div>
                   </div>
                   <Button
@@ -694,14 +739,14 @@ export default function BugHuntWorkspace({ client, environments, context, fixtur
                   >
                     Buka detail
                   </Button>
-                </li>
-              ))}
+                </li>;
+              })}
             </ul>
           )}
 
           {cursor && (
             <div className="mt-[16px]">
-              <Button type="button" variant="secondary" disabled={Boolean(operation)} onClick={() => list(true)}>
+              <Button type="button" variant="secondary" disabled={historyLoading || Boolean(operation)} onClick={() => list(true)}>
                 {operation === "list" ? "Memuat…" : "Muat lebih banyak"}
               </Button>
             </div>

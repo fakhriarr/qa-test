@@ -1,8 +1,10 @@
 "use client";
 
-import SessionGate from "@/components/session-gate";
-import TestingWorkspace from "@/components/testing-workspace";
+import { BootstrapSessionGate } from "@/components/session-gate";
+import TestingWorkspace, { loadTestingBootstrap } from "@/components/testing-workspace";
 
 export default function TestingPage() {
-  return <SessionGate>{context => <TestingWorkspace context={context} />}</SessionGate>;
+  return <BootstrapSessionGate load={loadTestingBootstrap}>{(context, data) => (
+    <TestingWorkspace context={context} initialData={data} />
+  )}</BootstrapSessionGate>;
 }

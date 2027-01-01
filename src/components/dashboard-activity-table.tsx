@@ -56,7 +56,7 @@ export default function DashboardActivityTable({ rows, caption, showFlow = false
                   <StatusChip tone={row.tone}>{row.statusLabel}</StatusChip>
                 </td>
                 <td data-label="Tindakan" className="cell-action text-right whitespace-nowrap">
-                  <ButtonLink variant="secondary" href={row.href}>{row.actionLabel}</ButtonLink>
+                  <ButtonLink variant="secondary" href={row.href} prefetch={false}>{row.actionLabel}</ButtonLink>
                 </td>
               </tr>
             );

@@ -3,18 +3,17 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { TestingBootstrap } from "@/contracts/bootstrap";
 import type { TestRunStatus } from "@/contracts/test-runs";
 import {
   SYNTHETIC_ENVIRONMENT_ID,
   TESTING_CSV_MAX_BYTES,
-  type BugReportDraft,
   type CaseTranslationStatus,
   type CheckTestingEnvironmentResponse,
   type CsvValidationError,
   type DeleteTestingEnvironmentResponse,
   type ExistingTestCaseVersionOption,
   type RegisteredTestEnvironment,
-  type TestingCatalogResponse,
   type TestingCsvPreviewResponse,
   type TestingEnvironmentConnectionCheck,
   type TestingEnvironmentId,
@@ -128,8 +127,6 @@ type CreateEnvironmentResponse = EnvironmentsResponse & {
   environment: RegisteredTestEnvironment;
   replay: boolean;
 };
-type RunsResponse = { runs: TestingRun[] };
-type BugDraftsResponse = { bugDrafts: BugReportDraft[] };
 type CreateRunResponse = { run: TestingRun; replay: boolean };
 
 function makeUuid(): string {
@@ -160,15 +157,21 @@ function extractCsvErrors(details: unknown): CsvValidationError[] {
   );
 }
 
-export default function TestingWorkspace({ context }: { context: SessionContext }) {
+export const loadTestingBootstrap = (signal: AbortSignal) => apiRequest<TestingBootstrap>("/testing/bootstrap", { signal });
+
+function initialEnvironment({ catalog, environments }: TestingBootstrap): TestingEnvironmentId {
+  return catalog.selectedEnvironmentId || environments[0]?.environmentId || SYNTHETIC_ENVIRONMENT_ID;
+}
+
+export default function TestingWorkspace({ context, initialData }: { context: SessionContext; initialData?: TestingBootstrap }) {
   const router = useRouter();
   const { user, signal, onAuthFailure, onLogout } = context;
 
-  const [catalog, setCatalog] = useState<TestingCatalogResponse | null>(null);
-  const [environments, setEnvironments] = useState<RegisteredTestEnvironment[]>([]);
-  const [runs, setRuns] = useState<TestingRun[]>([]);
-  const [bugDrafts, setBugDrafts] = useState<BugReportDraft[]>([]);
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [catalog, setCatalog] = useState(initialData?.catalog ?? null);
+  const [environments, setEnvironments] = useState(initialData?.environments ?? []);
+  const [runs, setRuns] = useState(initialData?.runs ?? []);
+  const [bugDrafts, setBugDrafts] = useState(initialData?.bugDrafts ?? []);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(initialData ? "ready" : "loading");
   const [loadError, setLoadError] = useState("");
 
   const [executionMode, setExecutionMode] = useState<ExecutionModeChoice>("openbot_playwright");
@@ -181,7 +184,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   const [selectedCaseKeys, setSelectedCaseKeys] = useState<string[] | null>(null);
 
   const [sourceKind, setSourceKind] = useState<TestingSourceKind>("job_version");
-  const [environmentId, setEnvironmentId] = useState<TestingEnvironmentId>(SYNTHETIC_ENVIRONMENT_ID);
+  const [environmentId, setEnvironmentId] = useState<TestingEnvironmentId>(initialData ? initialEnvironment(initialData) : SYNTHETIC_ENVIRONMENT_ID);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileNotice, setFileNotice] = useState("");
   const [selectedExistingKey, setSelectedExistingKey] = useState<string>("");
@@ -230,21 +233,13 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
     if (!quiet) setLoadState("loading");
     setLoadError("");
     try {
-      const [catalogRes, envsRes, runsRes, draftsRes] = await Promise.all([
-        apiRequest<TestingCatalogResponse>("/testing/catalog", { signal }),
-        apiRequest<EnvironmentsResponse>("/testing/environments", { signal }),
-        apiRequest<RunsResponse>("/testing/runs", { signal }),
-        apiRequest<BugDraftsResponse>("/testing/bug-drafts", { signal }),
-      ]);
-      setCatalog(catalogRes);
-      const envList = envsRes.environments.length > 0 ? envsRes.environments : catalogRes.environments;
-      setEnvironments(envList);
-      setRuns(runsRes.runs);
-      setBugDrafts(draftsRes.bugDrafts);
-      if (!quiet) {
-        const initialEnvId = envsRes.selectedEnvironmentId || catalogRes.selectedEnvironmentId || envList[0]?.environmentId || SYNTHETIC_ENVIRONMENT_ID;
-        setEnvironmentId(initialEnvId);
-      }
+      const data = await loadTestingBootstrap(signal);
+      if (signal.aborted) return;
+      setCatalog(data.catalog);
+      setEnvironments(data.environments);
+      setRuns(data.runs);
+      setBugDrafts(data.bugDrafts);
+      if (!quiet) setEnvironmentId(initialEnvironment(data));
       setLoadState("ready");
     } catch (caught) {
       if (signal.aborted || onAuthFailure(caught)) return;
@@ -254,8 +249,8 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
   }, [signal, onAuthFailure]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    if (!initialData) void loadAll();
+  }, [initialData, loadAll]);
 
   const existingSources = catalog?.existingSources ?? [];
 
@@ -277,13 +272,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
         }
       }
     } catch { /* abaikan query invalid */ }
-    if (existingSources.length > 0) {
-      const active = existingSources.find(item => item.isActive) ?? existingSources[0];
-      setSelectedExistingKey(optionKey(active));
-      setSourceKind("job_version");
-    } else {
-      setSourceKind("uploaded_csv");
-    }
+    if (existingSources.length === 0) setSourceKind("uploaded_csv");
   }, [catalog, existingSources]);
 
   const selectedExisting = useMemo(
@@ -1388,6 +1377,7 @@ export default function TestingWorkspace({ context }: { context: SessionContext 
                 ) : (
                   <Select
                     id="testing-existing-version"
+                    placeholder="Pilih versi Test Case"
                     disabled={submitting}
                     value={selectedExistingKey}
                     onChange={value => handleExistingChange(value)}

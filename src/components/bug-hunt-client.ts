@@ -1,12 +1,13 @@
 import type { ScanCommand, ScanUpdate } from "@/contracts/hunt-scan";
-import { API_ROOT } from "@/contracts";
+import { API_ROOT, type SessionResponse } from "@/contracts";
 import type {
   BugHuntBrief, BugHuntDraft, BugHuntResult, BugHuntRun, BugHuntScan, BugHuntStart, BugHuntTarget,
   BugHuntProductionRun, BugHuntProductionStart, BugHuntProductionResult, BugHuntRunList, BugHuntDispatchResponse,
-  BugHuntSnapshot,
+  BugHuntSnapshot, BugHuntRunSummary, BugHuntRunSummaryList,
 } from "@/contracts/bug-hunt";
+import type { BugHuntRunBootstrap } from "@/contracts/bootstrap";
 import type { BugHuntProofDelete, BugHuntProofDeleteResult, BugHuntProofList } from "@/contracts/bug-hunt-proofs";
-import { apiRequest, downloadDeliverable } from "@/components/api-client";
+import { apiRequest, downloadDeliverable, HttpError } from "@/components/api-client";
 import type { CredentialEnvelope } from "@/components/bug-hunt-credential";
 
 export type Brief = BugHuntBrief;
@@ -36,6 +37,14 @@ export type RunCursor = BugHuntRunList["nextCursor"];
 export type DispatchAction = "dispatch" | "retry" | "reconcile";
 export type ListedHuntRun = Omit<BugHuntProductionRun, "snapshot"> & { snapshot: Snapshot };
 export type RunList = { runs: ListedHuntRun[]; nextCursor: RunCursor };
+type HistoryList = { runs: (BugHuntRunSummary | ListedHuntRun)[]; nextCursor: RunCursor };
+export type RunDetails = Pick<BugHuntRunBootstrap, "user"> & { run: HuntRun; proofs?: BugHuntRunBootstrap["proofs"] };
+
+export function runListFields(run: BugHuntRunSummary | HuntRun) {
+  if (!("snapshot" in run)) return run;
+  const { startUrl, environmentId, policyVersion, targets } = run.snapshot;
+  return { startUrl, environmentId, policyVersion, targetCount: targets.length };
+}
 export type BugHuntProofClient = {
   list(runId: string, signal: AbortSignal): Promise<BugHuntProofList>;
   deleteOne(runId: string, publicId: string, signal: AbortSignal): Promise<BugHuntProofDelete>;
@@ -50,7 +59,9 @@ export interface BugHuntClient {
   scan(id: string, revision: number, signal: AbortSignal): Promise<Scan>;
   startRun(id: string, revision: number, key: string, signal: AbortSignal, credential?: CredentialEnvelope): Promise<RunStart>;
   getRun(id: string, signal: AbortSignal): Promise<HuntRun>;
+  getRunBootstrap?(id: string, signal: AbortSignal): Promise<RunDetails>;
   listRuns?(cursor: RunCursor, signal: AbortSignal, limit?: number): Promise<RunList>;
+  listRunSummaries?(cursor: RunCursor, signal: AbortSignal, limit?: number): Promise<HistoryList>;
   proofs?: BugHuntProofClient;
   dispatch?(id: string, action: DispatchAction, signal: AbortSignal, credential?: CredentialEnvelope): Promise<BugHuntDispatchResponse>;
   download(id: string, signal: AbortSignal): Promise<void>;
@@ -64,7 +75,7 @@ function displayRun<Run extends BugHuntRun | BugHuntProductionRun>(run: Run): Om
   const { brief, targets, policyVersion, authorization } = run.snapshot;
   return { ...run, snapshot: { ...brief, targets, policyVersion, ...(authorization ? { authorization } : {}) } };
 }
-export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRuns" | "proofs">> = {
+export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRuns" | "listRunSummaries" | "getRunBootstrap" | "proofs">> = {
   createDraft: (body, signal) => apiRequest(`${root}/drafts`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -98,6 +109,22 @@ export const bugHuntClient: BugHuntClient & Required<Pick<BugHuntClient, "listRu
   }),
   async getRun(id, signal) {
     return displayRun(await apiRequest<BugHuntRun | BugHuntProductionRun>(runPath(id), { signal }));
+  },
+  async getRunBootstrap(id, signal) {
+    try {
+      const data = await apiRequest<BugHuntRunBootstrap>(`${runPath(id)}/bootstrap`, { signal });
+      return { ...data, run: displayRun(data.run) };
+    } catch (error) {
+      if (signal.aborted || !(error instanceof HttpError) || error.status < 500 || error.code === "SETUP_REQUIRED") throw error;
+      // The bootstrap can fail on the proof query even when the report is available.
+      const { user } = await apiRequest<SessionResponse>("/auth/session", { signal });
+      return { user, run: await bugHuntClient.getRun(id, signal) };
+    }
+  },
+  async listRunSummaries(cursor, signal, limit = 20) {
+    const query = new URLSearchParams({ view: "summary", limit: String(limit), ...(cursor ?? {}) });
+    const page = await apiRequest<BugHuntRunSummaryList | BugHuntRunList>(`${root}/runs?${query}`, { signal });
+    return { ...page, runs: page.runs.map(run => "snapshot" in run ? displayRun(run) : run) };
   },
   async listRuns(cursor, signal, limit = 20) {
     const query = new URLSearchParams({ limit: String(limit), ...(cursor ?? {}) });
